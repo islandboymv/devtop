@@ -13,9 +13,11 @@ permissions:
   pages: write
   id-token: write
 
+# Queue site builds instead of cancelling them, so a commit never shows a cancelled check
+# and a published release always reaches the feed.
 concurrency:
   group: pages
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   deploy:
