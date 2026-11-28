@@ -76,9 +76,17 @@ Everything stays on your Mac. Devtop reads process names, command lines and work
 
 ## Install
 
-Devtop is in early development and is built from source for now. Signed downloads will come once the project can pay for an Apple Developer ID; [sponsoring](#support-devtop) helps.
+**[Download the latest Devtop.dmg](https://github.com/islandboymv/devtop/releases/latest)**, open it and drag Devtop to Applications. Works on macOS 14 or later, Apple silicon and Intel.
 
-Requirements: macOS 14 or later, and Xcode 16 or later (macOS 26+ shows the Liquid Glass design).
+Devtop isn't notarised by Apple yet, so the first time you open it macOS will stop it: click **Done**, then **System Settings › Privacy & Security › Open Anyway**. [Install guide](docs/install.md).
+
+To put the command-line tool on your PATH, use **Settings › Integrations › Copy Install Command**.
+
+**Try it with sample data:** `DEVTOP_DEMO=1 /Applications/Devtop.app/Contents/MacOS/Devtop` opens Devtop on a made-up Mac with a few projects. Nothing real is read, started or stopped.
+
+### Build from source
+
+Needs Xcode 16 or later (macOS 26+ shows the Liquid Glass design).
 
 ```sh
 git clone https://github.com/islandboymv/devtop.git
@@ -86,10 +94,6 @@ cd devtop
 scripts/bundle.sh            # builds dist/Devtop.app
 open dist/Devtop.app
 ```
-
-To put the command-line tool on your PATH, use **Settings › Integrations › Copy Install Command**.
-
-**Try it with sample data:** `DEVTOP_DEMO=1 dist/Devtop.app/Contents/MacOS/Devtop` opens Devtop on a made-up Mac with a few projects. Nothing real is read, started or stopped.
 
 ## Contributing
 

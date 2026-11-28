@@ -137,7 +137,7 @@ footer .links { margin-left: auto; display: flex; gap: 18px; }
     <h1><span>htop for developers,</span><br>as a native Mac app.</h1>
     <p class="lead">See every dev server, port, project, container, database and coding agent on your Mac, and start, stop or fix them in one place.</p>
     <div class="cta">
-      <a class="btn primary" href="#install">Get Devtop</a>
+      <a class="btn primary" href="https://github.com/islandboymv/devtop/releases/latest">⬇︎ Download</a>
       <a class="btn" href="https://github.com/islandboymv/devtop">★ Star on GitHub</a>
       <a class="btn pink" href="https://github.com/sponsors/islandboymv">♥ Sponsor</a>
     </div>
@@ -255,12 +255,13 @@ footer .links { margin-left: auto; display: flex; gap: 18px; }
   <div class="wrap two">
     <div>
       <h2>Install</h2>
-      <p class="sub">Devtop is in early development. Build it from source in a minute; signed downloads and Homebrew are coming.</p>
+      <p class="sub">For macOS 14 or later, Apple silicon and Intel. Open the disk image and drag Devtop to Applications.</p>
+      <p><a class="btn primary" href="https://github.com/islandboymv/devtop/releases/latest">⬇︎ Download Devtop</a></p>
+      <p class="sub" style="margin-top:16px">Devtop isn't notarised yet, so the first time macOS stops it: click <b>Done</b>, then <b>System Settings › Privacy &amp; Security › Open Anyway</b>. <a href="https://github.com/islandboymv/devtop/blob/main/docs/install.md">Install guide</a>.</p>
+      <p class="sub">Or build it from source:</p>
 <pre><span class="k">$</span> git clone https://github.com/islandboymv/devtop.git
-<span class="k">$</span> cd devtop
-<span class="k">$</span> scripts/bundle.sh
+<span class="k">$</span> cd devtop &amp;&amp; scripts/bundle.sh
 <span class="k">$</span> open dist/Devtop.app</pre>
-      <p class="sub" style="margin-top:14px">Needs macOS 14+ and Xcode 16+. Want to look around first? Run it with <code>DEVTOP_DEMO=1</code> for sample data.</p>
     </div>
     <div>
       <h2>Build it with us</h2>

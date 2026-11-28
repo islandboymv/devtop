@@ -8,6 +8,7 @@ First public release, as **Devtop**.
 
 ### Added
 - Modules you can switch on or off, chosen on first launch and in Settings › Modules. A module that is off does no background work.
+- Downloadable disk image for Apple silicon and Intel, with an install guide.
 - Demo mode with sample data (`DEVTOP_DEMO=1`), and a project website.
 - Native Liquid Glass design on macOS 26 and later, with a shared component library.
 - Stacks, port registry board, databases (DBngin), Laravel Herd sites, network per process, log viewer, Diagnose, coding-agent timeline and leftovers, build and response-time history, cleanup suggestions, global shortcut (⌃⌥Space).

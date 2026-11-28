@@ -1,10 +1,11 @@
 name: Release
 
-# Push a tag like v0.5.0 to build a universal app and attach it to a draft release.
-# Builds are ad-hoc signed until the project has an Apple Developer ID; the release notes explain how to open them.
+# Push a tag like v0.5.0 to build Devtop for Apple silicon and Intel and attach it to a draft release.
+# Builds are ad-hoc signed until the project has an Apple Developer ID; docs/install.md explains the first launch.
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -18,24 +19,45 @@ jobs:
         with:
           fetch-depth: 0
       - name: Check VERSION matches the tag
+        if: startsWith(github.ref, 'refs/tags/')
         run: test "v$(cat VERSION)" = "${GITHUB_REF_NAME}"
       - name: Test
         run: swift test
-      - name: Build universal app
+      - name: Build for Apple silicon and Intel
         run: scripts/bundle.sh --universal
       - name: Package
-        run: |
-          cd dist
-          ditto -c -k --keepParent Devtop.app "Devtop-${GITHUB_REF_NAME}.zip"
-          shasum -a 256 "Devtop-${GITHUB_REF_NAME}.zip" > "Devtop-${GITHUB_REF_NAME}.zip.sha256"
+        run: scripts/package.sh
       - name: Draft release
+        if: startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cat > notes.md <<NOTES
-          See [CHANGELOG.md](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/CHANGELOG.md) for what's new.
-
-          **Opening Devtop:** this build isn't notarised yet, so macOS will warn the first time. Unzip it, move Devtop to Applications, then right-click it and choose **Open**. You can also build from source with \`scripts/bundle.sh\`.
-          NOTES
-          gh release create "${GITHUB_REF_NAME}" --draft --title "Devtop ${GITHUB_REF_NAME#v}" --notes-file notes.md \
-            "dist/Devtop-${GITHUB_REF_NAME}.zip" "dist/Devtop-${GITHUB_REF_NAME}.zip.sha256"
+          V="$(cat VERSION)"
+          {
+            echo "## Install"
+            echo
+            echo "1. Download **Devtop-${V}.dmg** below, open it and drag Devtop to Applications."
+            echo "2. The first time, macOS will say it can't verify Devtop: click **Done**, then go to **System Settings › Privacy & Security** and click **Open Anyway**."
+            echo
+            echo "Devtop isn't notarised yet; [sponsoring](https://github.com/sponsors/islandboymv) pays for an Apple Developer ID. Full steps, the terminal alternative and building from source: [docs/install.md](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/docs/install.md)."
+            echo
+            echo "Works on macOS 14 or later, Apple silicon and Intel. Try it with sample data: \`DEVTOP_DEMO=1 /Applications/Devtop.app/Contents/MacOS/Devtop\`."
+            echo
+            echo "## What's new"
+            echo
+            awk '/^## \[/{n++} n==1 && !/^## \[/' CHANGELOG.md
+            echo
+            echo "## Checksums (SHA-256)"
+            echo
+            echo '```'
+            cat "dist/Devtop-${V}.sha256"
+            echo '```'
+          } > notes.md
+          gh release create "${GITHUB_REF_NAME}" --draft --title "Devtop ${V}" --notes-file notes.md \
+            "dist/Devtop-${V}.dmg" "dist/Devtop-${V}.zip" "dist/Devtop-${V}.sha256"
+      - name: Keep the build (manual runs)
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: Devtop
+          path: dist/Devtop-*

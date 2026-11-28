@@ -1,0 +1,43 @@
+# Installing Devtop
+
+1. Download **Devtop-x.y.z.dmg** from the [latest release](https://github.com/islandboymv/devtop/releases/latest).
+2. Open it and drag **Devtop** onto **Applications**.
+3. Open Devtop from Applications.
+
+## "Devtop can't be opened" the first time
+
+Devtop isn't notarised by Apple yet (that needs a paid Apple Developer ID, which [sponsorship](https://github.com/sponsors/islandboymv) will pay for). So the first time you open it, macOS stops it. To allow it once:
+
+1. When macOS says it can't verify Devtop, click **Done** (not Move to Bin).
+2. Open **System Settings › Privacy & Security**.
+3. Scroll down to the message about Devtop and click **Open Anyway**, then confirm with your password or Touch ID.
+
+After that it opens normally.
+
+Prefer the terminal? This does the same:
+
+```sh
+xattr -dr com.apple.quarantine /Applications/Devtop.app
+```
+
+If you'd rather not run an unsigned app, [build it from source](../README.md#build-from-source). It takes about a minute.
+
+## Checking the download
+
+Each release lists SHA-256 checksums. To compare:
+
+```sh
+shasum -a 256 ~/Downloads/Devtop-*.dmg
+```
+
+## The command-line tool
+
+In Devtop, open **Settings › Integrations › Copy Install Command** and paste it into Terminal. It links `devtop` into `/usr/local/bin`.
+
+## Requirements
+
+macOS 14 or later, on Apple silicon or Intel. On macOS 26 and later Devtop uses the Liquid Glass design.
+
+## Uninstalling
+
+Quit Devtop, move it to the Bin, and optionally delete `~/Library/Application Support/Devtop` and `~/Library/Logs/Devtop`.
