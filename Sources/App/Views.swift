@@ -46,7 +46,7 @@ final class SparkView: NSView {
 struct RootView: View {
     @ObservedObject var model: Model
     @FocusState private var searching: Bool
-    @State private var welcome = !UserDefaults.standard.bool(forKey: "welcomed") && ProcessInfo.processInfo.environment["DEVTOP_E2E"] == nil && ProcessInfo.processInfo.environment["DEVTOP_SNAPSHOT"] == nil
+    @State private var welcome = !UserDefaults.standard.bool(forKey: "welcomed") && ProcessInfo.processInfo.environment["DEVTOP_E2E"] == nil && ProcessInfo.processInfo.environment["DEVTOP_SNAPSHOT"] == nil && !Demo.on
     @Environment(\.openWindow) private var openWindow
     var body: some View {
         NavigationSplitView {

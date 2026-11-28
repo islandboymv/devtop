@@ -73,6 +73,7 @@ final class Watchers: @unchecked Sendable {
 
     /// Projects in the dev folder that have something to run, and no saved stack yet.
     func suggest(scope: String?, registry: PortRegistry?) {
+        if Demo.on { suggestions = Demo.suggestions; return } // never scan real folders in demo mode
         guard let scope else { return }
         let saved = Set(stacks.map(\.root))
         Task.detached {
@@ -93,6 +94,7 @@ final class Watchers: @unchecked Sendable {
     }
 
     func start(_ stack: Stack, parts: [StackPart]? = nil, procs: [Proc]) {
+        if Demo.on { for p in parts ?? stack.parts { problems[stack.root + "|" + p.name] = "Demo mode: nothing is started." }; return }
         for part in parts ?? stack.parts {
             let k = stack.root + "|" + part.name
             if case .stopped = state(part, stack.root, procs: procs) {} else { continue }
@@ -161,6 +163,7 @@ struct LogRequest: Identifiable {
         RunLoop.main.add(t, forMode: .common); timer = t
     }
     func run(_ targets: [String]) {
+        if Demo.on { for t in targets { last[t] = "200 · \(30 + abs(t.hashValue % 40)) ms" }; return }
         let history = model?.history
         for t in targets {
             guard let port = UInt16(t.dropFirst(5)), let url = URL(string: "http://localhost:\(port)/") else { continue }
@@ -190,8 +193,25 @@ struct LogRequest: Identifiable {
     private let top = NetTop()
     private var users = 0
     init() { top.onFrame = { r in DispatchQueue.main.async { MainActor.assumeIsolated { self.rates = r } } } }
-    func begin() { users += 1; if users == 1 { top.start() } }
-    func end() { users = max(0, users - 1); if users == 0 { top.stop(); rates = [] } }
+    private var demoTimer: Timer?
+    func begin() {
+        users += 1
+        guard users == 1 else { return }
+        if Demo.on { demoRates(); demoTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.demoRates() } }; return }
+        top.start()
+    }
+    private func demoRates() {
+        let k: Double = Date().timeIntervalSince1970.truncatingRemainder(dividingBy: 60)
+        let base: [(Int32, String, Double, Double)] = [(1210, "Safari", 420_000, 18_000), (2002, "node", 96_000, 210_000),
+                                                       (3100, "com.docker.backend", 40_000, 12_000), (4001, "codex", 12_000, 3_000), (1240, "Mail", 2_000, 400)]
+        var out: [NetRate] = []
+        for (pid, name, down, up) in base {
+            let d: Double = down * (0.6 + 0.4 * sin(k / 5 + Double(pid)))
+            out.append(NetRate(pid: pid, name: name, down: d, up: up, totalIn: UInt64(down * 900), totalOut: UInt64(up * 700)))
+        }
+        rates = out
+    }
+    func end() { users = max(0, users - 1); if users == 0 { top.stop(); demoTimer?.invalidate(); demoTimer = nil; rates = [] } }
 }
 
 // MARK: Global shortcut

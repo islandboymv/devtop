@@ -143,7 +143,7 @@ struct Digest {
     var openMain: () -> Void = {}
     private(set) var selection: ProcKey?
     private let queue = DispatchQueue(label: "sampler", qos: .utility)
-    private let sampler = Sampler()
+    private let sampler: ProcessSource = Demo.on ? DemoSource() : Sampler()
     private var timer: Timer?
     private var busy = false
     private var visible = true
@@ -157,6 +157,7 @@ struct Digest {
     init() {
         loadRegistry()
         checks.model = self; checks.schedule()
+        if Demo.on { storage.scan(nil); storage.findCleanup(projects: nil, docker: nil) }
         moduleWatch = modules.$on.dropFirst().sink { [weak self] _ in DispatchQueue.main.async { self?.modulesChanged() } }
         tick()
         // Second sample soon after launch so CPU figures appear quickly.
@@ -181,7 +182,7 @@ struct Digest {
     }
 
     /// Chosen in Settings, else the first PORTS.md found in the usual places (see docs/port-registry.md).
-    static var registryPath: String { UserDefaults.standard.string(forKey: "portsRegistry").flatMap { $0.isEmpty ? nil : $0 } ?? Paths.defaultRegistry ?? Paths.registryCandidates[0] }
+    static var registryPath: String { if Demo.on { return Demo.ports }; return UserDefaults.standard.string(forKey: "portsRegistry").flatMap { $0.isEmpty ? nil : $0 } ?? Paths.defaultRegistry ?? Paths.registryCandidates[0] }
     private var registryLoaded = ""
     /// Clears what switched-off modules had loaded, and leaves a screen that was just hidden.
     private func modulesChanged() {
@@ -365,6 +366,7 @@ struct Digest {
     }
 
     func stop(_ procs: [Proc], what: String, force: Bool, note: String = "") {
+        if Demo.on { return message("Demo mode", "Nothing is stopped in demo mode. These processes are sample data.") }
         if procs.contains(where: DevServer.isContainerHost) {
             return message("Docker was left running", "Stopping this process would stop every container. Use the Docker screen for one container, or quit Docker from its own menu.")
         }
@@ -427,6 +429,7 @@ enum Format {
     private static var users: [UInt32: String] = [:]
     static func user(_ u: UInt32) -> String {
         if let n = users[u] { return n }
+        if Demo.on { return "demo" }
         let n = getpwuid(u).map { String(cString: $0.pointee.pw_name) } ?? String(u)
         users[u] = n
         return n

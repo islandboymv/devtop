@@ -19,7 +19,7 @@ import SwiftUI
 }
 
 @MainActor final class Delegate: NSObject, NSApplicationDelegate {
-    let model: Model = { Migration.run(); return Model() }()
+    let model: Model = { Migration.run(); Demo.setUp(); return Model() }()
     private(set) lazy var status = StatusItem(model)
     private(set) lazy var hotKey = HotKey(model)
     func applicationDidFinishLaunching(_ n: Notification) {

@@ -15,7 +15,13 @@ public struct DBServer: Identifiable, Hashable, Sendable {
 }
 
 public struct DBInfo: Sendable, Equatable {
-    public struct Database: Sendable, Equatable, Identifiable { public let name: String; public let bytes: UInt64?; public var id: String { name } }
+    public struct Database: Sendable, Equatable, Identifiable {
+        public let name: String; public let bytes: UInt64?; public var id: String { name }
+        public init(name: String, bytes: UInt64?) { self.name = name; self.bytes = bytes }
+    }
+    public init(databases: [Database] = [], connections: Int? = nil, memory: UInt64? = nil, problem: String? = nil) {
+        self.databases = databases; self.connections = connections; self.memory = memory; self.problem = problem
+    }
     public var databases: [Database] = []
     public var connections: Int?
     public var memory: UInt64?     // Redis only
@@ -141,6 +147,7 @@ public enum DBProbe {
 /// Which database a project's .env points at. Only connection keys are read; passwords and other values are skipped.
 public struct ProjectDB: Sendable, Equatable {
     public let project: String, engine: String, port: UInt16?, database: String?
+    public init(project: String, engine: String, port: UInt16?, database: String?) { self.project = project; self.engine = engine; self.port = port; self.database = database }
     static let keys: Set<String> = ["DB_CONNECTION", "DB_PORT", "DB_DATABASE", "DATABASE_URL", "REDIS_PORT", "POSTGRES_PORT", "POSTGRES_DB", "MYSQL_PORT", "MYSQL_DATABASE"]
 
     public static func read(_ root: String) -> [ProjectDB] {

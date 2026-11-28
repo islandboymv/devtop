@@ -19,7 +19,7 @@ struct ServicesScreen: View {
             let wrong = model.digests.digest.insights.filter { [.wrongPort, .conflict].contains($0.kind) }
             Screen {
                 ScreenBar {
-                    ScreenNote("\(up) of \(entries.count) registered ports are in use · \((Model.registryPath as NSString).abbreviatingWithTildeInPath)")
+                    ScreenNote("\(up) of \(entries.count) registered ports are in use · \(Demo.on ? "~/dev/PORTS.md" : (Model.registryPath as NSString).abbreviatingWithTildeInPath)")
                 } trailing: {
                     Toggle("Show stopped", isOn: $showAll).toggleStyle(.switch).controlSize(.small)
                     Button("Check Running") { checks.run(entries.filter { byPort[$0.port] != nil && !DevServer.isService(byPort[$0.port]!) }.map { "port:\($0.port)" }) }
@@ -99,7 +99,7 @@ struct RegistryCheckView: View {
                 }.card()
             }
         }
-        .task(id: procs.count) { let r = registry, p = procs; issues = await Task.detached { RegistryCheck.run(r, procs: p) }.value }
+        .task(id: procs.count) { let r = registry, p = procs; issues = await Task.detached { RegistryCheck.run(r, procs: p) }.value.filter { !Demo.on || $0.kind != .missingProject } /* demo folders don't exist */ }
     }
 }
 
@@ -132,6 +132,7 @@ struct DatabasesScreen: View {
     }
 
     private func load() async {
+        if Demo.on { servers = Demo.databases.map(\.0); info = Dictionary(uniqueKeysWithValues: Demo.databases.map { ($0.0.id, $0.1) }); usage = Demo.projectDBs; loaded = true; return }
         let procs = model.live.snapshot?.procs ?? [], scope = model.registry?.scope ?? NSHomeDirectory() + "/dev"
         let r = await Task.detached { () -> ([DBServer], [String: DBInfo], [ProjectDB]) in
             var list = DBngin.servers() ?? []
@@ -213,6 +214,7 @@ struct DatabasesScreen: View {
         if model.ask(a) { perform(s, start: false) }
     }
     private func perform(_ s: DBServer, start: Bool) {
+        if Demo.on { problem = "Demo mode: database servers can't be changed."; return }
         busy.insert(s.id); problem = nil
         Task {
             let err = await Task.detached { start ? DBngin.start(s.id) : DBngin.stop(s.id) }.value
@@ -261,7 +263,10 @@ struct SitesScreen: View {
                 }
             }
         }
-        .task { let r = await Task.detached { (Herd.sites(), Herd.defaultPHP()) }.value; sites = r.0; php = r.1 }
+        .task {
+            if Demo.on { sites = Demo.sites; php = "8.4"; return }
+            let r = await Task.detached { (Herd.sites(), Herd.defaultPHP()) }.value; sites = r.0; php = r.1
+        }
     }
 }
 

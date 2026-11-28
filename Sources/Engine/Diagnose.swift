@@ -149,6 +149,7 @@ public final class Trends: @unchecked Sendable {
 public struct BuildRun: Sendable, Equatable, Identifiable {
     public let project: String, command: String, started: Date, seconds: Double
     public var id: String { "\(project)|\(command)|\(started.timeIntervalSince1970)" }
+    public init(project: String, command: String, started: Date, seconds: Double) { self.project = project; self.command = command; self.started = started; self.seconds = seconds }
 }
 
 public final class BuildTracker: @unchecked Sendable {

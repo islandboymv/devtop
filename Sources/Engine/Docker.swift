@@ -7,6 +7,10 @@ public struct Container: Identifiable, Sendable, Equatable {
     public let ports: [UInt16]
     public var cpu: Double?, memory: UInt64?
     public var running: Bool { state == "running" }
+    public init(id: String, name: String, image: String, state: String, status: String, compose: String?, folder: String?, ports: [UInt16], cpu: Double? = nil, memory: UInt64? = nil) {
+        self.id = id; self.name = name; self.image = image; self.state = state; self.status = status
+        self.compose = compose; self.folder = folder; self.ports = ports; self.cpu = cpu; self.memory = memory
+    }
 }
 
 /// Talks to the Docker Engine API over its local socket. Works with Docker Desktop, OrbStack and Colima.

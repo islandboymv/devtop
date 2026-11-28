@@ -4,6 +4,9 @@ import Foundation
 public struct StorageItem: Identifiable, Sendable {
     public let name: String, path: String, bytes: UInt64, kind: String, hint: String
     public var id: String { path }
+    public init(name: String, path: String, bytes: UInt64, kind: String, hint: String) {
+        self.name = name; self.path = path; self.bytes = bytes; self.kind = kind; self.hint = hint
+    }
 }
 
 public enum Storage {
@@ -80,6 +83,9 @@ public struct CleanupItem: Identifiable, Sendable, Equatable {
     public enum Action: Sendable, Equatable { case trash(String), command(String, [String]), container(String), image(String) }
     public let title: String, detail: String, bytes: UInt64?, action: Action
     public var id: String { title + detail }
+    public init(title: String, detail: String, bytes: UInt64?, action: Action) {
+        self.title = title; self.detail = detail; self.bytes = bytes; self.action = action
+    }
 }
 
 public enum Cleanup {

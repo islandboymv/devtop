@@ -3,6 +3,9 @@ import Foundation
 public struct GitInfo: Sendable, Equatable {
     public var branch = "", changed = 0, untracked = 0, ahead = 0, behind = 0
     public var remote: URL?
+    public init(branch: String = "", changed: Int = 0, untracked: Int = 0, ahead: Int = 0, behind: Int = 0, remote: URL? = nil) {
+        self.branch = branch; self.changed = changed; self.untracked = untracked; self.ahead = ahead; self.behind = behind; self.remote = remote
+    }
     public var dirty: Bool { changed + untracked > 0 }
     public var summary: String {
         var p = [branch]

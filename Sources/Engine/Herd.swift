@@ -7,6 +7,9 @@ public struct HerdSite: Identifiable, Hashable, Sendable {
     public let php: String?     // isolated PHP version, nil = Herd's default
     public var id: String { name }
     public var url: URL? { URL(string: "\(secure ? "https" : "http")://\(name).\(tld)") }
+    public init(name: String, path: String, tld: String, linked: Bool, secure: Bool, php: String?) {
+        self.name = name; self.path = path; self.tld = tld; self.linked = linked; self.secure = secure; self.php = php
+    }
 }
 
 public enum Herd {

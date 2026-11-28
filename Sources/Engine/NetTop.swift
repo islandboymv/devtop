@@ -6,6 +6,9 @@ public struct NetRate: Identifiable, Sendable, Equatable {
     public let down: Double, up: Double          // bytes per second
     public let totalIn: UInt64, totalOut: UInt64 // since the process started
     public var id: Int32 { pid }
+    public init(pid: Int32, name: String, down: Double, up: Double, totalIn: UInt64, totalOut: UInt64) {
+        self.pid = pid; self.name = name; self.down = down; self.up = up; self.totalIn = totalIn; self.totalOut = totalOut
+    }
 }
 
 public final class NetTop: @unchecked Sendable {

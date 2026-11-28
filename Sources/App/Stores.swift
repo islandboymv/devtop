@@ -8,6 +8,7 @@ import UserNotifications
     private let queue = DispatchQueue(label: "git", qos: .utility)
     private var busy = false
     func refresh(_ roots: [String]) {
+        if Demo.on { if info != Demo.git { info = Demo.git }; return }
         guard !busy else { return }
         let due = roots.filter { -(checked[$0]?.timeIntervalSinceNow ?? -.infinity) > 20 }
         guard !due.isEmpty else { return }
@@ -35,6 +36,7 @@ import UserNotifications
     private let queue = DispatchQueue(label: "docker", qos: .utility)
     private var loading = false, last = Date.distantPast
     func refresh(every s: Double, force: Bool = false) {
+        if Demo.on { if available != true { available = true }; if containers != Demo.containers { containers = Demo.containers }; return }
         guard !loading, force || -last.timeIntervalSinceNow >= s else { return }
         loading = true; last = Date()
         queue.async { [client] in
@@ -49,6 +51,7 @@ import UserNotifications
         }
     }
     func perform(_ a: DockerClient.Action, _ c: Container) {
+        if Demo.on { error = "Demo mode: containers can't be changed."; return }
         busy.insert(c.id); error = nil
         DispatchQueue.global(qos: .userInitiated).async { [client] in
             let r = Result { try client.perform(a, c.id) }
@@ -62,7 +65,8 @@ import UserNotifications
         }
     }
     func logs(_ c: Container) async -> String {
-        await withCheckedContinuation { k in
+        if Demo.on { return "INFO  [smtpd] starting on [::]:1025\nINFO  [http] accessible via http://localhost:8025/\nINFO  [smtpd] message received from shop-api" }
+        return await withCheckedContinuation { k in
             DispatchQueue.global().async { [client] in k.resume(returning: (try? client.logs(c.id)) ?? "Logs are not available.") }
         }
     }
@@ -75,6 +79,7 @@ import UserNotifications
     private final class Flag: @unchecked Sendable { var off = false }
     private var flag = Flag()
     func scan(_ projects: String?) {
+        if Demo.on { items = Demo.storage.sorted { $0.bytes > $1.bytes }; scanned = true; return }
         guard !scanning else { return }
         let f = Flag(); flag = f
         items = []; scanning = true
@@ -94,6 +99,7 @@ import UserNotifications
     @Published var removing: Set<String> = []
     @Published var cleanupNote: String?
     func findCleanup(projects: String?, docker: DockerClient?) {
+        if Demo.on { cleanup = Demo.cleanup; return }
         guard !finding else { return }
         finding = true; cleanupNote = nil
         DispatchQueue.global(qos: .utility).async {
@@ -112,6 +118,7 @@ import UserNotifications
         }
         a.addButton(withTitle: "Remove"); a.addButton(withTitle: "Cancel")
         guard ask(a) else { return }
+        if Demo.on { cleanupNote = "Demo mode: nothing was removed."; return }
         removing.insert(i.id)
         DispatchQueue.global(qos: .userInitiated).async {
             var ok = true

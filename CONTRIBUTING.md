@@ -24,6 +24,12 @@ open dist/Devtop.app
 
 `scripts/dev.sh` rebuilds and reopens the app whenever a source file changes.
 
+**Demo mode** runs the app on sample data, so you can work on screens without the right tools installed, and take screenshots without showing your own projects:
+
+```sh
+DEVTOP_DEMO=1 "$(swift build --show-bin-path)/DevtopApp"
+```
+
 You can also open `Package.swift` in Xcode. The `DevtopApp` scheme runs the app; it isn't bundled there, so notifications and Open at Login won't work in that mode.
 
 ## Before you open a pull request

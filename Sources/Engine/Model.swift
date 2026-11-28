@@ -10,6 +10,7 @@ public struct ProcKey: Hashable, Sendable {
 public struct Listener: Hashable, Sendable {
     public let port: UInt16
     public let address: String // "*" means every interface
+    public init(port: UInt16, address: String) { self.port = port; self.address = address }
 }
 
 public struct Proc: Sendable {
@@ -71,6 +72,9 @@ public struct Snapshot: Sendable {
     public let system: SystemStats
     public let sampleMillis: Double
     public let restricted: Int
+    public init(procs: [Proc], system: SystemStats, sampleMillis: Double, restricted: Int) {
+        self.procs = procs; self.system = system; self.sampleMillis = sampleMillis; self.restricted = restricted
+    }
 }
 
 public struct Detail: Sendable {
@@ -80,6 +84,9 @@ public struct Detail: Sendable {
     public let sockets: [String]
     public let cpuHistory: [Float]
     public let memoryHistory: [Float]
+    public init(key: ProcKey, threads: Int?, files: [String], sockets: [String], cpuHistory: [Float], memoryHistory: [Float]) {
+        self.key = key; self.threads = threads; self.files = files; self.sockets = sockets; self.cpuHistory = cpuHistory; self.memoryHistory = memoryHistory
+    }
 }
 
 public enum ProcTree {

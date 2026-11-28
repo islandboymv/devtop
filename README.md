@@ -12,15 +12,22 @@ See every dev server, port, project, container, database and coding agent on you
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B-black)
 [![Sponsor](https://img.shields.io/badge/sponsor-%E2%9D%A4-pink)](https://github.com/sponsors/islandboymv)
 
+[Website](https://islandboymv.github.io/devtop/) · [Screenshots](#what-it-does) · [Install](#install) · [Contribute](#contributing)
+
 </div>
 
 ---
 
 Activity Monitor tells you a process called `node` is using 4 GB. Devtop tells you it's **your shop project's Next dev server on port 4002, started two hours ago by a coding agent you forgot about**, and gives you a button to stop it.
 
-<!-- Screenshots: add docs/images/overview.png and friends, then uncomment.
-![Overview](docs/images/overview.png)
--->
+![Devtop Overview](docs/images/overview-dark.png)
+
+<table>
+<tr><td><img src="docs/images/stacks.png" alt="Stacks"><br><b>Stacks</b>: start a whole project with one click</td><td><img src="docs/images/agents.png" alt="Agents"><br><b>Agents</b>: sessions, timelines and leftovers</td></tr>
+<tr><td><img src="docs/images/services.png" alt="Port registry"><br><b>Port registry</b>: your PORTS.md as a live board</td><td><img src="docs/images/history.png" alt="History"><br><b>History</b>: usage, build and response times</td></tr>
+</table>
+
+<sub>Screenshots use Devtop's built-in demo data.</sub>
 
 ## What it does
 
@@ -81,6 +88,8 @@ open dist/Devtop.app
 ```
 
 To put the command-line tool on your PATH, use **Settings › Integrations › Copy Install Command**.
+
+**Try it with sample data:** `DEVTOP_DEMO=1 dist/Devtop.app/Contents/MacOS/Devtop` opens Devtop on a made-up Mac with a few projects. Nothing real is read, started or stopped.
 
 ## Contributing
 
