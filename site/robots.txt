@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://islandboymv.github.io/devtop/sitemap.xml
