@@ -35,6 +35,7 @@ struct SettingsView: View {
                     if !on { notify = false } else { Notifier.enable { ok in notify = ok; problem = ok ? "" : "Allow notifications in System Settings first." } }
                 }))
                 if !problem.isEmpty { Text(problem).font(.caption).foregroundStyle(.red) }
+                UpdateSettings()
             }.formStyle(.grouped)
         }
     }

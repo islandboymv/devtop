@@ -13,10 +13,13 @@ swift build -c release $ARCH --product devtop
 BIN="$(swift build -c release $ARCH --show-bin-path)"
 APP="dist/Devtop.app"
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Helpers" "$APP/Contents/Resources"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Helpers" "$APP/Contents/Resources" "$APP/Contents/Frameworks"
 cp Resources/App.icns "$APP/Contents/Resources/"
 cp "$BIN/devtop" "$APP/Contents/Helpers/devtop"
 cp "$BIN/DevtopApp" "$APP/Contents/MacOS/Devtop"
+# Sparkle (software updates). Keeps its own signature from the Sparkle project.
+ditto "$BIN/Sparkle.framework" "$APP/Contents/Frameworks/Sparkle.framework"
+install_name_tool -add_rpath "@executable_path/../Frameworks" "$APP/Contents/MacOS/Devtop" 2>/dev/null || true
 scripts/stamp-sdk.sh "$APP/Contents/MacOS/Devtop" "$APP/Contents/Helpers/devtop"
 cat > "$APP/Contents/Info.plist" <<P
 <?xml version="1.0" encoding="UTF-8"?>
@@ -34,6 +37,10 @@ cat > "$APP/Contents/Info.plist" <<P
 <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
 <key>NSHumanReadableCopyright</key><string>MIT licence · github.com/islandboymv/devtop</string>
 <key>NSHighResolutionCapable</key><true/>
+<key>SUFeedURL</key><string>https://islandboymv.github.io/devtop/appcast.xml</string>
+<key>SUPublicEDKey</key><string>haJsNSr/l56kBkrz5VCmTShejQqOMWwOFLWryqmurZw=</string>
+<key>SUEnableAutomaticChecks</key><true/>
+<key>SUScheduledCheckInterval</key><integer>86400</integer>
 </dict></plist>
 P
 codesign --force --sign - "$APP/Contents/Helpers/devtop"

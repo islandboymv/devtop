@@ -22,6 +22,10 @@ xattr -dr com.apple.quarantine /Applications/Devtop.app
 
 If you'd rather not run an unsigned app, [build it from source](../README.md#build-from-source). It takes about a minute.
 
+## Updates
+
+Devtop checks for a new version once a day and asks before installing it. You can also choose **Devtop › Check for Updates…**, or change this in **Settings › General**. Updates are signed with the project's key, and anything without a valid signature is refused. You only need the Privacy & Security step above for the first install.
+
 ## Checking the download
 
 Each release lists SHA-256 checksums. To compare:

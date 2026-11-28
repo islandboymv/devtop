@@ -30,4 +30,5 @@ All under `~/Library/Application Support/Devtop` and `~/Library/Logs/Devtop`, re
 Devtop makes network requests only:
 - to a **local** server when you click Check, or choose to watch its response time,
 - to the local Docker socket,
-- for reverse DNS on the Network screen, to show host names.
+- for reverse DNS on the Network screen, to show host names,
+- once a day, to fetch the update feed (`appcast.xml`) from the project website. Sparkle sends no personal data or system profile; you can turn checks off in Settings › General.

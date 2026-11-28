@@ -2,6 +2,8 @@ name: Release
 
 # Push a tag like v0.5.0 to build Devtop for Apple silicon and Intel and attach it to a draft release.
 # Builds are ad-hoc signed until the project has an Apple Developer ID; docs/install.md explains the first launch.
+# The disk image is also signed for Sparkle updates. Users get it once the draft release is published
+# (publishing rebuilds the website's appcast.xml).
 on:
   push:
     tags: ['v*']
@@ -27,6 +29,10 @@ jobs:
         run: scripts/bundle.sh --universal
       - name: Package
         run: scripts/package.sh
+      - name: Sign the update for Sparkle
+        env:
+          SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
+        run: scripts/appcast-item.sh
       - name: Draft release
         if: startsWith(github.ref, 'refs/tags/')
         env:
@@ -54,10 +60,12 @@ jobs:
             echo '```'
           } > notes.md
           gh release create "${GITHUB_REF_NAME}" --draft --title "Devtop ${V}" --notes-file notes.md \
-            "dist/Devtop-${V}.dmg" "dist/Devtop-${V}.zip" "dist/Devtop-${V}.sha256"
+            "dist/Devtop-${V}.dmg" "dist/Devtop-${V}.zip" "dist/Devtop-${V}.sha256" dist/appcast-item.xml
       - name: Keep the build (manual runs)
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}
         uses: actions/upload-artifact@v4
         with:
           name: Devtop
-          path: dist/Devtop-*
+          path: |
+            dist/Devtop-*
+            dist/appcast-item.xml

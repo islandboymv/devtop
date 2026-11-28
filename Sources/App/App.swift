@@ -10,6 +10,7 @@ import SwiftUI
         Window("Devtop", id: "main") { RootView(model: delegate.model) }
             .defaultSize(width: 1240, height: 780)
             .windowToolbarStyle(.unified)
+            .commands { UpdateCommands() }
             .commands { CommandGroup(after: .sidebar) { Toggle("Show in Menu Bar", isOn: $menuBar)
                 Picker("Refresh Every", selection: $interval) { Text("1 Second").tag(1.0); Text("2 Seconds").tag(2.0); Text("5 Seconds").tag(5.0) } } }
             .onChange(of: interval) { delegate.model.schedule() }
@@ -27,6 +28,7 @@ import SwiftUI
         if UserDefaults.standard.bool(forKey: "alwaysVisible") { model.alwaysVisible = true } // for measuring with the display off
         status.refresh()
         hotKey.refresh()
+        _ = Updates.shared
         NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.hotKey.refresh() }
         }
