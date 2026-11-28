@@ -1,9 +1,8 @@
 name: Website
 
 # Publishes site/ to GitHub Pages, with screenshots from docs/images.
+# Also run by release-feed.yml whenever a release is published, so appcast.xml lists it.
 on:
-  release:
-    types: [published, edited, deleted, unpublished]
   push:
     branches: [main]
     paths: ['site/**', 'docs/images/**', 'Resources/icon-256.png', '.github/workflows/pages.yml']

@@ -1,0 +1,18 @@
+name: Update feed
+
+# Publishing (or removing) a release rebuilds the website from main, which regenerates appcast.xml
+# so installed copies of Devtop see the new version. Pages only deploys from main, hence the hand-off.
+on:
+  release:
+    types: [published, unpublished, deleted, edited]
+
+permissions:
+  actions: write
+
+jobs:
+  rebuild-site:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run pages.yml -R "$GITHUB_REPOSITORY" --ref main
