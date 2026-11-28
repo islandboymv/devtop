@@ -76,7 +76,14 @@ Everything stays on your Mac. Devtop reads process names, command lines and work
 
 ## Install
 
-**[Download the latest Devtop.dmg](https://github.com/islandboymv/devtop/releases/latest)**, open it and drag Devtop to Applications. Works on macOS 14 or later, Apple silicon and Intel.
+With [Homebrew](https://brew.sh):
+
+```sh
+brew tap islandboymv/tap && brew trust islandboymv/tap
+brew install --cask devtop
+```
+
+Or **[download the latest Devtop.dmg](https://github.com/islandboymv/devtop/releases/latest)**, open it and drag Devtop to Applications. Works on macOS 14 or later, Apple silicon and Intel.
 
 Devtop isn't notarised by Apple yet, so the first time you open it macOS will stop it: click **Done**, then **System Settings › Privacy & Security › Open Anyway**. [Install guide](docs/install.md).
 

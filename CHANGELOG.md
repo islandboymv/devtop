@@ -8,7 +8,7 @@ First public release, as **Devtop**.
 
 ### Added
 - Modules you can switch on or off, chosen on first launch and in Settings › Modules. A module that is off does no background work.
-- Downloadable disk image for Apple silicon and Intel, with an install guide.
+- Downloadable disk image for Apple silicon and Intel, with an install guide, and a Homebrew cask (`islandboymv/tap/devtop`).
 - Automatic updates (Sparkle): Devtop checks once a day and installs new versions after you agree. Updates are signed, and anything without a valid signature is refused.
 - Demo mode with sample data (`DEVTOP_DEMO=1`), and a project website.
 - Native Liquid Glass design on macOS 26 and later, with a shared component library.

@@ -1,5 +1,17 @@
 # Installing Devtop
 
+## With Homebrew
+
+```sh
+brew tap islandboymv/tap
+brew trust islandboymv/tap        # newer Homebrew asks you to trust third-party taps once
+brew install --cask devtop
+```
+
+This also puts the `devtop` command-line tool on your PATH. You still need the one-time **Open Anyway** step below.
+
+## From the disk image
+
 1. Download **Devtop-x.y.z.dmg** from the [latest release](https://github.com/islandboymv/devtop/releases/latest).
 2. Open it and drag **Devtop** onto **Applications**.
 3. Open Devtop from Applications.
