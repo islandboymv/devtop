@@ -334,9 +334,7 @@ struct BuildTimes: View {
     let runs: [BuildRun]
     struct Row: Identifiable { let project: String, command: String; let runs: [BuildRun]; var id: String { project + command } }
     var body: some View {
-        let rows = Dictionary(grouping: runs) { $0.project + "|" + $0.command }.values
-            .map { Row(project: $0[0].project, command: $0[0].command, runs: $0.sorted { $0.started < $1.started }) }
-            .sorted { ($0.runs.last?.started ?? .distantPast) > ($1.runs.last?.started ?? .distantPast) }
+        let rows = Self.rows(runs)
         Block(title: "Builds, installs and tests", count: rows.count) {
             Card {
                 Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 9) {
@@ -365,6 +363,16 @@ struct BuildTimes: View {
         }
     }
     static func time(_ s: Double) -> String { s < 60 ? String(format: "%.0fs", s) : "\(Int(s) / 60)m \(Int(s) % 60)s" }
+    /// One row per project and command, most recently run first. Typed step by step to keep compile times short.
+    static func rows(_ runs: [BuildRun]) -> [Row] {
+        let groups: [String: [BuildRun]] = Dictionary(grouping: runs) { (r: BuildRun) -> String in r.project + "|" + r.command }
+        var out: [Row] = []
+        for list in groups.values {
+            let sorted: [BuildRun] = list.sorted { (a: BuildRun, b: BuildRun) -> Bool in a.started < b.started }
+            out.append(Row(project: sorted[0].project, command: sorted[0].command, runs: sorted))
+        }
+        return out.sorted { (a: Row, b: Row) -> Bool in (a.runs.last?.started ?? .distantPast) > (b.runs.last?.started ?? .distantPast) }
+    }
 }
 
 // MARK: Storage

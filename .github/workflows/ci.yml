@@ -14,11 +14,12 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Toolchain
         run: swift --version && xcodebuild -version
       - name: Build
-        run: swift build
+        # Flags expressions that are slow to type-check, which older compilers may reject.
+        run: swift build -Xswiftc -Xfrontend -Xswiftc -warn-long-expression-type-checking=200
       - name: Unit tests
         run: swift test
       - name: App bundle

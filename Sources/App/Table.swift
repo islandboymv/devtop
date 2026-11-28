@@ -174,10 +174,15 @@ struct ProcessTable: NSViewRepresentable {
         // NSOutlineView can't drop its outline column, so "name" is created once and kept.
         for c in outline.tableColumns where c !== nameColumn { outline.removeTableColumn(c) }
         let port = section == .ports
-        let spec: [(String, String, CGFloat)] = (port ? [("port", "Port", 84)] : []) + [("name", "Name", 200)] + (section == .projects ? [("branch", "Branch", 190)] : [("project", "Project", 140)])
-            + (port ? [("address", "Bound to", 80), ("registered", "Registered to", 110)] : [("ports", "Ports", 80)])
-            + [("cpu", "CPU", 72), ("memory", "Memory", 82), ("uptime", "Uptime", 72), ("pid", "PID", 56)]
-            + (port ? [] : [("user", "User", 90)]) + [("disk", "Disk", 92), ("command", "Command", 240)]
+        // Built step by step: one long `+` chain is too slow for some Swift compilers to type-check.
+        typealias Column = (String, String, CGFloat)
+        var spec: [Column] = port ? [("port", "Port", 84)] : []
+        spec.append(("name", "Name", 200))
+        spec.append(section == .projects ? ("branch", "Branch", 190) : ("project", "Project", 140))
+        if port { spec += [("address", "Bound to", 80), ("registered", "Registered to", 110)] as [Column] } else { spec.append(("ports", "Ports", 80)) }
+        spec += [("cpu", "CPU", 72), ("memory", "Memory", 82), ("uptime", "Uptime", 72), ("pid", "PID", 56)] as [Column]
+        if !port { spec.append(("user", "User", 90)) }
+        spec += [("disk", "Disk", 92), ("command", "Command", 240)] as [Column]
         for (id, title, w) in spec {
             let c = id == "name" ? nameColumn : NSTableColumn(identifier: .init(id))
             c.title = title; c.width = w; c.minWidth = id == "name" ? 160 : 50
