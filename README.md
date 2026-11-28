@@ -12,7 +12,7 @@ See every dev server, port, project, container, database and coding agent on you
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B-black)
 [![Sponsor](https://img.shields.io/badge/sponsor-%E2%9D%A4-pink)](https://github.com/sponsors/islandboymv)
 
-[Website](https://islandboymv.github.io/devtop/) · [Screenshots](#what-it-does) · [Install](#install) · [Contribute](#contributing)
+[Website](https://devtop.islandboy.xyz/) · [Screenshots](#what-it-does) · [Install](#install) · [Contribute](#contributing)
 
 </div>
 
@@ -20,7 +20,7 @@ See every dev server, port, project, container, database and coding agent on you
 
 Activity Monitor tells you a process called `node` is using 4 GB. Devtop tells you it's **your shop project's Next dev server on port 4002, started two hours ago by a coding agent you forgot about**, and gives you a button to stop it.
 
-![Devtop in action: overview, stacks, coding agents, port registry, history, command palette and Diagnose](docs/images/demo.gif)
+![Devtop Overview](docs/images/overview-dark.png)
 
 <table>
 <tr><td><img src="docs/images/stacks.png" alt="Stacks"><br><b>Stacks</b>: start a whole project with one click</td><td><img src="docs/images/agents.png" alt="Agents"><br><b>Agents</b>: sessions, timelines and leftovers</td></tr>

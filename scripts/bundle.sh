@@ -37,7 +37,7 @@ cat > "$APP/Contents/Info.plist" <<P
 <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
 <key>NSHumanReadableCopyright</key><string>MIT licence · github.com/islandboymv/devtop</string>
 <key>NSHighResolutionCapable</key><true/>
-<key>SUFeedURL</key><string>https://islandboymv.github.io/devtop/appcast.xml</string>
+<key>SUFeedURL</key><string>https://devtop.islandboy.xyz/appcast.xml</string>
 <key>SUPublicEDKey</key><string>haJsNSr/l56kBkrz5VCmTShejQqOMWwOFLWryqmurZw=</string>
 <key>SUEnableAutomaticChecks</key><true/>
 <key>SUScheduledCheckInterval</key><integer>86400</integer>
