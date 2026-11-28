@@ -208,6 +208,25 @@ enum Demo {
     static func wave(_ m: Int, _ seed: Int) -> Double { (sin(Double(m) / 37 + Double(seed)) + sin(Double(m) / 11 + Double(seed) * 2)) / 4 + 0.5 }
 }
 
+/// A scripted walk through the app for recording the demo video: `DEVTOP_DEMO=1 DEVTOP_TOUR=1`.
+@MainActor enum Tour {
+    static var on: Bool { Demo.on && ProcessInfo.processInfo.environment["DEVTOP_TOUR"] != nil }
+    static func run(_ model: Model) {
+        guard on else { return }
+        Task { @MainActor in
+            func wait(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
+            model.section = .overview; await wait(4.5)
+            for (s, t) in [(Section.stacks, 3.2), (.agents, 3.2), (.services, 3.0), (.history, 3.0), (.processes, 2.6)] { model.section = s; await wait(t) }
+            model.section = .overview; await wait(1.2)
+            model.paletteSeed = "4000"; model.palette = true; await wait(3.4)
+            model.palette = false; await wait(0.6)
+            model.diagnoseSheet = true; await wait(6.5)
+            model.diagnoseSheet = false; await wait(1.5)
+            print("TOUR-DONE"); fflush(stdout)
+        }
+    }
+}
+
 /// Sample processes that move a little on every refresh.
 final class DemoSource: ProcessSource {
     private var tick = 0

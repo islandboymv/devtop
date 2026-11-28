@@ -247,6 +247,6 @@ struct DiagnoseSheet: View {
     }
     private func run() {
         findings = nil; progress = 0
-        Task { findings = await model.diagnose { progress = $0 } }
+        Task { findings = await model.diagnose(seconds: Demo.on ? 3 : 10) { progress = $0 } }
     }
 }

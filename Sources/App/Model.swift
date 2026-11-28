@@ -127,6 +127,8 @@ struct Digest {
     @Published var logs: LogRequest?
     @Published var diagnosing = false
     @Published var diagnoseSheet = false
+    /// Text the command palette types in when it opens (demo tour only).
+    var paletteSeed: String?
     let history = History(path: ProcessInfo.processInfo.environment["DEVTOP_HISTORY"] ?? Paths.support + "/history.sqlite")
     weak var table: TableController?
     @Published var palette = false

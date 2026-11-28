@@ -546,7 +546,15 @@ struct Palette: View {
             }
         }
         .frame(width: 620).glassSurface(cornerRadius: 20).shadow(color: .black.opacity(0.18), radius: 24, y: 10)
-        .onAppear { focused = true }.onChange(of: text) { index = 0 }
+        .onAppear {
+            focused = true
+            // The demo tour types into the palette, one key at a time.
+            if let seed = model.paletteSeed {
+                model.paletteSeed = nil
+                Task { for c in seed { try? await Task.sleep(for: .milliseconds(160)); text.append(c) } }
+            }
+        }
+        .onChange(of: text) { index = 0 }
     }
     private func run(_ items: [PaletteItem]) { guard items.indices.contains(index) else { return }; perform(items[index]) }
     private func close() { if let onClose { onClose() } else { model.palette = false } }

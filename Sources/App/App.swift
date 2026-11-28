@@ -29,6 +29,7 @@ import SwiftUI
         status.refresh()
         hotKey.refresh()
         _ = Updates.shared
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [model] in Tour.run(model) }
         NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.hotKey.refresh() }
         }

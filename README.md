@@ -20,7 +20,7 @@ See every dev server, port, project, container, database and coding agent on you
 
 Activity Monitor tells you a process called `node` is using 4 GB. Devtop tells you it's **your shop project's Next dev server on port 4002, started two hours ago by a coding agent you forgot about**, and gives you a button to stop it.
 
-![Devtop Overview](docs/images/overview-dark.png)
+![Devtop in action: overview, stacks, coding agents, port registry, history, command palette and Diagnose](docs/images/demo.gif)
 
 <table>
 <tr><td><img src="docs/images/stacks.png" alt="Stacks"><br><b>Stacks</b>: start a whole project with one click</td><td><img src="docs/images/agents.png" alt="Agents"><br><b>Agents</b>: sessions, timelines and leftovers</td></tr>
