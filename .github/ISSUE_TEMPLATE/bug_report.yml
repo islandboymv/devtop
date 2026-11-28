@@ -1,0 +1,45 @@
+name: 🐛 Bug report
+description: Something doesn't work as it should.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you expect, and what happened instead? Screenshots help.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open Stacks
+        2. Click Start on …
+        3. …
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Devtop version
+      description: Devtop › About Devtop, or the commit you built from.
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version and Mac
+      placeholder: macOS 26.1, MacBook Pro M3
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options: [Overview, Ports, Projects, Processes / Process Tree, Stacks, Port registry, Coding agents, Docker, Databases, Laravel Herd, Network, History, Alerts, Storage, Menu bar, Command palette, Command-line tool, Settings, Other]
+  - type: textarea
+    id: logs
+    attributes:
+      label: Anything else?
+      description: Crash reports are in Console › Crash Reports. Please remove anything private before pasting.

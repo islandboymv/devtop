@@ -1,0 +1,40 @@
+import Foundation
+
+/// A running coding agent and everything it has started. Only process data is used; conversations are never read.
+public struct AgentSession: Identifiable, Sendable {
+    public let proc: Proc, tool: String
+    public let children: [Proc] // everything below it, not including itself
+    public var id: ProcKey { proc.key }
+    public var cpu: Double { children.reduce(proc.cpu ?? 0) { $0 + ($1.cpu ?? 0) } }
+    public var memory: UInt64 { children.reduce(proc.memory ?? 0) { $0 + ($1.memory ?? 0) } }
+    public var ports: [UInt16] { Set(children.flatMap(\.listeners).map(\.port)).sorted() }
+    public var working: Bool { cpu > 3 }
+
+    private static let tools: [String: String] = ["claude": "Claude Code", "codex": "Codex", "gemini": "Gemini CLI", "aider": "Aider", "opencode": "OpenCode",
+                                                  "cursor-agent": "Cursor Agent", "goose": "Goose", "amp": "Amp", "copilot": "Copilot CLI", "droid": "Droid"]
+    private static let names: Set<String> = Set(tools.keys)
+    static func tool(_ p: Proc) -> String? {
+        // Nearly every process is ruled out here without touching its command line.
+        let versionNamed = p.name.utf8.first.map { $0 >= 48 && $0 <= 57 } ?? false, runtime = RuntimeLabel.isRuntime(p.name)
+        guard versionNamed || runtime || names.contains(p.name) || names.contains(p.label) else { return nil }
+        guard !p.path.contains(".app/Contents/") else { return nil } // desktop apps and their helpers
+        let arg0 = p.command.split(separator: " ", maxSplits: 1).first.map { ($0 as Substring).split(separator: "/").last.map(String.init) ?? "" } ?? ""
+        if let t = tools[p.name.lowercased()] ?? tools[p.label.lowercased()] ?? tools[arg0.lowercased()] { return t }
+        // Installed as a script: "node /path/bin/codex"
+        guard runtime, let s = p.command.split(separator: " ").dropFirst().first(where: { !$0.hasPrefix("-") }),
+              let f = s.split(separator: "/").last else { return nil }
+        return tools[(String(f) as NSString).deletingPathExtension.lowercased()]
+    }
+
+    public static func all(_ procs: [Proc]) -> [AgentSession] {
+        let found = procs.compactMap { p in tool(p).map { (p, $0) } }
+        guard !found.isEmpty else { return [] }
+        let byPid = Dictionary(procs.map { ($0.pid, $0) }, uniquingKeysWith: { a, _ in a }), ids = Set(found.map { $0.0.pid })
+        return found.filter { p, _ in // an agent's own helpers are not separate sessions
+            var up = p.ppid, n = 0
+            while let x = byPid[up], n < 64 { if ids.contains(x.pid) { return false }; up = x.ppid; n += 1 }
+            return true
+        }.map { p, t in AgentSession(proc: p, tool: t, children: ProcTree.subtree(of: p.key, in: procs).filter { $0.key != p.key }) }
+            .sorted { ($0.proc.project ?? "~", $0.proc.pid) < ($1.proc.project ?? "~", $1.proc.pid) }
+    }
+}

@@ -1,0 +1,106 @@
+<div align="center">
+
+<img src="Resources/icon-256.png" width="128" alt="Devtop icon">
+
+# Devtop
+
+**htop for developers, as a native Mac app.**
+See every dev server, port, project, container, database and coding agent on your Mac, and start, stop or fix them in one place.
+
+[![CI](https://github.com/islandboymv/devtop/actions/workflows/ci.yml/badge.svg)](https://github.com/islandboymv/devtop/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![macOS 14+](https://img.shields.io/badge/macOS-14%2B-black)
+[![Sponsor](https://img.shields.io/badge/sponsor-%E2%9D%A4-pink)](https://github.com/sponsors/islandboymv)
+
+</div>
+
+---
+
+Activity Monitor tells you a process called `node` is using 4 GB. Devtop tells you it's **your shop project's Next dev server on port 4002, started two hours ago by a coding agent you forgot about**, and gives you a button to stop it.
+
+<!-- Screenshots: add docs/images/overview.png and friends, then uncomment.
+![Overview](docs/images/overview.png)
+-->
+
+## What it does
+
+**Always on**
+- **Overview**: CPU, memory, network and disk at a glance, every running dev server as a card, projects ranked by memory, and things worth a look.
+- **Ports**: every listening port, who owns it, and whether other machines on your network can reach it.
+- **Projects**: processes grouped by the project folder they run from, with git status and one-click stop.
+- **Processes and Process Tree**: fast native tables with search such as `port:3000 project:shop cpu>20 mem>500`.
+- **Diagnose** (⇧⌘D): a 10-second check that explains in plain language why your Mac feels slow.
+- **Command palette** (⌘K), also from anywhere with **⌃⌥Space**. Type `3000` to see what's on port 3000.
+
+**Modules you can switch on or off**
+
+| Module | What it adds |
+|---|---|
+| Stacks | Start and stop everything a project needs with one click. Suggested from `package.json`, Laravel, `Procfile` and compose files. Output goes to log files. |
+| Port registry | Reads a `PORTS.md` saying which project owns which port, warns about clashes, and shows a live board. [Format](docs/port-registry.md) |
+| Coding agents | Terminal coding agents such as Codex, Gemini CLI, Aider and others: what each session started, a timeline, and anything left running after it ended. |
+| Docker | Containers by compose project, with usage, logs, start, stop and restart. Docker Desktop, OrbStack and Colima. |
+| Databases | PostgreSQL, MySQL and Redis servers, their sizes and which projects use them. Starts and stops DBngin servers. |
+| Laravel Herd | Herd sites, HTTPS status, PHP version and logs. |
+| Network | Traffic per process and the hosts each process talks to. |
+| History | CPU and memory per project for 30 days, build and test times, and response times for servers you watch. |
+| Alerts | Processes stuck at high CPU, and memory that keeps climbing. |
+| Storage | What developer caches use, and what is safe to clean. |
+| Git status | Branch and changed files for each project. |
+
+A module that is off has no screen and does **no background work**. You pick yours on first launch and can change them any time in **Settings › Modules**. See [docs/modules.md](docs/modules.md).
+
+**Command-line tool**
+
+```sh
+devtop who 3000        # what is listening on port 3000
+devtop stop 3000       # stop it (asks first)
+devtop free 4000       # next free port, skipping registered ones
+devtop agents --json   # running coding agents, for scripts
+```
+
+## Fast and light
+
+Devtop reads process data straight from the kernel (`libproc`, `sysctl`) and draws its tables with AppKit. It uses about **1–2% CPU** while visible on an M1 Pro and **under 0.5%** in the background, and slows down when its window is hidden.
+
+## Private by design
+
+Everything stays on your Mac. Devtop reads process names, command lines and working folders, but **never environment variables**. From a project's `.env` it reads only database connection keys, never passwords. Nothing is sent anywhere. See [docs/privacy.md](docs/privacy.md).
+
+## Install
+
+Devtop is in early development and is built from source for now. Signed downloads will come once the project can pay for an Apple Developer ID; [sponsoring](#support-devtop) helps.
+
+Requirements: macOS 14 or later, and Xcode 16 or later (macOS 26+ shows the Liquid Glass design).
+
+```sh
+git clone https://github.com/islandboymv/devtop.git
+cd devtop
+scripts/bundle.sh            # builds dist/Devtop.app
+open dist/Devtop.app
+```
+
+To put the command-line tool on your PATH, use **Settings › Integrations › Copy Install Command**.
+
+## Contributing
+
+Ideas, bug reports and pull requests are all welcome.
+
+- 💡 **Ideas and questions**: [Discussions](https://github.com/islandboymv/devtop/discussions)
+- 🐛 **Bugs**: [open an issue](https://github.com/islandboymv/devtop/issues/new/choose)
+- 🛠 **Code**: read [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/architecture.md](docs/architecture.md). Issues labelled `good first issue` are a good place to start.
+
+The [roadmap](docs/ROADMAP.md) lists what's planned and where help is most useful.
+
+## Support Devtop
+
+Devtop is free and open source. If it saves you time, you can support its development:
+
+- [GitHub Sponsors](https://github.com/sponsors/islandboymv): monthly or one-off
+- Ko-fi: link coming soon
+
+Sponsorship pays for an Apple Developer ID, so releases can be signed and notarised, and for time spent on the roadmap.
+
+## License
+
+[MIT](LICENSE). Devtop is not affiliated with Apple.

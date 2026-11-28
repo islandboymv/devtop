@@ -1,0 +1,9 @@
+.build/
+.build-debug/
+dist/
+.DS_Store
+.swiftpm/
+*.xcodeproj/
+xcuserdata/
+# Local reports and screenshots made by scripts
+docs/report/

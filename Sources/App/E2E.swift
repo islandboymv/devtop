@@ -1,0 +1,377 @@
+#if DEBUG
+import AppKit
+import Engine
+import SwiftUI
+
+/// Drives the real window and checks the result. Only ever stops processes it started itself.
+@MainActor final class E2E {
+    private let model: Model, status: StatusItem
+    private let dir = ProcessInfo.processInfo.environment["DEVTOP_E2E"]!
+    private var passed = 0, failed = 0, children: [Process] = [], orphans: [Int32] = []
+    private var alerts: [String] = [], answer = true
+
+    init(_ m: Model, _ s: StatusItem) { model = m; status = s }
+    func start() {
+        model.alwaysVisible = true; model.setVisible(true)
+        for m in Module.allCases { model.modules.set(m, true) } // test every module
+        model.ask = { [self] a in alerts.append(a.messageText); return answer }
+        model.tell = { [self] a in alerts.append(a.messageText) }
+        Task { await run() }
+    }
+    private func check(_ ok: Bool, _ name: String, _ detail: @autoclosure () -> String = "") {
+        if ok { passed += 1 } else { failed += 1 }
+        print("\(ok ? "PASS" : "FAIL")  \(name)\(ok ? "" : "  → " + detail())"); fflush(stdout)
+    }
+    private func wait(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
+    private func until(_ t: Double = 8, _ f: () -> Bool) async -> Bool {
+        let end = Date().addingTimeInterval(t)
+        while Date() < end { if f() { return true }; await wait(0.1) }
+        return f()
+    }
+    private func spawn(_ exe: String, _ args: [String], cwd: String) -> Process {
+        let p = Process(); p.executableURL = URL(fileURLWithPath: exe); p.arguments = args; p.currentDirectoryURL = URL(fileURLWithPath: cwd)
+        p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice; p.standardInput = FileHandle.nullDevice
+        try? p.run(); children.append(p); return p
+    }
+    private func proc(_ pid: Int32) -> Proc? { model.live.snapshot?.procs.first { $0.pid == pid } }
+    private var window: NSWindow? { NSApp.windows.first { $0.identifier?.rawValue.hasPrefix("main") == true } }
+    private var rows: [[String]] { model.table?.visibleRows ?? [] }
+
+    private func shot(_ name: String, _ v: NSView? = nil) -> Int {
+        guard let v = v ?? window?.contentView?.superview, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return 0 }
+        v.cacheDisplay(in: v.bounds, to: rep)
+        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(dir)/\(name).png"))
+        // Distinct colours in the content area, from just below the toolbar: a blank screen has only a few.
+        var seen = Set<UInt32>()
+        for x in stride(from: rep.pixelsWide / 7, to: rep.pixelsWide - 4, by: 3) { for y in stride(from: rep.pixelsHigh / 14, to: rep.pixelsHigh - 4, by: 3) {
+            if let c = rep.colorAt(x: x, y: y) { seen.insert(UInt32(c.redComponent * 255) << 16 | UInt32(c.greenComponent * 255) << 8 | UInt32(c.blueComponent * 255)) }
+        } }
+        return seen.count
+    }
+    private static func footprint() -> Double {
+        var r = rusage_info_v4()
+        _ = withUnsafeMutablePointer(to: &r) { $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(getpid(), RUSAGE_INFO_V4, $0) } }
+        return Double(r.ri_phys_footprint) / 1_048_576
+    }
+
+    private func devTools(base: String, proj: String, py: String) async {
+        // Stacks: start, logs, port guard, stop. Port 8196 is unregistered and only used here.
+        let root = base + "/e2e-stack"
+        try? FileManager.default.createDirectory(atPath: root, withIntermediateDirectories: true)
+        let part = StackPart(name: "web", command: "\(py) -u -m http.server 8196 --bind 127.0.0.1", port: 8196)
+        let stack = Stack(root: root, parts: [part])
+        model.stacks.save(stack)
+        check(StackFile.load().contains { $0.root == root }, "stacks: saved to the test file")
+        model.section = .stacks; await wait(1.5)
+        model.stacks.start(stack, procs: model.live.snapshot?.procs ?? [])
+        let started = model.stacks.runner.started(root, "web")
+        check(started != nil, "stacks: part starts")
+        check(await until(15) { self.model.live.snapshot?.procs.contains { $0.listeners.contains { $0.port == 8196 } } == true }, "stacks: server listens on its port")
+        let log = started.map { (try? String(contentsOfFile: $0.log, encoding: .utf8)) ?? "" } ?? ""
+        check(await until(8) { ((try? String(contentsOfFile: started?.log ?? "", encoding: .utf8)) ?? "").contains("Serving HTTP") }, "stacks: output goes to its log", log)
+        let clash = Stack(root: proj, parts: [StackPart(name: "other", command: "true", port: 8196)])
+        model.stacks.start(clash, procs: model.live.snapshot?.procs ?? [])
+        check(model.stacks.runner.started(proj, "other") == nil, "stacks: a busy port is refused")
+        if let p = model.live.snapshot?.procs.first(where: { $0.listeners.contains { $0.port == 8196 } }) {
+            model.showLogs("e2e", proc: p, root: root)
+            check(await until(5) { self.model.logs?.sources.contains { $0.name.hasPrefix("Output of web") } == true }, "logs: stack output is offered for its process", "\(model.logs?.sources.map(\.name) ?? [])")
+            await wait(1.5); check(shot("logs") > 12, "logs: viewer draws")
+            model.logs = nil; await wait(0.5)
+            let hits = Palette.items(model, "who 8196")
+            check(hits.first?.title.contains(":8196 is") == true, "palette: who 8196 finds the server", "\(hits.map(\.title))")
+            check(Palette.items(model, "8199").first?.title == ":8199 is free", "palette: a free port says so")
+        }
+
+        // Response checks on a watched server
+        model.checks.toggle(8196)
+        check(await until(12) { self.model.checks.last["port:8196"]?.hasPrefix("200") == true }, "checks: watched server answers", model.checks.last["port:8196"] ?? "")
+        check(model.history?.checks("port:8196", since: Date().addingTimeInterval(-120)).isEmpty == false, "checks: saved to history")
+        model.checks.toggle(8196)
+        check(!model.checks.isWatched(8196), "checks: unwatch")
+
+        model.stacks.stop(stack, model: model)
+        check(await until(10) { self.model.stacks.runner.started(root, "web") == nil }, "stacks: stop ends the part")
+        check(await until(10) { self.model.live.snapshot?.procs.contains { $0.listeners.contains { $0.port == 8196 } } == false }, "stacks: port is free again")
+        check(alerts.isEmpty || !alerts.last!.contains("e2e-stack"), "stacks: stopping its own part needs no question", "\(alerts)")
+        model.stacks.remove(stack)
+
+        // Leftovers: a server orphaned from an agent-style scratch folder (port 8197, unregistered).
+        let scratch = NSTemporaryDirectory() + "codex-e2e-\(getpid())/scratchpad"
+        try? FileManager.default.createDirectory(atPath: scratch, withIntermediateDirectories: true)
+        let sh = spawn("/bin/sh", ["-c", "\(py) -m http.server 8197 --bind 127.0.0.1 >/dev/null 2>&1 & echo $!"], cwd: scratch)
+        sh.waitUntilExit()
+        model.section = .agents
+        check(await until(20) {
+            if let l = self.model.extras.leftovers.first(where: { $0.proc.listeners.contains { $0.port == 8197 } }) { if !self.orphans.contains(l.proc.pid) { self.orphans.append(l.proc.pid) }; return true }
+            return false
+        }, "leftovers: orphaned scratch-folder server is found")
+        check(await until(14) { self.model.digests.digest.insights.contains { $0.kind == .leftover } }, "leftovers: shown in Worth a look")
+        // Even if detection failed, stop the orphan this test started (only ours: our port and our scratch folder).
+        for p in model.live.snapshot?.procs ?? [] where p.listeners.contains(where: { $0.port == 8197 }) && p.cwd.contains("codex-e2e-\(getpid())") && !orphans.contains(p.pid) { orphans.append(p.pid) }
+        for pid in orphans { kill(pid, SIGTERM) }
+        try? FileManager.default.removeItem(atPath: (scratch as NSString).deletingLastPathComponent)
+
+        // Build timing: a process whose command line reads "npm run build" inside a project.
+        let before = model.extras.builds
+        let bin = base + "/bin"
+        try? FileManager.default.createDirectory(atPath: bin, withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: bin + "/npm", contents: Data("#!/bin/sh\nsleep 4\n".utf8), attributes: [.posixPermissions: 0o755])
+        _ = spawn(bin + "/npm", ["run", "build"], cwd: proj)
+        check(await until(20) { self.model.extras.builds > before }, "builds: a finished build is recorded")
+        check(model.history?.builds(since: Date().addingTimeInterval(-120)).contains { $0.command == "npm run build" && $0.seconds >= 3 } == true, "builds: saved with its duration",
+              "\(model.history?.builds(since: Date().addingTimeInterval(-120)).map { "\($0.command) \($0.seconds)" } ?? [])")
+
+        // Diagnose
+        let findings = await model.diagnose(seconds: 2) { _ in }
+        check(!findings.isEmpty, "diagnose: explains what it saw", "\(findings.map(\.title))")
+        model.diagnoseSheet = true; await wait(1); check(model.diagnoseSheet, "diagnose: sheet opens"); model.diagnoseSheet = false; await wait(13)
+
+        // Read-only integrations: nothing of the person's is started, stopped or deleted.
+        if DBngin.installed {
+            let list = await Task.detached { DBngin.servers() }.value
+            check(list != nil, "databases: DBngin lists its servers", "")
+        }
+        let old = base + "/old-proj"
+        try? FileManager.default.createDirectory(atPath: old + "/node_modules", withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: old + "/node_modules/big.bin", contents: Data(count: 25 << 20))
+        FileManager.default.createFile(atPath: old + "/package.json", contents: Data("{}".utf8))
+        let past = Date().addingTimeInterval(-120 * 86400)
+        for f in ["", "/package.json", "/node_modules"] { try? FileManager.default.setAttributes([.modificationDate: past], ofItemAtPath: old + f) }
+        let found = await Task.detached { Cleanup.suggest(projects: base) }.value
+        check(found.contains { $0.title == "old-proj › node_modules" }, "cleanup: stale node_modules is suggested", "\(found.map(\.title))")
+        check(!found.contains { $0.title.hasPrefix("e2e-proj") }, "cleanup: active projects are left alone")
+
+        // Modules: a switched-off module leaves the sidebar, clears its data and stops its background work.
+        model.section = .docker; await wait(2)
+        model.modules.set(.docker, false); await wait(1)
+        check(!Section.develop.contains(.docker) && model.section == .overview, "modules: Docker off hides its screen", "\(model.section)")
+        await wait(5)
+        check(model.docker.containers.isEmpty && model.docker.available == nil, "modules: Docker off stops polling")
+        check(Palette.items(model, "docker").allSatisfy { $0.id != "sDocker" }, "modules: palette hides it")
+        model.modules.set(.docker, true); await wait(1)
+        check(Section.develop.contains(.docker), "modules: Docker back on")
+        model.modules.set(.agents, false); model.section = .overview; await wait(5)
+        check(model.digests.digest.agents.isEmpty && model.extras.leftovers.isEmpty, "modules: agents off stops tracking")
+        model.modules.set(.agents, true)
+        model.modules.set(.registry, false); await wait(1)
+        check(model.registry == nil && !Section.develop.contains(.services), "modules: registry off unloads it")
+        model.modules.set(.registry, true); await wait(1)
+    }
+
+    private func run() async {
+        let began = Date(); _ = began
+        let base = dir + "/work", proj = base + "/e2e-proj"
+        try? FileManager.default.createDirectory(atPath: proj, withIntermediateDirectories: true)
+        let g = spawn("/usr/bin/git", ["init", "-q", "-b", "e2e-branch", proj], cwd: base); g.waitUntilExit()
+        let py = "/usr/bin/python3"
+        check(await until { self.model.live.snapshot != nil && self.window != nil }, "launch: window and first sample")
+        check(await until { (self.model.live.stats.cpu) > 0 }, "launch: CPU figures arrive")
+
+        // --- servers, ports, search
+        let web = spawn(py, ["-m", "http.server", "8192", "--bind", "127.0.0.1"], cwd: proj)
+        model.section = .ports
+        guard await until(15, { self.rows.contains { $0.first == ":8192" } }) else { check(false, "ports: a new server appears"); for c in children where c.isRunning { kill(c.processIdentifier, SIGKILL) }; print("RESULT aborted"); exit(1) }
+        check(true, "ports: a new server appears")
+        check(await until(40) { self.rows.first { $0.first == ":8192" }?.contains("e2e-proj") == true }, "ports: row names its project", "\(rows.first { $0.first == ":8192" } ?? [])")
+        let sorted = rows.compactMap { UInt16($0[0].dropFirst()) }
+        check(sorted == sorted.sorted(), "ports: sorted by port")
+        for (q, n) in [("port:8192", 1), ("project:e2e-proj", 1), ("port:1", 0), ("8192 zzz", 0), ("is:server port:8192", 1)] {
+            model.query = q; await wait(0.4)
+            check(rows.count == n, "search '\(q)' gives \(n)", "\(rows.count)")
+        }
+        model.query = ""
+        check(await Integrations.check(URL(string: "http://localhost:8192")!).hasPrefix("200"), "health check: a live server answers 200")
+        check(await Integrations.check(URL(string: "http://localhost:8199")!) == "No HTTP response", "health check: a closed port says so")
+
+        // --- overview
+        model.section = .overview
+        check(await until(10) { self.model.digests.digest.servers.contains { $0.port == 8192 } }, "overview: server card present")
+        check(await until(30) { self.model.git.info.values.contains { $0.branch == "e2e-branch" } }, "overview: git branch found")
+        if model.registry != nil {
+            let used = Set((model.live.snapshot?.procs ?? []).flatMap { $0.listeners.map(\.port) })
+            if !used.contains(4018) {
+                let bad = spawn(py, ["-m", "http.server", "4018", "--bind", "127.0.0.1"], cwd: proj)
+                check(await until(14) { self.model.digests.digest.insights.contains { $0.kind == .conflict && $0.port == 4018 } }, "registry: conflict flagged")
+                check(model.digests.digest.insights.first?.kind == .conflict, "registry: conflict listed first")
+                bad.terminate(); bad.waitUntilExit()
+                check(await until(14) { !self.model.digests.digest.insights.contains { $0.port == 4018 } }, "registry: conflict clears when the server stops")
+            }
+        }
+        check(await until(14) { self.model.events.events.contains { $0.port == 8192 || $0.port == 4018 } }, "activity: starts and stops are recorded")
+
+        // --- projects
+        model.section = .projects
+        check(await until(10) { self.rows.contains { $0[0].hasPrefix("e2e-proj") } }, "projects: project listed")
+        check(await until(30) { self.rows.first { $0[0].hasPrefix("e2e-proj") }?.contains { $0.hasPrefix("e2e-branch") } == true }, "projects: branch column filled")
+        if let o = model.table?.view, let i = rows.firstIndex(where: { $0[0].hasPrefix("e2e-proj") }) {
+            o.selectRowIndexes([i], byExtendingSelection: false); await wait(0.5)
+            check(model.projectRoot?.hasSuffix("e2e-proj") == true, "projects: selecting one opens its inspector")
+            o.expandItem(o.item(atRow: i)); await wait(0.3)
+            check(o.numberOfRows > i + 1, "projects: expands to its processes")
+        }
+        check(Integrations.report("t", model.procs(in: model.projectRoot ?? ""), git: nil).contains("8192"), "projects: Markdown report includes ports")
+
+        // --- processes
+        model.section = .processes; model.query = ""; await wait(1.5)
+        check(rows.count > 200, "processes: full list", "\(rows.count)")
+        if let o = model.table?.view {
+            o.sortDescriptors = [NSSortDescriptor(key: "memory", ascending: false)]; await wait(0.6)
+            let m = (0..<min(40, o.numberOfRows)).compactMap { (o.item(atRow: $0) as? Node)?.memory }
+            check(m == m.sorted(by: >), "processes: sorts by memory")
+            o.sortDescriptors = [NSSortDescriptor(key: "name", ascending: true)]; await wait(0.6)
+            let n = (0..<min(40, o.numberOfRows)).compactMap { (o.item(atRow: $0) as? Node)?.proc?.label }
+            check(n == n.sorted { $0.localizedStandardCompare($1) == .orderedAscending }, "processes: sorts by name")
+        }
+        model.inspect(proc(web.processIdentifier)!.key)
+        check(await until { self.model.details.proc?.pid == web.processIdentifier && self.model.details.detail != nil }, "inspector: shows the process")
+        check(model.details.proc?.command.contains("http.server") == true, "inspector: full command")
+        check(model.details.detail?.sockets.contains { $0.contains("8192") } == true, "inspector: sockets")
+        check(model.details.ancestors.contains { $0.pid == getpid() }, "inspector: shows what started it")
+        check(model.details.detail?.threads ?? 0 > 0, "inspector: threads")
+
+        // --- tree
+        model.section = .tree; model.query = "pid:\(web.processIdentifier)"; await wait(1)
+        check(rows.count >= 3 && rows.last?.contains { $0.contains("http.server") } == true, "tree: filtered path from launchd down", "\(rows.map { $0[0] })")
+        model.query = ""
+
+        // --- pause
+        let t0 = model.live.cpu
+        model.paused = true; await wait(0.5); let a = model.live.cpu; await wait(5)
+        check(model.live.cpu == a, "pause: updates stop"); model.paused = false
+        check(await until(5) { self.model.live.cpu != a }, "pause: updates resume"); _ = t0
+
+        // --- stopping
+        answer = false; alerts = []
+        model.stop([proc(web.processIdentifier)!], what: "web", force: false); await wait(1)
+        check(web.isRunning && alerts.count == 1, "stop: Cancel leaves it running")
+        answer = true; alerts = []
+        model.section = .ports
+        _ = await until { self.rows.contains { $0.first == ":8192" } }
+        model.stop([proc(web.processIdentifier)!], what: "web", force: false)
+        check(await until(4) { !web.isRunning }, "stop: confirmed stop ends it")
+        check(await until(10) { !self.rows.contains { $0.first == ":8192" } }, "stop: row disappears")
+        await wait(5.5); check(alerts.count == 1, "stop: no force prompt after a clean exit", "\(alerts)")
+
+        let stubborn = spawn(py, ["-c", "import signal,time\nsignal.signal(signal.SIGTERM,signal.SIG_IGN)\ntime.sleep(90)"], cwd: proj)
+        check(await until(6) { self.proc(stubborn.processIdentifier) != nil }, "stubborn: seen"); await wait(0.5)
+        alerts = []; model.stop([proc(stubborn.processIdentifier)!], what: "stubborn", force: false); await wait(2)
+        check(stubborn.isRunning, "stubborn: survives a normal stop")
+        check(await until(8) { !stubborn.isRunning }, "stubborn: force stop offered, then ends it")
+        check(alerts.count == 2 && alerts.last?.hasPrefix("Force stop") == true, "stubborn: asked separately before forcing", "\(alerts)")
+
+        let parent = spawn("/bin/sh", ["-c", "\(py) -m http.server 8193 --bind 127.0.0.1 & wait"], cwd: proj)
+        check(await until(8) { self.model.live.snapshot?.procs.contains { $0.ppid == parent.processIdentifier } == true }, "tree stop: child seen")
+        let child = model.live.snapshot!.procs.first { $0.ppid == parent.processIdentifier }!
+        model.stopTree(proc(parent.processIdentifier)!)
+        check(await until(6) { !parent.isRunning && !Stop.alive(child.key) }, "tree stop: parent and child both end")
+
+        let shell = spawn("/bin/zsh", ["-fc", "zmodload zsh/zselect; zselect -t 6000"], cwd: proj), srv = spawn(py, ["-m", "http.server", "8194", "--bind", "127.0.0.1"], cwd: proj)
+        check(await until(8) { self.proc(shell.processIdentifier)?.projectRoot?.hasSuffix("e2e-proj") == true && self.proc(srv.processIdentifier)?.projectRoot != nil }, "project stop: both seen")
+        let root = proc(srv.processIdentifier)!.projectRoot!
+        check(root.hasSuffix("e2e-proj"), "project stop: correct project", root)
+        if root.hasSuffix("e2e-proj") {
+            let before = Set(model.live.snapshot!.procs.filter { $0.projectRoot != nil && $0.projectRoot != root && $0.name == "zsh" }.map(\.key))
+            model.stopProject(ProjectUsage(root: root, procs: model.procs(in: root)))
+            check(await until(6) { !srv.isRunning }, "project stop: server ends")
+            check(shell.isRunning, "project stop: shell is left alone")
+            check(before.allSatisfy { Stop.alive($0) }, "project stop: other projects untouched")
+            shell.terminate()
+        }
+        alerts = []; model.stop([proc(getpid())!], what: "self", force: true)
+        check(alerts == ["Nothing to stop"], "stop: refuses to stop itself", "\(alerts)")
+        if let l = proc(1) { alerts = []; model.stop([l], what: "launchd", force: true); check(alerts == ["Nothing to stop"], "stop: refuses launchd") }
+
+        for name in ["com.docker.backend", "OrbStack Helper", "limactl"] {
+            alerts = []
+            model.stop([Proc(key: .init(pid: 999_999, start: 1), ppid: 1, uid: getuid(), name: name, label: name)], what: name, force: true)
+            check(alerts == ["Docker was left running"], "stop: refuses \(name)", "\(alerts)")
+        }
+
+        // --- palette
+        check(Palette.items(model, "docker").contains { $0.title == "Docker" }, "palette: finds screens")
+        check(Palette.items(model, UUID().uuidString).isEmpty, "palette: no false matches")
+        Palette.items(model, "history").first?.run(); await wait(0.5)
+        check(model.section == .history, "palette: runs an action")
+        model.palette = true; await wait(0.6); _ = shot("palette"); model.palette = false
+
+        // --- history
+        let now = Date()
+        for m in 0..<120 { model.history?.add([root: (Double(20 + m % 30), Double(300 + m) * 1_048_576), History.system: (30 + 10 * sin(Double(m) / 9), 12e9 + Double(m) * 1e7)], at: now.addingTimeInterval(Double(m - 120) * 60)) }
+        model.history?.flush()
+        check((model.history?.points(History.system, since: now.addingTimeInterval(-86400)).count ?? 0) > 15, "history: stored and read back")
+
+        // --- docker
+        model.section = .docker
+        check(await until(15) { self.model.docker.available != nil }, "docker: state known")
+        if ProcessInfo.processInfo.environment["DEVTOP_DOCKER"] != nil {
+            check(await until { self.model.docker.containers.count == 3 }, "docker: lists containers")
+            check(await until(12) { self.model.docker.containers.first { $0.name == "shop-web" }?.cpu != nil }, "docker: CPU after two samples")
+            let w = model.docker.containers.first { $0.name == "shop-web" }!
+            check(await model.docker.logs(w).contains("hello from the container"), "docker: logs")
+            model.docker.perform(.stop, w)
+            check(await until { self.model.docker.containers.first { $0.name == "shop-web" }?.running == false }, "docker: stop")
+            model.docker.perform(.start, w)
+            check(await until { self.model.docker.containers.first { $0.name == "shop-web" }?.running == true }, "docker: start")
+            let dockerPort = Server(proc: Proc(key: .init(pid: 999_998, start: 1), ppid: 1, uid: getuid(), name: "com.docker.backend", label: "Docker"), port: 8080, addresses: ["*"])
+            check(model.docker.container(dockerPort)?.name == "shop-web", "docker: port maps to its container")
+            alerts = []; model.stopServer(dockerPort)
+            check(await until { self.model.docker.containers.first { $0.name == "shop-web" }?.running == false } && alerts == ["Stop shop-web?"], "docker: stopping a port stops only that container", "\(alerts)")
+            model.docker.perform(.start, w); _ = await until { self.model.docker.containers.first { $0.name == "shop-web" }?.running == true }
+            model.docker.perform(.stop, model.docker.containers.first { $0.name == "shop-db" }!)
+            check(await until { self.model.docker.error?.contains("database is busy") == true }, "docker: engine errors are shown")
+        }
+
+        // --- agents, storage
+        model.section = .agents; await wait(3)
+        check(model.digests.digest.agents.allSatisfy { !$0.tool.isEmpty }, "agents: screen loads")
+        model.section = .storage; model.storage.scan(nil); await wait(0.3)
+        model.storage.cancel(); check(!model.storage.scanning, "storage: cancel works")
+        model.storage.scan(nil); let t = Date()
+        check(await until(180) { !self.model.storage.scanning }, "storage: scan completes", "")
+        print("INFO  storage scan took \(Int(-t.timeIntervalSinceNow)) s and found \(model.storage.items.count) caches")
+
+        // --- menu bar (skipped when macOS has hidden the item, e.g. a full menu bar beside the notch)
+        if !status.debugShown { print("SKIP  menu bar: macOS is hiding this copy's item (menu bar full) · \(status.debugFrame)") }
+        else {
+            status.toggle(); await wait(2)
+            check(NSApp.windows.contains { $0.className.contains("Popover") && $0.isVisible }, "menu bar: panel opens", status.debugFrame)
+            status.toggle(); await wait(0.6)
+            check(!NSApp.windows.contains { $0.className.contains("Popover") && $0.isVisible }, "menu bar: panel closes")
+        }
+
+        // --- developer tools
+        await devTools(base: base, proj: proj, py: py)
+
+        // --- every screen at several widths, dark and light
+        let srv2 = spawn(py, ["-m", "http.server", "8195", "--bind", "0.0.0.0"], cwd: proj)
+        await wait(5)
+        for look in ["dark", "light"] {
+            NSApp.appearance = NSAppearance(named: look == "dark" ? .darkAqua : .aqua)
+            for (w, h) in look == "dark" ? [(900, 640), (1440, 860), (1920, 1040), (2560, 1300)] : [(1440, 860)] {
+                window?.setFrame(NSRect(x: 0, y: 0, width: w, height: h), display: true)
+                for s in Section.allCases {
+                    model.query = ""; model.section = s; await wait(1.6)
+                    let n = shot("\(look)-\(w)-\(s.rawValue.replacingOccurrences(of: " ", with: ""))")
+                    check(n > 12, "screen \(s.rawValue) \(look) \(w)", "\(n) colours")
+                    check((window?.frame.width ?? 0) >= CGFloat(min(w, 1400)), "  width kept", "\(window?.frame.width ?? 0)")
+                }
+            }
+        }
+        srv2.terminate()
+
+        // --- soak
+        let m0 = Self.footprint()
+        for i in 0..<90 { model.section = Section.allCases[i % Section.allCases.count]; model.query = i % 3 == 0 ? "node" : ""; await wait(0.25) }
+        model.query = ""; await wait(3); let m1 = Self.footprint()
+        for i in 0..<90 { model.section = Section.allCases[i % Section.allCases.count]; await wait(0.25) }
+        await wait(3); let m2 = Self.footprint()
+        print(String(format: "INFO  memory %.0f → %.0f → %.0f MB over 180 screen changes", m0, m1, m2))
+        check(m2 - m1 < 15, "soak: memory is steady on the second pass", "\(m2 - m1) MB")
+
+        for c in children where c.isRunning { kill(c.processIdentifier, SIGKILL) }
+        for pid in orphans { kill(pid, SIGKILL) }
+        print("RESULT  \(passed) passed, \(failed) failed"); fflush(stdout)
+        NSApp.terminate(nil)
+    }
+}
+#endif

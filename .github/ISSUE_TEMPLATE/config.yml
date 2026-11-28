@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 💡 Idea or feature request
+    url: https://github.com/islandboymv/devtop/discussions/new?category=ideas
+    about: Share ideas in Discussions so others can vote and add to them.
+  - name: ❓ Question
+    url: https://github.com/islandboymv/devtop/discussions/new?category=q-a
+    about: Ask how something works.
+  - name: 🔒 Security problem
+    url: https://github.com/islandboymv/devtop/security/advisories/new
+    about: Report privately, please don't open a public issue.

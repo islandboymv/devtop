@@ -1,0 +1,29 @@
+name: ✨ Feature (agreed in Discussions)
+description: For features already discussed. New ideas go to Discussions first.
+labels: [enhancement]
+body:
+  - type: input
+    id: discussion
+    attributes:
+      label: Link to the discussion
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem does it solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed change
+      description: Which screen or module, and how it should work. Should it be a module people can switch off?
+    validations:
+      required: true
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Contributing
+      options:
+        - label: I'd like to work on this

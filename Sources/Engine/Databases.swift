@@ -1,0 +1,182 @@
+import Foundation
+
+/// A database server known to DBngin, or found running.
+public struct DBServer: Identifiable, Hashable, Sendable {
+    public let id: String         // DBngin id, or "pid:<n>" for servers DBngin doesn't manage
+    public let name: String, type: String, version: String
+    public let port: UInt16
+    public var running: Bool
+    public let managed: Bool      // started and stopped through DBngin
+    public var binaries: String = ""  // folder whose bin/ has psql, mysql, redis-cli
+    public var engine: String { type.lowercased() }
+    public init(id: String, name: String, type: String, version: String, port: UInt16, running: Bool, managed: Bool, binaries: String = "") {
+        self.id = id; self.name = name; self.type = type; self.version = version; self.port = port; self.running = running; self.managed = managed; self.binaries = binaries
+    }
+}
+
+public struct DBInfo: Sendable, Equatable {
+    public struct Database: Sendable, Equatable, Identifiable { public let name: String; public let bytes: UInt64?; public var id: String { name } }
+    public var databases: [Database] = []
+    public var connections: Int?
+    public var memory: UInt64?     // Redis only
+    public var problem: String?
+}
+
+/// Talks to DBngin through the `dbngin-mcp` helper inside DBngin.app, which is how DBngin lets other tools control it.
+public enum DBngin {
+    public static let helper = "/Applications/DBngin.app/Contents/MacOS/dbngin-mcp"
+    public static var installed: Bool { FileManager.default.isExecutableFile(atPath: helper) }
+
+    public static func servers() -> [DBServer]? {
+        guard let j = call("list_servers", ["include_homebrew": false]), let list = j["servers"] as? [[String: Any]] else { return nil }
+        return list.compactMap { s in
+            guard let id = s["id"] as? String, (s["group"] as? String) == "services" else { return nil }
+            let type = s["type"] as? String ?? "", version = s["version"] as? String ?? ""
+            let folder = type == "PostgreSQL" ? "postgresql" : type.lowercased()
+            return DBServer(id: id, name: s["name"] as? String ?? type, type: type, version: version,
+                            port: UInt16(s["port"] as? Int ?? 0), running: (s["status"] as? String) == "started", managed: true,
+                            binaries: "/Users/Shared/DBngin/\(folder)/\(version)")
+        }
+    }
+    /// Returns nil on success, or DBngin's own explanation.
+    public static func start(_ id: String) -> String? { result(call("start_server", ["server": id, "wait_seconds": 40])) }
+    public static func stop(_ id: String) -> String? { result(call("stop_server", ["server": id, "wait_seconds": 40])) }
+    private static func result(_ j: [String: Any]?) -> String? {
+        guard let j else { return "DBngin did not answer." }
+        if let e = j["error"] as? String { return e }
+        return nil
+    }
+
+    /// One MCP session over stdio: initialize, call one tool, read its answer.
+    static func call(_ tool: String, _ args: [String: Any], timeout: Double = 60) -> [String: Any]? {
+        guard installed else { return nil }
+        let p = Process(); p.executableURL = URL(fileURLWithPath: helper)
+        let input = Pipe(), output = Pipe(); p.standardInput = input; p.standardOutput = output; p.standardError = FileHandle.nullDevice
+        do { try p.run() } catch { return nil }
+        func send(_ o: [String: Any]) { if let d = try? JSONSerialization.data(withJSONObject: o) { input.fileHandleForWriting.write(d + Data("\n".utf8)) } }
+        send(["jsonrpc": "2.0", "id": 1, "method": "initialize", "params": ["protocolVersion": "2025-06-18", "capabilities": [String: Any](), "clientInfo": ["name": "Devtop", "version": "1"]]])
+        send(["jsonrpc": "2.0", "method": "notifications/initialized"])
+        send(["jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": ["name": tool, "arguments": args]])
+        let done = DispatchSemaphore(value: 0)
+        final class Box: @unchecked Sendable { var answer: [String: Any]? }
+        let box = Box()
+        DispatchQueue.global().async {
+            var buffer = Data()
+            while true {
+                let d = output.fileHandleForReading.availableData
+                if d.isEmpty { break }
+                buffer.append(d)
+                while let nl = buffer.firstIndex(of: 10) {
+                    let line = buffer[..<nl]; buffer.removeSubrange(...nl)
+                    if let o = try? JSONSerialization.jsonObject(with: line) as? [String: Any], (o["id"] as? Int) == 2 {
+                        let r = o["result"] as? [String: Any]
+                        let text = (r?["content"] as? [[String: Any]])?.first?["text"] as? String ?? ""
+                        var j = (try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]) ?? [:]
+                        if (r?["isError"] as? Bool) == true || o["error"] != nil { j["error"] = (j["error"] as? String) ?? (text.isEmpty ? "DBngin reported an error." : text) }
+                        box.answer = j; done.signal(); return
+                    }
+                }
+            }
+            done.signal()
+        }
+        let ok = done.wait(timeout: .now() + timeout) == .success
+        try? input.fileHandleForWriting.close()
+        if p.isRunning { p.terminate() }
+        return ok ? box.answer : nil
+    }
+}
+
+public enum DBProbe {
+    /// Sizes and connection counts, using the server's own command-line client with DBngin's default users and no password.
+    public static func info(_ s: DBServer) -> DBInfo {
+        var i = DBInfo()
+        let bin = s.binaries + "/bin/"
+        switch s.engine {
+        case "postgresql":
+            guard let out = run(bin + "psql", ["-h", "127.0.0.1", "-p", "\(s.port)", "-U", "postgres", "-d", "postgres", "-Atq", "-F", "\t", "-c",
+                "SELECT datname, pg_database_size(datname), (SELECT count(*) FROM pg_stat_activity a WHERE a.datname = d.datname) FROM pg_database d WHERE NOT datistemplate ORDER BY 2 DESC"]) else {
+                i.problem = "Couldn't connect as postgres without a password."; return i }
+            var conns = 0
+            for l in out.split(separator: "\n") {
+                let c = l.split(separator: "\t", omittingEmptySubsequences: false)
+                guard c.count == 3 else { continue }
+                i.databases.append(.init(name: String(c[0]), bytes: UInt64(c[1]))); conns += Int(c[2]) ?? 0
+            }
+            i.connections = conns
+        case "mysql", "mariadb":
+            let base = ["-h", "127.0.0.1", "-P", "\(s.port)", "-u", "root", "-N", "-B", "-e"]
+            guard let out = run(bin + "mysql", base + ["SELECT s.schema_name, COALESCE(SUM(t.data_length + t.index_length), 0) FROM information_schema.schemata s LEFT JOIN information_schema.tables t ON t.table_schema = s.schema_name WHERE s.schema_name NOT IN ('mysql','sys','performance_schema','information_schema') GROUP BY s.schema_name ORDER BY 2 DESC"]) else {
+                i.problem = "Couldn't connect as root without a password."; return i }
+            for l in out.split(separator: "\n") { let c = l.split(separator: "\t"); if c.count == 2 { i.databases.append(.init(name: String(c[0]), bytes: UInt64(c[1]))) } }
+            if let t = run(bin + "mysql", base + ["SHOW STATUS LIKE 'Threads_connected'"]) { i.connections = Int(t.split(separator: "\t").last?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "") }
+        case "redis":
+            guard let out = run(bin + "redis-cli", ["-h", "127.0.0.1", "-p", "\(s.port)", "INFO"]) else { i.problem = "Couldn't connect to Redis."; return i }
+            for l in out.split(whereSeparator: \.isNewline) {
+                if l.hasPrefix("connected_clients:") { i.connections = Int(l.dropFirst(18)) }
+                if l.hasPrefix("used_memory:") { i.memory = UInt64(l.dropFirst(12)) }
+                if l.hasPrefix("db"), let c = l.firstIndex(of: ":") { // db0:keys=12,expires=0
+                    let keys = l[l.index(after: c)...].split(separator: ",").first?.split(separator: "=").last ?? ""
+                    i.databases.append(.init(name: "\(l[..<c]) · \(keys) keys", bytes: nil))
+                }
+            }
+        default: i.problem = "Sizes aren't available for \(s.type)."
+        }
+        return i
+    }
+
+    static func run(_ exe: String, _ args: [String], timeout: Double = 6) -> String? {
+        guard FileManager.default.isExecutableFile(atPath: exe) else { return nil }
+        let p = Process(); p.executableURL = URL(fileURLWithPath: exe); p.arguments = args
+        var env = ProcessInfo.processInfo.environment; env["PGCONNECT_TIMEOUT"] = "3"; env["MYSQL_PWD"] = nil; p.environment = env
+        let out = Pipe(); p.standardOutput = out; p.standardError = FileHandle.nullDevice; p.standardInput = FileHandle.nullDevice
+        do { try p.run() } catch { return nil }
+        let t = DispatchWorkItem { if p.isRunning { p.terminate() } }
+        DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: t)
+        let d = out.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit(); t.cancel()
+        return p.terminationStatus == 0 ? String(decoding: d, as: UTF8.self) : nil
+    }
+}
+
+/// Which database a project's .env points at. Only connection keys are read; passwords and other values are skipped.
+public struct ProjectDB: Sendable, Equatable {
+    public let project: String, engine: String, port: UInt16?, database: String?
+    static let keys: Set<String> = ["DB_CONNECTION", "DB_PORT", "DB_DATABASE", "DATABASE_URL", "REDIS_PORT", "POSTGRES_PORT", "POSTGRES_DB", "MYSQL_PORT", "MYSQL_DATABASE"]
+
+    public static func read(_ root: String) -> [ProjectDB] {
+        guard let text = try? String(contentsOfFile: root + "/.env", encoding: .utf8) else { return [] }
+        return parse(text, project: (root as NSString).lastPathComponent)
+    }
+
+    public static func parse(_ text: String, project: String) -> [ProjectDB] {
+        var v: [String: String] = [:]
+        for raw in text.split(whereSeparator: \.isNewline) {
+            let l = raw.trimmingCharacters(in: .whitespaces)
+            guard !l.hasPrefix("#"), let eq = l.firstIndex(of: "=") else { continue }
+            let k = l[..<eq].trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "export ", with: "")
+            guard keys.contains(k) else { continue }
+            v[k] = l[l.index(after: eq)...].trimmingCharacters(in: CharacterSet(charactersIn: " \"'"))
+        }
+        var out: [ProjectDB] = []
+        if let u = v["DATABASE_URL"], let c = URLComponents(string: u), let scheme = c.scheme {
+            let e = scheme.hasPrefix("postgres") ? "postgresql" : scheme.hasPrefix("mysql") ? "mysql" : scheme
+            out.append(.init(project: project, engine: e, port: c.port.map { UInt16($0) } ?? (e == "postgresql" ? 5432 : e == "mysql" ? 3306 : nil),
+                             database: c.path.split(separator: "/").first.map(String.init)))
+        } else if let c = v["DB_CONNECTION"], c != "sqlite" {
+            let e = c.hasPrefix("pg") || c.hasPrefix("postgres") ? "postgresql" : c == "mariadb" ? "mysql" : c
+            out.append(.init(project: project, engine: e, port: v["DB_PORT"].flatMap { UInt16($0) } ?? (e == "postgresql" ? 5432 : 3306), database: v["DB_DATABASE"]))
+        } else if v["POSTGRES_DB"] != nil || v["POSTGRES_PORT"] != nil {
+            out.append(.init(project: project, engine: "postgresql", port: v["POSTGRES_PORT"].flatMap { UInt16($0) } ?? 5432, database: v["POSTGRES_DB"]))
+        } else if v["MYSQL_DATABASE"] != nil || v["MYSQL_PORT"] != nil {
+            out.append(.init(project: project, engine: "mysql", port: v["MYSQL_PORT"].flatMap { UInt16($0) } ?? 3306, database: v["MYSQL_DATABASE"]))
+        }
+        if let r = v["REDIS_PORT"].flatMap({ UInt16($0) }) { out.append(.init(project: project, engine: "redis", port: r, database: nil)) }
+        return out
+    }
+
+    /// Projects in a folder (one level down) and the databases their .env files use.
+    public static func scan(_ dir: String) -> [ProjectDB] {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []
+        return names.filter { !$0.hasPrefix(".") }.flatMap { read(dir + "/" + $0) }
+    }
+}

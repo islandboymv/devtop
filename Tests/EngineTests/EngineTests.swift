@@ -1,0 +1,136 @@
+import XCTest
+@testable import Engine
+
+final class EngineTests: XCTestCase {
+    func p(_ pid: Int32, _ ppid: Int32, port: UInt16? = nil, cpu: Double? = nil, project: String? = nil) -> Proc {
+        Proc(key: .init(pid: pid, start: 1), ppid: ppid, uid: 501, name: "node", label: "Vite dev", command: "node vite",
+             projectRoot: project, cpu: cpu, memory: 200 << 20, listeners: port.map { [Listener(port: $0, address: "*")] } ?? [])
+    }
+
+    func testLabels() {
+        func l(_ a: String...) -> String { RuntimeLabel.label(name: a[0], args: a) }
+        XCTAssertEqual(l("node", "/x/node_modules/.bin/next", "dev", "-p", "4012"), "Next dev")
+        XCTAssertEqual(l("node", "/x/vite/bin/vite.js"), "Vite")
+        XCTAssertEqual(l("php", "artisan", "queue:work"), "artisan queue:work")
+        XCTAssertEqual(l("php8.4", "artisan", "serve", "--port=8000"), "artisan serve")
+        XCTAssertEqual(l("php", "-S", "localhost:4015", "router.php"), "PHP server localhost:4015")
+        XCTAssertEqual(l("python3.12", "-m", "uvicorn", "app:main"), "Uvicorn app:main")
+        XCTAssertEqual(l("node", "server.js"), "node server.js")
+        XCTAssertEqual(l("bun", "run", "dev"), "bun run dev")
+        XCTAssertEqual(l("Safari"), "Safari")
+        XCTAssertEqual(RuntimeLabel.label(name: "2.1.332", args: ["claude"]), "claude")
+        XCTAssertEqual(l("nodemon-helper", "dev"), "nodemon-helper")
+    }
+
+    func testInsights() {
+        func s(_ pid: Int32, _ ppid: Int32, _ port: UInt16, addr: String = "127.0.0.1", cpu: Double? = nil) -> Proc {
+            Proc(key: .init(pid: pid, start: UInt64(pid)), ppid: ppid, uid: 501, name: "node", label: "Vite dev", cwd: "/w/app", projectRoot: "/w/app",
+                 memory: 400 << 20, listeners: [Listener(port: port, address: addr)], cpuAverage: cpu)
+        }
+        XCTAssertEqual(Insights.find([s(10, 5, 3000)]), [])
+        XCTAssertEqual(Insights.find([s(10, 1, 3000)]).map(\.kind), [.orphan])
+        XCTAssertEqual(Insights.find([s(10, 5, 3000), s(11, 10, 3001)]).map(\.kind), [], "a worker is not a duplicate")
+        XCTAssertEqual(Insights.find([s(10, 5, 3000), s(11, 6, 3001)]).map(\.kind), [.duplicate])
+        XCTAssertEqual(Insights.find([s(10, 5, 3000, addr: "*", cpu: 95)]).map(\.kind), [.cpu, .exposed])
+        XCTAssertEqual(RuntimeLabel.label(name: "stable", args: ["x"], path: "/Applications/Warp.app/Contents/MacOS/stable"), "Warp")
+    }
+
+    func testPortRegistry() {
+        let md = """
+        # Local dev port registry — `~/dev`
+        ## Ranges
+        | Range | Use |
+        |---|---|
+        | 3000–3099 | x |
+        ## Shared
+        | Port | Service |
+        |---|---|
+        | 3306 | MySQL |
+        | 5000, 7000 | **AirPlay** |
+        | 5173+ | Vite |
+        ## ID core — FROZEN (`my-id`)
+        | Port | Service |
+        |---|---|
+        | 3001 | Auth server |
+        ## Apps
+        | Project | Frontend | Backend | Id |
+        |---|---|---|---|
+        | Storefront (`shop-web`) | 3000 | 8000 | `9999` |
+        """
+        let r = PortRegistry(markdown: md, home: "/Users/me")
+        XCTAssertEqual(r.scope, "/Users/me/dev")
+        XCTAssertEqual(Set(r.entries.keys), [3306, 5000, 7000, 3001, 3000, 8000])
+        func st(_ port: UInt16, _ dir: String?) -> PortRegistry.Status { r.status(p(9, 1, port: port, project: dir.map { "/Users/me/dev/" + $0 }), port: port) }
+        XCTAssertEqual(st(3000, "shop-web"), .fine)
+        XCTAssertEqual(st(8000, "shop-web/backend"), .fine)
+        XCTAssertEqual(st(3001, "my-id"), .fine)
+        XCTAssertEqual(st(3000, "other"), .conflict("shop-web"))
+        XCTAssertEqual(st(3306, "other"), .conflict("MySQL"))
+        XCTAssertEqual(st(4321, "other"), .unregistered)
+        XCTAssertEqual(st(5180, "other"), .fine)
+        XCTAssertEqual(st(55000, "other"), .fine)
+        XCTAssertEqual(st(3306, nil), .fine)
+        XCTAssertEqual(Insights.find([p(9, 1, port: 3000, project: "/Users/me/dev/other")], registry: r).first?.kind, .conflict)
+    }
+
+    func testSystemStats() {
+        let s = Sampler(); _ = s.sample(); usleep(300_000)
+        let x = s.sample().system
+        XCTAssertEqual(x.cores.count, ProcessInfo.processInfo.processorCount)
+        XCTAssertTrue(x.cores.allSatisfy { (0...100).contains($0) })
+        XCTAssertEqual(x.cpu, x.user + x.kernel, accuracy: 0.001)
+        XCTAssertEqual(x.memoryUsed, x.app + x.wired + x.compressed)
+        XCTAssertGreaterThan(x.memoryUsed, 1 << 30)
+        XCTAssertLessThanOrEqual(x.memoryUsed, x.memoryTotal)
+        XCTAssertGreaterThan(x.diskTotal, x.diskFree)
+        XCTAssertGreaterThanOrEqual(x.down, 0)
+    }
+
+    func testQuery() {
+        let a = p(10, 1, port: 3000, cpu: 25, project: "/Users/me/dev/payroll")
+        for q in ["port:3000", "project:payroll", "cpu>20", "mem>100 cpu<30", "vite 3000", "pid:10", "", "port:", "cpu>"] {
+            XCTAssertTrue(Query(q).matches(a), q)
+        }
+        for q in ["port:30", "project:x", "cpu>26", "mem<100", "vite nope"] { XCTAssertFalse(Query(q).matches(a), q) }
+        XCTAssertFalse(Query("cpu<5").matches(p(1, 0)), "unknown CPU must not match")
+    }
+
+    func testSubtreeDeepestFirstAndCycleSafe() {
+        XCTAssertEqual(ProcTree.subtree(of: .init(pid: 2, start: 1), in: [p(1, 0), p(2, 1), p(3, 2), p(4, 3), p(5, 1)]).map(\.pid), [4, 3, 2])
+        XCTAssertEqual(ProcTree.subtree(of: .init(pid: 2, start: 1), in: [p(2, 3), p(3, 2)]).map(\.pid), [3, 2])
+    }
+
+    func testArgvParserStopsBeforeEnvironment() {
+        var d = withUnsafeBytes(of: Int32(2)) { Array($0) }
+        d += Array("/bin/x\0\0\0x\0-v\0SECRET=1\0".utf8)
+        XCTAssertEqual(d.withUnsafeBytes { Kernel.parseArguments($0) }, ["x", "-v"])
+    }
+
+    func testStopSafety() throws {
+        XCTAssertEqual(Stop.signal(.init(pid: 1, start: 0), force: true), .refused)
+        XCTAssertEqual(Stop.signal(.init(pid: getpid(), start: 0), force: true), .refused)
+        let c = Process(); c.executableURL = URL(fileURLWithPath: "/bin/sleep"); c.arguments = ["60"]
+        try c.run(); defer { if c.isRunning { c.terminate() } }
+        let key = try XCTUnwrap(Kernel.identity(c.processIdentifier))
+        XCTAssertEqual(Stop.signal(.init(pid: key.pid, start: key.start + 1), force: true), .gone)
+        XCTAssertTrue(Stop.alive(key))
+        XCTAssertEqual(Stop.signal(key, force: false), .sent)
+        c.waitUntilExit()
+        XCTAssertFalse(Stop.alive(key))
+    }
+
+    func testLiveCPUAndPort() throws {
+        let fd = socket(AF_INET, SOCK_STREAM, 0); defer { close(fd) }
+        var a = sockaddr_in(); a.sin_family = sa_family_t(AF_INET); a.sin_addr.s_addr = inet_addr("127.0.0.1")
+        var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+        withUnsafeMutablePointer(to: &a) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+            XCTAssertEqual(Darwin.bind(fd, $0, len), 0); listen(fd, 1); getsockname(fd, $0, &len) } }
+        let s = Sampler(); _ = s.sample()
+        let end = Date().addingTimeInterval(0.6); while Date() < end {}
+        let me = try XCTUnwrap(s.sample().procs.first { $0.pid == getpid() })
+        XCTAssertTrue(me.listeners.contains(Listener(port: UInt16(bigEndian: a.sin_port), address: "127.0.0.1")))
+        XCTAssertGreaterThan(try XCTUnwrap(me.cpu), 60)
+        XCTAssertLessThan(try XCTUnwrap(me.cpu), 200)
+        XCTAssertNotNil(me.memory)
+    }
+}

@@ -1,0 +1,80 @@
+import Foundation
+
+public struct GitInfo: Sendable, Equatable {
+    public var branch = "", changed = 0, untracked = 0, ahead = 0, behind = 0
+    public var remote: URL?
+    public var dirty: Bool { changed + untracked > 0 }
+    public var summary: String {
+        var p = [branch]
+        if changed + untracked > 0 { p.append("\(changed + untracked) changed") }
+        if ahead > 0 { p.append("↑\(ahead)") }
+        if behind > 0 { p.append("↓\(behind)") }
+        return p.joined(separator: " · ")
+    }
+}
+
+public enum Git {
+    /// Read-only: no optional locks, no fsmonitor hooks, never fetches.
+    public static func info(_ root: String) -> GitInfo? {
+        guard FileManager.default.fileExists(atPath: root + "/.git"),
+              let out = run(["-C", root, "-c", "core.fsmonitor=false", "status", "--porcelain=v2", "--branch"]) else { return nil }
+        var g = parse(out)
+        // Reading .git/config saves starting a second git on every refresh; worktrees (.git is a file) fall back to git.
+        if let r = originURL(root) ?? run(["-C", root, "config", "--get", "remote.origin.url"]) { g.remote = web(r.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        return g
+    }
+
+    /// `url` of `[remote "origin"]` in .git/config; nil when there is no readable config or no origin.
+    static func originURL(_ root: String) -> String? {
+        guard let text = try? String(contentsOfFile: root + "/.git/config", encoding: .utf8) else { return nil }
+        return originURL(config: text)
+    }
+
+    static func originURL(config text: String) -> String? {
+        var inOrigin = false
+        for raw in text.split(whereSeparator: \.isNewline) {
+            let l = raw.trimmingCharacters(in: .whitespaces)
+            if l.hasPrefix("[") { inOrigin = l.replacingOccurrences(of: " ", with: "") == "[remote\"origin\"]"; continue }
+            if inOrigin, let eq = l.firstIndex(of: "="), l[..<eq].trimmingCharacters(in: .whitespaces).lowercased() == "url" {
+                return l[l.index(after: eq)...].trimmingCharacters(in: .whitespaces)
+            }
+        }
+        return nil
+    }
+
+    static func parse(_ s: String) -> GitInfo {
+        var g = GitInfo()
+        for l in s.split(separator: "\n") {
+            if l.hasPrefix("# branch.head ") { g.branch = String(l.dropFirst(14)) }
+            else if l.hasPrefix("# branch.ab ") {
+                let p = l.dropFirst(12).split(separator: " ")
+                if p.count == 2 { g.ahead = Int(p[0].dropFirst()) ?? 0; g.behind = Int(p[1].dropFirst()) ?? 0 }
+            } else if l.hasPrefix("?") { g.untracked += 1 } else if !l.hasPrefix("#") { g.changed += 1 }
+        }
+        return g
+    }
+
+    /// Web page for a remote. Credentials embedded in the URL are dropped.
+    static func web(_ r: String) -> URL? {
+        var s = r
+        if !s.contains("://"), let at = s.firstIndex(of: "@"), let c = s[at...].firstIndex(of: ":") {
+            s = "https://" + s[s.index(after: at)..<c] + "/" + s[s.index(after: c)...]
+        }
+        if s.hasSuffix(".git") { s.removeLast(4) }
+        guard let u = URLComponents(string: s), let h = u.host, ["https", "http", "ssh", "git"].contains(u.scheme ?? "") else { return nil }
+        return URL(string: "https://\(h)\(u.path)")
+    }
+
+    static func run(_ args: [String], timeout: Double = 4) -> String? {
+        let p = Process(), out = Pipe()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/git"); p.arguments = args
+        p.environment = ["GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0", "HOME": NSHomeDirectory(), "PATH": "/usr/bin:/bin:/opt/homebrew/bin"]
+        p.standardOutput = out; p.standardError = FileHandle.nullDevice; p.standardInput = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { return nil }
+        let kill = DispatchWorkItem { if p.isRunning { p.terminate() } }
+        DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: kill)
+        let d = out.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit(); kill.cancel()
+        return p.terminationStatus == 0 ? String(decoding: d, as: UTF8.self) : nil
+    }
+}
