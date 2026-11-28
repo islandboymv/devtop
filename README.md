@@ -103,10 +103,7 @@ The [roadmap](docs/ROADMAP.md) lists what's planned and where help is most usefu
 
 ## Support Devtop
 
-Devtop is free and open source. If it saves you time, you can support its development:
-
-- [GitHub Sponsors](https://github.com/sponsors/islandboymv): monthly or one-off
-- Ko-fi: link coming soon
+Devtop is free and open source. If it saves you time, you can support its development through [GitHub Sponsors](https://github.com/sponsors/islandboymv), monthly or one-off.
 
 Sponsorship pays for an Apple Developer ID, so releases can be signed and notarised, and for time spent on the roadmap.
 
