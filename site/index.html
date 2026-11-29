@@ -155,7 +155,40 @@ ul.checks b { color: var(--text); font-weight: 600; }
 
 footer { border-top: 1px solid var(--line); padding: 32px 0 48px; color: var(--muted); font-size: 14px; }
 footer .wrap { display: flex; gap: 18px; flex-wrap: wrap; align-items: center; }
-footer .links { margin-left: auto; display: flex; gap: 18px; }
+footer .links { margin-left: auto; display: flex; gap: 18px; flex-wrap: wrap; }
+
+/* Responsive */
+html, body { overflow-x: clip; }
+img, video { max-width: 100%; }
+.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.two > *, .grid > *, .wrap > * { min-width: 0; }
+.card p, .sub, .story p { overflow-wrap: anywhere; }
+@media (max-width: 1024px) {
+  .hero { padding: 64px 0 28px; }
+  section { padding: 52px 0; }
+}
+@media (max-width: 820px) {
+  .two { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 600px) {
+  .wrap { padding: 0 16px; }
+  nav .wrap { gap: 14px; }
+  nav .links { gap: 14px; font-size: 14px; }
+  .hero { padding: 44px 0 20px; }
+  .hero img.icon { width: 88px; height: 88px; }
+  .hero h1 { font-size: clamp(32px, 10vw, 40px); }
+  .hero .cta .btn { flex: 1 1 100%; justify-content: center; }
+  .shot { margin-top: 32px; border-radius: 10px; }
+  .story { padding: 48px 0 8px; }
+  section { padding: 40px 0; }
+  .grid { grid-template-columns: minmax(0, 1fr); }
+  .stats { grid-template-columns: minmax(0, 1fr); }
+  pre { font-size: 13px; padding: 14px; }
+  .tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 -16px 18px; padding: 0 16px; }
+  .tabs button { flex: none; }
+  .sponsor { padding: 36px 18px; border-radius: 18px; }
+  footer .links { margin-left: 0; }
+}
 </style>
 </head>
 <body>
