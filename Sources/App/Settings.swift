@@ -36,6 +36,7 @@ struct SettingsView: View {
                 }))
                 if !problem.isEmpty { Text(problem).font(.caption).foregroundStyle(.red) }
                 UpdateSettings()
+                AboutSettings()
             }.formStyle(.grouped)
         }
     }

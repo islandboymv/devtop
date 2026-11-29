@@ -41,6 +41,40 @@ struct UpdateCommands: Commands {
         CommandGroup(after: .appInfo) {
             Button("Check for Updates…") { updates.check() }.disabled(!updates.canCheck)
         }
+        CommandGroup(replacing: .help) {
+            Link("Devtop Website", destination: Project.website)
+            Link("Devtop on GitHub", destination: Project.repo)
+            Divider()
+            Link("Report an Issue…", destination: Project.newIssue)
+            Link("Ideas and Questions…", destination: Project.discussions)
+        }
+    }
+}
+
+/// Where the project lives.
+enum Project {
+    static let repo = URL(string: "https://github.com/islandboymv/devtop")!
+    static let website = URL(string: "https://devtop.islandboy.xyz/")!
+    static let newIssue = URL(string: "https://github.com/islandboymv/devtop/issues/new/choose")!
+    static let discussions = URL(string: "https://github.com/islandboymv/devtop/discussions")!
+}
+
+/// The last section of Settings › General: a way to star, report bugs and share ideas.
+struct AboutSettings: View {
+    var body: some View {
+        SwiftUI.Section {
+            LabeledContent("Devtop \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")") {
+                Text("Free and open source").foregroundStyle(.secondary)
+            }
+            HStack {
+                Link(destination: Project.repo) { Label("Star on GitHub", systemImage: "star") }
+                Spacer()
+                Link("Report an Issue", destination: Project.newIssue)
+                Link("Share an Idea", destination: Project.discussions)
+            }
+        } footer: {
+            Text("If Devtop saves you time, a star on GitHub helps other developers find it.").font(.caption).foregroundStyle(.secondary)
+        }
     }
 }
 

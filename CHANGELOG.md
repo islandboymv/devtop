@@ -2,6 +2,12 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.5.2] – 2026-11-29
+
+### Added
+- A Help menu with links to the website, the GitHub repository, bug reports and Discussions.
+- Settings › General shows the version, with links to star Devtop on GitHub, report an issue or share an idea.
+
 ## [0.5.1] – 2026-11-29
 
 ### Added
