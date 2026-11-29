@@ -15,7 +15,8 @@ cp -R "$APP" "$STAGE/"
 ln -s /Applications "$STAGE/Applications"
 hdiutil create -quiet -volname "Devtop $VERSION" -srcfolder "$STAGE" -fs HFS+ -format UDZO -imagekey zlib-level=9 "$DMG"
 rm -rf "$STAGE"
-codesign --force --sign - "$DMG"
+codesign --force --sign "${SIGN_IDENTITY:--}" "$DMG"
+[ -n "$NOTARY_KEY_ID" ] && scripts/notarize.sh "$DMG"
 
 ditto -c -k --keepParent "$APP" "$ZIP"
 (cd dist && shasum -a 256 "$(basename "$DMG")" "$(basename "$ZIP")" > "Devtop-$VERSION.sha256")

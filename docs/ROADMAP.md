@@ -4,9 +4,8 @@ Ideas welcome: vote or add yours in [Discussions › Ideas](https://github.com/i
 
 ## Next
 
-- [ ] Signed and notarised releases, and a Homebrew cask (needs an Apple Developer ID; [sponsoring](https://github.com/sponsors/islandboymv) helps)
-- [ ] Demo mode with sample data, for screenshots and trying Devtop without setup (**help wanted**)
-- [ ] Automatic update checks (Sparkle)
+- [ ] Signed and notarised releases (the release workflow is ready; it needs an Apple Developer ID, which [sponsoring](https://github.com/sponsors/islandboymv) helps pay for)
+- [ ] Tested on macOS 14 and 15 and on Intel Macs (**help wanted**: tell us how it runs on yours)
 - [ ] Localisation (**help wanted**)
 
 ## Modules people have asked about
@@ -26,4 +25,8 @@ Ideas welcome: vote or add yours in [Discussions › Ideas](https://github.com/i
 
 ## Done
 
-See the [changelog](../CHANGELOG.md).
+- [x] Homebrew cask (`brew install --cask islandboymv/tap/devtop`)
+- [x] Automatic updates (Sparkle)
+- [x] Demo mode with sample data
+
+See the [changelog](../CHANGELOG.md) for everything else.

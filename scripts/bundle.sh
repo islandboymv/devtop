@@ -2,6 +2,8 @@
 # Builds dist/Devtop.app, ad-hoc signed for this Mac.
 #   scripts/bundle.sh              this Mac's architecture
 #   scripts/bundle.sh --universal  Apple silicon and Intel (for releases)
+# With SIGN_IDENTITY set to a "Developer ID Application: …" certificate in the keychain, the app is signed
+# with it instead, with the hardened runtime, ready for scripts/notarize.sh.
 set -e
 cd "$(dirname "$0")/.."
 ARCH=""
@@ -43,6 +45,21 @@ cat > "$APP/Contents/Info.plist" <<P
 <key>SUScheduledCheckInterval</key><integer>86400</integer>
 </dict></plist>
 P
-codesign --force --sign - "$APP/Contents/Helpers/devtop"
-codesign --force --sign - "$APP"
+ID="${SIGN_IDENTITY:--}"
+if [ "$ID" = "-" ]; then
+  codesign --force --sign - "$APP/Contents/Helpers/devtop"
+  codesign --force --sign - "$APP"
+else
+  # Sparkle's helpers are signed inside out with the same identity, as Sparkle's documentation describes.
+  SP="$APP/Contents/Frameworks/Sparkle.framework/Versions/B"
+  SIGN="codesign --force --timestamp --options runtime --sign"
+  $SIGN "$ID" "$SP/XPCServices/Installer.xpc"
+  $SIGN "$ID" --preserve-metadata=entitlements "$SP/XPCServices/Downloader.xpc"
+  $SIGN "$ID" "$SP/Autoupdate"
+  $SIGN "$ID" "$SP/Updater.app"
+  $SIGN "$ID" "$APP/Contents/Frameworks/Sparkle.framework"
+  $SIGN "$ID" "$APP/Contents/Helpers/devtop"
+  $SIGN "$ID" "$APP"
+  codesign --verify --deep --strict "$APP"
+fi
 echo "Built $APP $VERSION ($BUILD)"

@@ -2,7 +2,18 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
-## [0.5.0] – Unreleased
+## [0.5.1] – 2026-11-29
+
+### Added
+- A demo tour in the README and on the website, recorded from demo mode.
+- Release builds can be signed with a Developer ID and notarised by Apple once the project has one ([docs/signing.md](docs/signing.md)).
+
+### Changed
+- The website moved to https://devtop.islandboy.xyz/. Update checks use the new address; the old one redirects.
+- The scripted demo tour is shorter and ends on the ⌘K palette.
+- Roadmap updated: Homebrew, automatic updates and demo mode are done.
+
+## [0.5.0] – 2026-11-28
 
 First public release, as **Devtop**.
 

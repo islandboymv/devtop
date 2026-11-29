@@ -100,7 +100,9 @@ nav .links a:hover { color: var(--text); text-decoration: none; }
 .hero .note { margin-top: 14px; font-size: 14px; color: var(--muted); }
 .shot { margin: 48px auto 0; max-width: 1100px; border-radius: 16px; overflow: hidden; border: 1px solid var(--line);
         box-shadow: 0 30px 80px rgba(0,0,0,.45); }
-.shot img { display: block; width: 100%; height: auto; }
+.shot img, .shot video { display: block; width: 100%; height: auto; }
+.shot .still { display: none; }
+@media (prefers-reduced-motion: reduce) { .shot .motion { display: none; } .shot .still { display: block; } }
 .shot .light { display: none; }
 @media (prefers-color-scheme: light) { .shot .dark { display: none; } .shot .light { display: block; } }
 
@@ -183,7 +185,8 @@ footer .links { margin-left: auto; display: flex; gap: 18px; }
     </div>
     <p class="note">Free and open source · MIT licence · macOS 14 or later · Liquid Glass on macOS 26</p>
     <div class="shot">
-      <img class="dark" src="images/overview-dark.png" alt="Devtop's Overview: CPU, memory, network and disk, running servers as cards, and things worth a look" width="1600" height="1000">
+      <video class="dark motion" src="demo.mp4" poster="images/overview-dark.png" width="1600" height="1006" autoplay muted loop playsinline aria-label="Devtop tour: Overview, Stacks, Agents, the port registry and History, then the ⌘K palette finding what's on port 4000"></video>
+      <img class="dark still" src="images/overview-dark.png" alt="Devtop's Overview: CPU, memory, network and disk, running servers as cards, and things worth a look" width="1600" height="1000">
       <img class="light" src="images/overview-light.png" alt="Devtop's Overview in light mode" width="1600" height="1000" loading="lazy">
     </div>
   </div>

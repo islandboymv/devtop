@@ -1,7 +1,8 @@
 name: Release
 
 # Push a tag like v0.5.0 to build Devtop for Apple silicon and Intel and attach it to a draft release.
-# Builds are ad-hoc signed until the project has an Apple Developer ID; docs/install.md explains the first launch.
+# With the Developer ID secrets set (see docs/signing.md), the app and disk image are signed and notarised by Apple.
+# Without them, builds are ad-hoc signed and docs/install.md explains the first launch.
 # The disk image is also signed for Sparkle updates. Users get it once the draft release is published
 # (publishing rebuilds the website's appcast.xml).
 on:
@@ -15,7 +16,9 @@ permissions:
 jobs:
   release:
     runs-on: macos-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
+    env:
+      SIGNED: ${{ secrets.DEVELOPER_ID_P12 != '' }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -25,9 +28,39 @@ jobs:
         run: test "v$(cat VERSION)" = "${GITHUB_REF_NAME}"
       - name: Test
         run: swift test
+      - name: Import the Developer ID certificate
+        if: env.SIGNED == 'true'
+        env:
+          P12: ${{ secrets.DEVELOPER_ID_P12 }}
+          P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
+          NOTARY_KEY: ${{ secrets.NOTARY_KEY }}
+        run: |
+          KC="$RUNNER_TEMP/signing.keychain-db" KCPW="$(openssl rand -hex 16)"
+          security create-keychain -p "$KCPW" "$KC"
+          security set-keychain-settings -lut 3600 "$KC"
+          security unlock-keychain -p "$KCPW" "$KC"
+          echo "$P12" | base64 --decode > "$RUNNER_TEMP/id.p12"
+          security import "$RUNNER_TEMP/id.p12" -k "$KC" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KCPW" "$KC" >/dev/null
+          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+          rm "$RUNNER_TEMP/id.p12"
+          ID="$(security find-identity -v -p codesigning "$KC" | grep -o '"Developer ID Application: [^"]*"' | head -1 | tr -d '"')"
+          test -n "$ID"
+          echo "SIGN_IDENTITY=$ID" >> "$GITHUB_ENV"
+          echo "$NOTARY_KEY" | base64 --decode > "$RUNNER_TEMP/notary.p8"
+          echo "NOTARY_KEY_PATH=$RUNNER_TEMP/notary.p8" >> "$GITHUB_ENV"
       - name: Build for Apple silicon and Intel
         run: scripts/bundle.sh --universal
+      - name: Notarise the app
+        if: env.SIGNED == 'true'
+        env:
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
+        run: scripts/notarize.sh dist/Devtop.app
       - name: Package
+        env:
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
         run: scripts/package.sh
       - name: Sign the update for Sparkle
         env:
@@ -42,10 +75,13 @@ jobs:
           {
             echo "## Install"
             echo
-            echo "1. Download **Devtop-${V}.dmg** below, open it and drag Devtop to Applications."
-            echo "2. The first time, macOS will say it can't verify Devtop: click **Done**, then go to **System Settings › Privacy & Security** and click **Open Anyway**."
+            echo "Download **Devtop-${V}.dmg** below, open it and drag Devtop to Applications."
+            if [ "$SIGNED" != "true" ]; then
+              echo
+              echo "The first time, macOS will say it can't verify Devtop: click **Done**, then go to **System Settings › Privacy & Security** and click **Open Anyway**. Devtop isn't notarised yet; [sponsoring](https://github.com/sponsors/islandboymv) pays for an Apple Developer ID."
+            fi
             echo
-            echo "Devtop isn't notarised yet; [sponsoring](https://github.com/sponsors/islandboymv) pays for an Apple Developer ID. Full steps, the terminal alternative and building from source: [docs/install.md](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/docs/install.md)."
+            echo "Or with Homebrew: \`brew install --cask islandboymv/tap/devtop\`. Full steps and building from source: [docs/install.md](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/docs/install.md)."
             echo
             echo "Works on macOS 14 or later, Apple silicon and Intel. Try it with sample data: \`DEVTOP_DEMO=1 /Applications/Devtop.app/Contents/MacOS/Devtop\`."
             echo

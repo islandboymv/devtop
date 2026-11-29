@@ -215,13 +215,11 @@ enum Demo {
         guard on else { return }
         Task { @MainActor in
             func wait(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
-            model.section = .overview; await wait(4.5)
-            for (s, t) in [(Section.stacks, 3.2), (.agents, 3.2), (.services, 3.0), (.history, 3.0), (.processes, 2.6)] { model.section = s; await wait(t) }
+            model.section = .overview; await wait(4.0)
+            for (s, t) in [(Section.stacks, 3.0), (.agents, 3.0), (.services, 2.8), (.history, 2.8)] { model.section = s; await wait(t) }
             model.section = .overview; await wait(1.2)
-            model.paletteSeed = "4000"; model.palette = true; await wait(3.4)
-            model.palette = false; await wait(0.6)
-            model.diagnoseSheet = true; await wait(6.5)
-            model.diagnoseSheet = false; await wait(1.5)
+            model.paletteSeed = "4000"; model.palette = true; await wait(3.6)
+            model.palette = false; await wait(1.0)
             print("TOUR-DONE"); fflush(stdout)
         }
     }
