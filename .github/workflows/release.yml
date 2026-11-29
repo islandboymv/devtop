@@ -63,7 +63,7 @@ jobs:
             "dist/Devtop-${V}.dmg" "dist/Devtop-${V}.zip" "dist/Devtop-${V}.sha256" dist/appcast-item.xml
       - name: Keep the build (manual runs)
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: Devtop
           path: |
