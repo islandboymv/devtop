@@ -1,7 +1,7 @@
 import Foundation
 
 public struct Insight: Identifiable, Sendable, Equatable {
-    public enum Kind: String, Sendable { case conflict, cpu, memory, orphan, duplicate, exposed, unregistered, runaway, leak, leftover, wrongPort }
+    public enum Kind: String, Sendable { case conflict, cpu, memory, orphan, duplicate, exposed, unregistered, runaway, leak, leftover, wrongPort, tunnel }
     public let kind: Kind
     public let title: String
     public let text: String
@@ -30,8 +30,8 @@ public enum DevServer {
 }
 
 public enum Insights {
-    public static func find(_ procs: [Proc], registry: PortRegistry? = nil) -> [Insight] {
-        var out: [Insight] = []
+    public static func find(_ procs: [Proc], registry: PortRegistry? = nil, tunnels: [Tunnel] = []) -> [Insight] {
+        var out = tunnelInsights(tunnels, procs)
         if let registry {
             for p in procs where !p.listeners.isEmpty {
                 for port in Set(p.listeners.map(\.port)).sorted() {
@@ -88,6 +88,28 @@ public enum Insights {
             } }
         }
         return out
+    }
+    /// Anything reachable from the internet is worth knowing about, so tunnels always get an insight.
+    static func tunnelInsights(_ tunnels: [Tunnel], _ procs: [Proc]) -> [Insight] {
+        tunnels.map { t in
+            let target = t.port.flatMap { port in procs.first { $0.key != t.key && $0.listeners.contains { $0.port == port } } }
+            let what = target.map { p in p.project.map { "\(p.label) in \($0)" } ?? p.label }
+            let forwards = what.map { " forwards it to \($0)" } ?? " forwards it"
+            switch (t.port, t.url) {
+            case let (port?, url?):
+                return Insight(kind: .tunnel, title: "Port \(port) is public at \(url)",
+                               text: "\(t.name)\(forwards). Anyone with the address can reach it; stop the tunnel when you are done.", key: t.key, port: port)
+            case let (port?, nil):
+                return Insight(kind: .tunnel, title: "Port \(port) is open to the internet",
+                               text: "\(t.name)\(forwards). Its public address is in the tunnel's output.", key: t.key, port: port)
+            case let (nil, url?):
+                return Insight(kind: .tunnel, title: "\(t.name) is public at \(url)",
+                               text: "It forwards to a service on this Mac. Stop the tunnel when you are done.", key: t.key)
+            case (nil, nil):
+                return Insight(kind: .tunnel, title: "\(t.name) is running",
+                               text: "It can make services on this Mac reachable from the internet.", key: t.key)
+            }
+        }
     }
     static func signIn(_ heading: String) -> Bool {
         let h = heading.lowercased()

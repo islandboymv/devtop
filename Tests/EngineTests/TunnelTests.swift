@@ -1,0 +1,82 @@
+import XCTest
+@testable import Engine
+
+final class TunnelTests: XCTestCase {
+    private var pid: Int32 = 100
+    private func proc(_ command: String, ports: [UInt16] = [], address: String = "127.0.0.1", root: String? = nil) -> Proc {
+        pid += 1
+        let args = command.split(separator: " ").map(String.init)
+        let name = (args[0] as NSString).lastPathComponent
+        return Proc(key: ProcKey(pid: pid, start: 1), ppid: 1, uid: 501, name: name,
+                    label: RuntimeLabel.label(name: name, args: args), command: command, projectRoot: root,
+                    listeners: ports.map { Listener(port: $0, address: address) })
+    }
+    private func one(_ command: String) -> Tunnel? { Tunnels.find([proc(command)]).first }
+
+    func testNgrok() {
+        let t = one("ngrok http 4000")
+        XCTAssertEqual(t?.kind, .ngrok); XCTAssertEqual(t?.port, 4000); XCTAssertNil(t?.url)
+        XCTAssertEqual(one("ngrok http localhost:4001")?.port, 4001)
+        let u = one("ngrok http https://localhost:3000 --url=shop.ngrok.app")
+        XCTAssertEqual(u?.port, 3000); XCTAssertEqual(u?.url, "https://shop.ngrok.app")
+        XCTAssertEqual(one("ngrok http --domain example.ngrok.dev 8080")?.port, 8080)
+        XCTAssertEqual(one("ngrok http --domain example.ngrok.dev 8080")?.url, "https://example.ngrok.dev")
+        XCTAssertEqual(one("ngrok http shop.test")?.port, 80, "a host without a port means 80")
+        XCTAssertEqual(RuntimeLabel.label(name: "ngrok", args: ["ngrok", "http", "4000"]), "ngrok http")
+    }
+
+    func testCloudflared() {
+        let t = one("cloudflared tunnel --url http://localhost:8080")
+        XCTAssertEqual(t?.kind, .cloudflared); XCTAssertEqual(t?.port, 8080)
+        let named = one("cloudflared tunnel run office")
+        XCTAssertEqual(named?.kind, .cloudflared); XCTAssertNil(named?.port, "named tunnels route from a config file")
+        XCTAssertNil(one("cloudflared access login https://example.com"), "not every cloudflared command is a tunnel")
+        XCTAssertEqual(RuntimeLabel.label(name: "cloudflared", args: ["cloudflared", "tunnel", "run"]), "Cloudflare Tunnel")
+    }
+
+    func testExposeAndLocaltunnel() {
+        let e = one("php /Users/me/.composer/vendor/bin/expose share http://localhost:8000 --subdomain=shop")
+        XCTAssertEqual(e?.kind, .expose); XCTAssertEqual(e?.port, 8000)
+        XCTAssertEqual(RuntimeLabel.label(name: "php", args: ["php", "/Users/me/.composer/vendor/bin/expose", "share", "http://localhost:8000"]), "Expose share")
+        let l = one("node /opt/homebrew/bin/lt --port 4000 --subdomain shop")
+        XCTAssertEqual(l?.kind, .localtunnel); XCTAssertEqual(l?.port, 4000); XCTAssertEqual(l?.url, "https://shop.loca.lt")
+        XCTAssertNil(one("node /opt/homebrew/bin/lt --port 4000 --subdomain shop --host https://tunnel.example.com")?.url,
+                     "a custom server means the loca.lt address would be wrong")
+        XCTAssertEqual(RuntimeLabel.label(name: "node", args: ["node", "/opt/homebrew/bin/lt", "--port", "4000"]), "localtunnel")
+    }
+
+    func testOrdinaryProcessesAreNotTunnels() {
+        XCTAssertNil(one("node /Users/me/shop/node_modules/.bin/next dev"))
+        XCTAssertNil(one("php artisan serve --port=8100"))
+        XCTAssertNil(one("ssh -R 80:localhost:4000 example.com"))
+    }
+
+    func testLocalAPIs() throws {
+        let agent = proc("ngrok http 4000", ports: [4040])
+        XCTAssertEqual(Tunnels.apiPorts(agent), [4040])
+        XCTAssertEqual(Tunnels.apiPorts(proc("node server.js", ports: [4000])), [], "only tunnel agents are asked")
+        let json = #"{"tunnels":[{"name":"web","public_url":"https://ab12.ngrok-free.app","proto":"https","config":{"addr":"http://localhost:4000","inspect":true}}],"uri":"/api/tunnels"}"#
+        let found = Tunnels.ngrokTunnels(Data(json.utf8), key: agent.key)
+        XCTAssertEqual(found, [Tunnel(kind: .ngrok, key: agent.key, port: 4000, url: "https://ab12.ngrok-free.app")])
+        XCTAssertEqual(Tunnels.ngrokTunnels(Data("not json".utf8), key: agent.key), [])
+        XCTAssertEqual(Tunnels.cloudflaredURL(Data(#"{"hostname":"calm-river-1234.trycloudflare.com"}"#.utf8)), "https://calm-river-1234.trycloudflare.com")
+        XCTAssertNil(Tunnels.cloudflaredURL(Data(#"{"hostname":""}"#.utf8)))
+        // What the API reports wins over the command line.
+        XCTAssertEqual(Tunnels.find([agent], known: [agent.key: found]), found)
+    }
+
+    func testInsight() throws {
+        let web = proc("node /Users/me/shop/node_modules/.bin/next dev", ports: [4000], root: "/Users/me/shop")
+        let agent = proc("ngrok http 4000", ports: [4040])
+        let tunnels = Tunnels.find([web, agent], known: [agent.key: [Tunnel(kind: .ngrok, key: agent.key, port: 4000, url: "https://ab12.ngrok-free.app")]])
+        let i = try XCTUnwrap(Insights.find([web, agent], tunnels: tunnels).first { $0.kind == .tunnel })
+        XCTAssertEqual(i.title, "Port 4000 is public at https://ab12.ngrok-free.app")
+        XCTAssertTrue(i.text.hasPrefix("ngrok forwards it to \(web.label) in shop."), i.text)
+        XCTAssertEqual(i.port, 4000); XCTAssertEqual(i.key, agent.key)
+
+        let quick = proc("cloudflared tunnel --url http://localhost:4000")
+        let j = try XCTUnwrap(Insights.find([web, quick], tunnels: Tunnels.find([web, quick])).first { $0.kind == .tunnel })
+        XCTAssertEqual(j.title, "Port 4000 is open to the internet")
+        XCTAssertTrue(Insights.find([web], tunnels: []).allSatisfy { $0.kind != .tunnel })
+    }
+}

@@ -34,7 +34,7 @@ Activity Monitor tells you a process called `node` is using 4 GB. Devtop tells y
 
 **Always on**
 - **Overview**: CPU, memory, network and disk at a glance, every running dev server as a card, projects ranked by memory, and things worth a look.
-- **Ports**: every listening port, who owns it, and whether other machines on your network can reach it.
+- **Ports**: every listening port, who owns it, and whether other machines on your network can reach it. Tunnels (ngrok, cloudflared, Expose, localtunnel) are flagged with their public URL.
 - **Projects**: processes grouped by the project folder they run from, with git status and one-click stop.
 - **Processes and Process Tree**: fast native tables with search such as `port:3000 project:shop cpu>20 mem>500`.
 - **Diagnose** (⇧⌘D): a 10-second check that explains in plain language why your Mac feels slow.

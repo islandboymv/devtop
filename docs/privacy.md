@@ -30,5 +30,6 @@ All under `~/Library/Application Support/Devtop` and `~/Library/Logs/Devtop`, re
 Devtop makes network requests only:
 - to a **local** server when you click Check, or choose to watch its response time,
 - to the local Docker socket,
+- while a tunnel (ngrok or cloudflared) is running, to that tunnel's own API on `127.0.0.1`, to read its public address. Nothing leaves your Mac,
 - for reverse DNS on the Network screen, to show host names,
 - once a day, to fetch the update feed (`appcast.xml`) from the project website. Sparkle sends no personal data or system profile; you can turn checks off in Settings › General.

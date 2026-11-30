@@ -282,12 +282,13 @@ extension Insight.Kind {
         case .leak: "drop.triangle"
         case .leftover: "person.crop.circle.badge.questionmark"
         case .wrongPort: "key.slash"
+        case .tunnel: "globe"
         }
     }
     var tone: Tone {
         switch self {
         case .conflict, .cpu, .runaway, .leak, .wrongPort: .critical
-        case .memory, .orphan, .exposed, .leftover: .warning
+        case .memory, .orphan, .exposed, .leftover, .tunnel: .warning
         case .duplicate: .info
         case .unregistered: .neutral
         }

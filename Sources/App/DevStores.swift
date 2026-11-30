@@ -273,3 +273,42 @@ struct QuickPanel: View {
             .fixedSize()
     }
 }
+
+/// Public URLs of running tunnels, asked from the tunnel agents' own local APIs (ngrok's inspector, cloudflared's
+/// metrics server). Requests go only to 127.0.0.1, only while a tunnel is running, and at most every 10 seconds.
+@MainActor final class TunnelStore {
+    private(set) var known: [ProcKey: [Tunnel]] = [:]
+    private var last = Date.distantPast
+    private var busy = false
+    private let session: URLSession = {
+        let c = URLSessionConfiguration.ephemeral; c.timeoutIntervalForRequest = 1; c.connectionProxyDictionary = [:]
+        return URLSession(configuration: c)
+    }()
+
+    func refresh(_ procs: [Proc]) {
+        let agents = procs.filter { !Tunnels.apiPorts($0).isEmpty }
+        // Forget tunnels that have stopped.
+        let live = Set(procs.map(\.key)); known = known.filter { live.contains($0.key) }
+        guard !Demo.on, !agents.isEmpty, !busy, -last.timeIntervalSinceNow > 10 else { return }
+        busy = true; last = Date()
+        let session = session
+        Task {
+            var found: [ProcKey: [Tunnel]] = [:]
+            for p in agents {
+                guard let k = Tunnels.kind(p) else { continue }
+                for port in Tunnels.apiPorts(p) {
+                    guard let u = URL(string: "http://127.0.0.1:\(port)\(Tunnels.apiPath(k))"),
+                          let (data, r) = try? await session.data(from: u), (r as? HTTPURLResponse)?.statusCode == 200 else { continue }
+                    if k == .ngrok {
+                        let t = Tunnels.ngrokTunnels(data, key: p.key)
+                        if !t.isEmpty { found[p.key] = t; break }
+                    } else if let url = Tunnels.cloudflaredURL(data) {
+                        var t = Tunnels.find([p]).first ?? Tunnel(kind: .cloudflared, key: p.key)
+                        t.url = url; found[p.key] = [t]; break
+                    }
+                }
+            }
+            known = found; busy = false
+        }
+    }
+}

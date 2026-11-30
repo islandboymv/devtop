@@ -66,20 +66,22 @@ struct ProjectUsage: Identifiable {
 /// What Overview and the menu panel show below the graphs. Built off the main thread.
 struct Digest {
     var servers: [Server] = [], projects: [ProjectUsage] = [], insights: [Insight] = [], busiest: [Proc] = [], agents: [AgentSession] = []
+    var tunnels: [Tunnel] = []
     var processCount = 0
     /// Exactly the visible text, so an unchanged digest is never republished.
     let signature: [String]
-    init(_ procs: [Proc] = [], registry: PortRegistry? = nil, extra: [Insight] = [], sessions: [AgentSession]? = nil) {
+    init(_ procs: [Proc] = [], registry: PortRegistry? = nil, extra: [Insight] = [], sessions: [AgentSession]? = nil, tunnels known: [ProcKey: [Tunnel]] = [:]) {
+        tunnels = Tunnels.find(procs, known: known)
         servers = Server.all(procs).filter { DevServer.matches($0.proc) }
             .sorted { ($0.proc.projectRoot == nil ? 1 : 0, $0.port) < ($1.proc.projectRoot == nil ? 1 : 0, $1.port) }
         projects = ProjectUsage.all(procs).sorted { $0.memory > $1.memory }
-        insights = Insights.find(procs, registry: registry) + extra
+        insights = Insights.find(procs, registry: registry, tunnels: tunnels) + extra
         busiest = Array(procs.filter { ($0.cpu ?? 0) >= 0.5 }.sorted { ($0.cpu ?? 0) > ($1.cpu ?? 0) }.prefix(5))
         agents = sessions ?? AgentSession.all(procs)
         processCount = procs.count
         signature = servers.map { $0.id + $0.stats + $0.addresses.joined() } + projects.map { "\($0.root)\($0.procs.count)\(Format.cpu($0.cpu))\(Format.memory($0.memory))" }
             + insights.map { $0.id + $0.text } + agents.map { "\($0.proc.pid)\(Format.cpu($0.cpu))\(Format.memory($0.memory))\($0.children.count)" }
-            + busiest.map { "\($0.pid)\(Format.cpu($0.cpu))" }
+            + busiest.map { "\($0.pid)\(Format.cpu($0.cpu))" } + tunnels.map(\.id)
     }
 }
 
@@ -120,6 +122,7 @@ struct Digest {
     let menuBar = MenuBar()
     let digests = DigestStore()
     let git = GitStore(), docker = DockerStore(), storage = StorageStore(), events = EventStore()
+    let tunnels = TunnelStore()
     let stacks = StackStore(), extras = ExtrasStore(), checks = CheckStore(), net = NetStore()
     let watchers = Watchers()
     let modules = ModuleStore()
@@ -229,7 +232,7 @@ struct Digest {
         }
         lastFull = Date()
         busy = true
-        let key = selection, registry = registry
+        let key = selection, registry = registry, known = tunnels.known
         // The digest feeds Overview and the menu panel only, and refreshes every other tick.
         tickCount += 1
         let wantDigest = full || menuOpen || ([.overview, .agents, .services].contains(section) && (tickCount % 2 == 0 || tickCount < 4))
@@ -237,7 +240,7 @@ struct Digest {
             let snap = sampler.sample()
             let detail = key.flatMap { sampler.detail($0) }
             let extra = watchers.update(snap.procs, history: history)
-            let digest = wantDigest ? Digest(snap.procs, registry: registry, extra: extra.insights, sessions: extra.sessions) : nil
+            let digest = wantDigest ? Digest(snap.procs, registry: registry, extra: extra.insights, sessions: extra.sessions, tunnels: known) : nil
             DispatchQueue.main.async { MainActor.assumeIsolated { self.extras.apply(extra); self.apply(snap, key, detail, digest) } }
         }
     }
@@ -262,6 +265,7 @@ struct Digest {
     }
 
     private func sideTasks(_ s: Snapshot, _ digest: Digest?) {
+        tunnels.refresh(s.procs)
         let projects = ProjectUsage.all(s.procs)
         if let history, Module.history.isOn {
             var v = Dictionary(projects.map { ($0.root, ($0.cpu, Double($0.memory))) }, uniquingKeysWith: { a, _ in a })
@@ -273,7 +277,7 @@ struct Digest {
             events.update(digest.servers)
             Notifier.post(digest.insights)
         } else if !active { // hidden: still notice changes and problems
-            let d = Digest(s.procs, registry: registry, extra: [])
+            let d = Digest(s.procs, registry: registry, extra: [], tunnels: tunnels.known)
             events.update(d.servers); Notifier.post(d.insights)
         }
         guard active else { return }

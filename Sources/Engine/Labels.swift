@@ -42,8 +42,9 @@ public enum RuntimeLabel {
         "vitest": "Vitest", "playwright": "Playwright", "turbo": "Turborepo", "nodemon": "nodemon", "npm": "npm",
         "npm-cli.js": "npm", "npx": "npx", "npx-cli.js": "npx", "pnpm": "pnpm", "yarn": "yarn", "composer": "Composer",
         "eslint": "ESLint", "esbuild": "esbuild", "celery": "Celery", "pytest": "pytest",
+        "expose": "Expose", "lt": "localtunnel", "lt.js": "localtunnel",
     ]
-    private static let verbs: Set<String> = ["dev", "start", "build", "serve", "run", "test", "watch", "runserver", "worker"]
+    private static let verbs: Set<String> = ["dev", "start", "build", "serve", "run", "test", "watch", "runserver", "worker", "share"]
 
     public static func isRuntime(_ name: String) -> Bool {
         guard let c = name.utf8.first, "nbdprjtNBDPRJT".utf8.contains(c) else { return false }
@@ -62,6 +63,9 @@ public enum RuntimeLabel {
             let app = path.dropLast(("/Contents/MacOS/" + name).count)
             return ((String(app) as NSString).lastPathComponent as NSString).deletingPathExtension
         }
+        // Tunnel agents: the bare binary names say little about what they do.
+        if base == "cloudflared", args.contains("tunnel") { return "Cloudflare Tunnel" }
+        if base == "ngrok", let verb = args.dropFirst().first, ["http", "tls", "tcp"].contains(verb) { return "ngrok \(verb)" }
         guard isRuntime(name), let first = args.first else { return name }
         // Next.js and others rewrite argv[0], for example "next-server (v16)".
         if first.hasPrefix("next-server") { return "Next server" }

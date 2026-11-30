@@ -57,6 +57,8 @@ enum Demo {
         P(pid: 2001, ppid: 1300, name: "zsh", label: "zsh", command: "-zsh", path: "/bin/zsh", cwd: shop, root: shop, ports: [], address: "", cpu: 0, mem: 3, minutes: 140),
         P(pid: 2002, ppid: 2001, name: "node", label: "next dev", command: "node \(shop)/node_modules/.bin/next dev -p 4000", path: "/opt/homebrew/bin/node", cwd: shop, root: shop, ports: [4000], address: "127.0.0.1", cpu: 7, mem: 860, minutes: 138),
         P(pid: 2003, ppid: 2002, name: "node", label: "next-server", command: "next-server (v16.0.1)", path: "/opt/homebrew/bin/node", cwd: shop, root: shop, ports: [], address: "", cpu: 3, mem: 540, minutes: 138),
+        // A tunnel sharing the shop's dev server, for showing tunnel detection.
+        P(pid: 2010, ppid: 1300, name: "ngrok", label: "ngrok http", command: "ngrok http 4000 --url=shop-preview.ngrok.app", path: "/opt/homebrew/bin/ngrok", cwd: shop, root: nil, ports: [4040], address: "127.0.0.1", cpu: 0.3, mem: 38, minutes: 25),
         // shop-api: Laravel
         P(pid: 2101, ppid: 1300, name: "zsh", label: "zsh", command: "-zsh", path: "/bin/zsh", cwd: api, root: api, ports: [], address: "", cpu: 0, mem: 3, minutes: 140),
         P(pid: 2102, ppid: 2101, name: "php", label: "artisan serve", command: "php artisan serve --port=8100", path: "/opt/homebrew/bin/php", cwd: api, root: api, ports: [8100], address: "127.0.0.1", cpu: 1.2, mem: 96, minutes: 136),

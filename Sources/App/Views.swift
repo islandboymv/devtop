@@ -218,7 +218,7 @@ struct OverviewMain: View {
                 if d.servers.isEmpty { Text("No project is listening on a port. Start a dev server and it will appear here.").foregroundStyle(.secondary).card() }
                 else {
                     FillGrid(count: d.servers.count, minimum: 240, maximum: 520) {
-                        ForEach(d.servers) { ServerCard(server: $0, model: model, container: docker.container($0)).equatable() }
+                        ForEach(d.servers) { srv in ServerCard(server: srv, model: model, container: docker.container(srv), tunnel: d.tunnels.first { $0.port == srv.port }).equatable() }
                     }
                 }
             }
@@ -393,15 +393,16 @@ struct ServerCard: View, Equatable {
     let server: Server
     let model: Model
     var container: Container? = nil
+    var tunnel: Tunnel? = nil
     private let stats: String
     @State private var health: String?
     @State private var checking = false
-    init(server: Server, model: Model, container: Container? = nil) {
-        self.server = server; self.model = model; self.container = container
+    init(server: Server, model: Model, container: Container? = nil, tunnel: Tunnel? = nil) {
+        self.server = server; self.model = model; self.container = container; self.tunnel = tunnel
         stats = container.map { "\(Format.cpu($0.cpu)) · \(Format.memory($0.memory)) · \($0.status)" } ?? server.stats
     }
     static func == (a: Self, b: Self) -> Bool {
-        a.server.id == b.server.id && a.stats == b.stats && a.container?.id == b.container?.id && a.server.exposed == b.server.exposed && a.server.proc.label == b.server.proc.label
+        a.server.id == b.server.id && a.stats == b.stats && a.container?.id == b.container?.id && a.server.exposed == b.server.exposed && a.server.proc.label == b.server.proc.label && a.tunnel == b.tunnel
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -409,7 +410,10 @@ struct ServerCard: View, Equatable {
                 HStack {
                     Text(verbatim: ":\(server.port)").font(.system(size: 20, weight: .semibold, design: .monospaced))
                     Spacer()
-                    if server.exposed {
+                    if let tunnel {
+                        Label("Public", systemImage: "globe").font(.caption).foregroundStyle(Color(nsColor: Theme.memory))
+                            .help(tunnel.url.map { "\(tunnel.name) makes this port reachable from the internet at \($0)" } ?? "\(tunnel.name) makes this port reachable from the internet")
+                    } else if server.exposed {
                         Label("Network", systemImage: "wifi").font(.caption).foregroundStyle(Color(nsColor: Theme.memory))
                             .help("Other devices on your network may be able to reach this port")
                     }
@@ -431,6 +435,7 @@ struct ServerCard: View, Equatable {
                             checking = true
                             Task { health = await Integrations.check(u); checking = false; try? await Task.sleep(for: .seconds(6)); health = nil }
                         }.disabled(checking)
+                        if let url = tunnel?.url { IconButton("globe", "Copy public URL") { Format.copy(url) } }
                         if server.exposed, let ip = Integrations.lanAddress() { IconButton("wifi", "Copy network URL") { Format.copy("http://\(ip):\(server.port)") } }
                     }
                     if !DevServer.isService(server.proc) || [80, 443, 8080].contains(server.port) { IconButton("safari", "Open in browser") { server.url.map { _ = NSWorkspace.shared.open($0) } } }
