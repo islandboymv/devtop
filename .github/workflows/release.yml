@@ -26,6 +26,9 @@ jobs:
       - name: Check VERSION matches the tag
         if: startsWith(github.ref, 'refs/tags/')
         run: test "v$(cat VERSION)" = "${GITHUB_REF_NAME}"
+      - name: Toolchain
+        # Also warms the /usr/bin/git shim, whose first run on a fresh runner can exceed the tests' 4-second git timeout.
+        run: swift --version && xcodebuild -version && git --version
       - name: Test
         run: swift test
       - name: Import the Developer ID certificate
