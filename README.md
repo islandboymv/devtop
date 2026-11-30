@@ -11,6 +11,7 @@ See every dev server, port, project, container, database and coding agent on you
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B-black)
 [![Sponsor](https://img.shields.io/badge/sponsor-%E2%9D%A4-pink)](https://github.com/sponsors/islandboymv)
+[![Devtop on AlternativeTo](https://alternativeto.net/static/badges/badge-compact-color.svg)](https://alternativeto.net/software/devtop/about/?utm_source=badge&utm_medium=referral)
 
 [Website](https://devtop.islandboy.xyz/) · [Screenshots](#what-it-does) · [Install](#install) · [Contribute](#contributing)
 
