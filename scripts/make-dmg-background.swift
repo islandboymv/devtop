@@ -41,13 +41,25 @@ func draw(scale: CGFloat, to path: String) {
     color(0x6d7688).setFill(); panel.fill()
     color(0xffffff, 0.10).setStroke(); panel.lineWidth = 1; panel.stroke()
 
-    // Arrow from the app to Applications.
-    let y: CGFloat = 200
+    // Arrow from the app to Applications: centred on the icons (y 205) and evenly spaced between them.
+    let cy: CGFloat = 205, x0: CGFloat = 262, x1: CGFloat = 398, head: CGFloat = 30, half: CGFloat = 17, shaft: CGFloat = 5
     let arrow = NSBezierPath()
-    arrow.move(to: NSPoint(x: 262, y: y)); arrow.line(to: NSPoint(x: 392, y: y))
-    arrow.move(to: NSPoint(x: 380, y: y - 12)); arrow.line(to: NSPoint(x: 396, y: y)); arrow.line(to: NSPoint(x: 380, y: y + 12))
-    arrow.lineWidth = 4; arrow.lineCapStyle = .round; arrow.lineJoinStyle = .round
-    color(0xffffff, 0.92).setStroke(); arrow.stroke()
+    arrow.move(to: NSPoint(x: x0 + shaft, y: cy - shaft))
+    arrow.line(to: NSPoint(x: x1 - head, y: cy - shaft))
+    arrow.line(to: NSPoint(x: x1 - head, y: cy - half))
+    arrow.line(to: NSPoint(x: x1, y: cy))
+    arrow.line(to: NSPoint(x: x1 - head, y: cy + half))
+    arrow.line(to: NSPoint(x: x1 - head, y: cy + shaft))
+    arrow.line(to: NSPoint(x: x0 + shaft, y: cy + shaft))
+    arrow.appendArc(withCenter: NSPoint(x: x0 + shaft, y: cy), radius: shaft, startAngle: 90, endAngle: 270)
+    arrow.close()
+    arrow.lineJoinStyle = .round
+    ctx.saveGState()
+    ctx.setShadow(offset: CGSize(width: 0, height: -2), blur: 8, color: NSColor(white: 0, alpha: 0.28).cgColor)
+    color(0xffffff).setFill(); arrow.fill()
+    ctx.restoreGState()
+    // Round off the head's corners a little.
+    color(0xffffff).setStroke(); arrow.lineWidth = 3; arrow.stroke()
 
     // First-launch help, since the app isn't notarised yet.
     text("First launch: if macOS stops Devtop, click Done, then System Settings › Privacy & Security › Open Anyway.",
