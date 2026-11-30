@@ -2,7 +2,7 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.5.4] – 2026-11-30
 
 ### Added
 - Tunnels: ngrok, Cloudflare Tunnel (cloudflared), Expose and localtunnel are recognised. Overview warns which local port is public and at what address, and the server card shows a Public badge with a button to copy the URL. Public addresses come from ngrok's and cloudflared's local APIs on 127.0.0.1, or from the command line ([#4](https://github.com/islandboymv/devtop/issues/4)).
