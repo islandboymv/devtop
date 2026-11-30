@@ -121,4 +121,4 @@ Sponsorship pays for an Apple Developer ID, so releases can be signed and notari
 
 ## License
 
-[MIT](LICENSE). Devtop is not affiliated with Apple.
+[MIT](LICENSE) © 2026 Mifzaal Abdul Bari (islandboymv) and Devtop contributors. Devtop includes [Sparkle](https://sparkle-project.org) for updates; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Devtop is not affiliated with Apple.

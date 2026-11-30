@@ -17,6 +17,7 @@ APP="dist/Devtop.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Helpers" "$APP/Contents/Resources" "$APP/Contents/Frameworks"
 cp Resources/App.icns "$APP/Contents/Resources/"
+cp LICENSE THIRD_PARTY_NOTICES.md Resources/Credits.html "$APP/Contents/Resources/"
 cp "$BIN/devtop" "$APP/Contents/Helpers/devtop"
 cp "$BIN/DevtopApp" "$APP/Contents/MacOS/Devtop"
 # Sparkle (software updates). Keeps its own signature from the Sparkle project.
@@ -37,7 +38,7 @@ cat > "$APP/Contents/Info.plist" <<P
 <key>CFBundleVersion</key><string>$BUILD</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
-<key>NSHumanReadableCopyright</key><string>MIT licence · github.com/islandboymv/devtop</string>
+<key>NSHumanReadableCopyright</key><string>© 2026 Mifzaal Abdul Bari (islandboymv) · MIT licence</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>SUFeedURL</key><string>https://devtop.islandboy.xyz/appcast.xml</string>
 <key>SUPublicEDKey</key><string>haJsNSr/l56kBkrz5VCmTShejQqOMWwOFLWryqmurZw=</string>

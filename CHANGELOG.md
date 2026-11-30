@@ -2,6 +2,14 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.5.3] – 2026-11-30
+
+### Added
+- Third-party notices: Sparkle's licence now ships inside the app and in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), and the About window credits it.
+
+### Changed
+- The copyright notice names the author: Mifzaal Abdul Bari (islandboymv) and Devtop contributors.
+
 ## [0.5.2] – 2026-11-29
 
 ### Added
