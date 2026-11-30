@@ -80,3 +80,24 @@ final class TunnelTests: XCTestCase {
         XCTAssertTrue(Insights.find([web], tunnels: []).allSatisfy { $0.kind != .tunnel })
     }
 }
+
+/// Runs against a real tunnel: `ngrok http <port>` must be running. Skipped otherwise.
+///   DEVTOP_LIVE_TUNNEL=8133 swift test --filter TunnelLiveTests
+final class TunnelLiveTests: XCTestCase {
+    func testRealNgrokTunnel() async throws {
+        guard let v = ProcessInfo.processInfo.environment["DEVTOP_LIVE_TUNNEL"], let port = UInt16(v) else { throw XCTSkip("set DEVTOP_LIVE_TUNNEL to a port shared with ngrok") }
+        let s = Sampler(); _ = s.sample(); usleep(200_000)
+        let procs = s.sample().procs
+        let agent = try XCTUnwrap(procs.first { Tunnels.kind($0) == .ngrok }, "no ngrok process found")
+        let fromArgs = try XCTUnwrap(Tunnels.find([agent]).first)
+        XCTAssertEqual(fromArgs.port, port, agent.command)
+        let apiPort = try XCTUnwrap(Tunnels.apiPorts(agent).first, "ngrok's inspector port was not seen")
+        let (data, _) = try await URLSession.shared.data(from: URL(string: "http://127.0.0.1:\(apiPort)\(Tunnels.apiPath(.ngrok))")!)
+        let reported = Tunnels.ngrokTunnels(data, key: agent.key)
+        let t = try XCTUnwrap(reported.first { $0.port == port })
+        XCTAssertTrue(t.url?.hasPrefix("https://") == true)
+        let insight = try XCTUnwrap(Insights.find(procs, tunnels: Tunnels.find(procs, known: [agent.key: reported])).first { $0.kind == .tunnel && $0.port == port })
+        XCTAssertEqual(insight.title, "Port \(port) is public at \(t.url!)")
+        print("LIVE insight:", insight.title.replacingOccurrences(of: t.url!, with: "<url>"), "|", insight.text)
+    }
+}
