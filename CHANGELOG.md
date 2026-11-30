@@ -2,6 +2,11 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+- The disk image opens in a designed window: drag Devtop onto Applications along the arrow, with first-launch help underneath. Made with dmgbuild; the background is drawn by `scripts/make-dmg-background.swift`.
+
 ## [0.5.4] – 2026-11-30
 
 ### Added

@@ -10,11 +10,18 @@ DMG="dist/Devtop-$VERSION.dmg" ZIP="dist/Devtop-$VERSION.zip"
 rm -f "$DMG" "$ZIP"
 
 # Disk image: the app next to a link to Applications, so people drag one onto the other.
-STAGE="$(mktemp -d)"
-cp -R "$APP" "$STAGE/"
-ln -s /Applications "$STAGE/Applications"
-hdiutil create -quiet -volname "Devtop $VERSION" -srcfolder "$STAGE" -fs HFS+ -format UDZO -imagekey zlib-level=9 "$DMG"
-rm -rf "$STAGE"
+# With dmgbuild (pip install dmgbuild) it gets the designed window: background, arrow and icon layout.
+DMGBUILD="${DMGBUILD:-$(command -v dmgbuild || true)}"
+if [ -n "$DMGBUILD" ]; then
+  "$DMGBUILD" -s scripts/dmg-settings.py -D app="$APP" "Devtop $VERSION" "$DMG"
+else
+  echo "dmgbuild not found: making a plain disk image."
+  STAGE="$(mktemp -d)"
+  cp -R "$APP" "$STAGE/"
+  ln -s /Applications "$STAGE/Applications"
+  hdiutil create -quiet -volname "Devtop $VERSION" -srcfolder "$STAGE" -fs HFS+ -format UDZO -imagekey zlib-level=9 "$DMG"
+  rm -rf "$STAGE"
+fi
 codesign --force --sign "${SIGN_IDENTITY:--}" "$DMG"
 [ -n "$NOTARY_KEY_ID" ] && scripts/notarize.sh "$DMG"
 
