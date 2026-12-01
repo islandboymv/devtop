@@ -4,6 +4,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [0.5.5] – 2026-12-01
+
 ### Changed
 - The disk image opens in a designed window: drag Devtop onto Applications along the arrow, with first-launch help underneath. Made with dmgbuild; the background is drawn by `scripts/make-dmg-background.swift`.
 
