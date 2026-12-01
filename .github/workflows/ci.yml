@@ -16,7 +16,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Toolchain
-        run: swift --version && xcodebuild -version
+        # Also warms the /usr/bin/git shim, whose first run on a fresh runner can exceed the tests' 4-second git timeout.
+        run: swift --version && xcodebuild -version && git --version
       - name: Build
         # Flags expressions that are slow to type-check, which older compilers may reject.
         run: swift build -Xswiftc -Xfrontend -Xswiftc -warn-long-expression-type-checking=200
