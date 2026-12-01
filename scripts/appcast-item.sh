@@ -12,10 +12,11 @@ REPO="${GITHUB_REPOSITORY:-islandboymv/devtop}"
 SIGN="$(find .build/artifacts -path '*Sparkle/bin/sign_update' | head -1)"
 ATTRS="$(printf '%s' "$SPARKLE_ED_PRIVATE_KEY" | "$SIGN" --ed-key-file - "$DMG")"   # sparkle:edSignature="…" length="…"
 
-# Release notes: this version's section of CHANGELOG.md as simple HTML.
-NOTES="$(awk '/^## \[/{n++} n==1 && !/^## \[/' CHANGELOG.md | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' \
+# Release notes: this version's section of CHANGELOG.md as simple HTML, found by number so an Unreleased section above it is skipped.
+NOTES="$(awk -v v="[$VERSION]" 'index($0, "## " v) == 1 {f=1; next} /^## \[/ {f=0} f' CHANGELOG.md | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' \
   -e 's|^### \(.*\)|<h3>\1</h3>|' -e 's|^- \(.*\)|<li>\1</li>|' -e 's|`\([^`]*\)`|<code>\1</code>|g' \
-  -e 's|\*\*\([^*]*\)\*\*|<b>\1</b>|g' | grep -v '^$')"
+  -e 's|\*\*\([^*]*\)\*\*|<b>\1</b>|g' | sed '/^$/d')"
+[ -n "$NOTES" ] || { echo "CHANGELOG.md has no notes under ## [$VERSION]"; exit 1; }
 
 cat > dist/appcast-item.xml <<XML
     <item>
