@@ -4,6 +4,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+- A Chinese README ([README.zh-CN.md](README.zh-CN.md)).
+- `scripts/perf.sh` measures Devtop's own CPU and memory; the README's figures come from it.
+
 ## [0.5.5] – 2026-12-01
 
 ### Changed

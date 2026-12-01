@@ -13,7 +13,7 @@ See every dev server, port, project, container, database and coding agent on you
 [![Sponsor](https://img.shields.io/badge/sponsor-%E2%9D%A4-pink)](https://github.com/sponsors/islandboymv)
 <a href="https://alternativeto.net/software/devtop/about/?utm_source=badge&utm_medium=referral"><img src="https://alternativeto.net/static/badges/badge-compact-color.svg" height="20" alt="Devtop on AlternativeTo"></a>
 
-[Website](https://devtop.islandboy.xyz/) · [Screenshots](#what-it-does) · [Install](#install) · [Contribute](#contributing)
+[Website](https://devtop.islandboy.xyz/) · [中文](README.zh-CN.md) · [Screenshots](#what-it-does) · [Install](#install) · [Contribute](#contributing)
 
 </div>
 
@@ -69,7 +69,16 @@ devtop agents --json   # running coding agents, for scripts
 
 ## Fast and light
 
-Devtop reads process data straight from the kernel (`libproc`, `sysctl`) and draws its tables with AppKit. It uses about **1–2% CPU** while visible on an M1 Pro and **under 0.5%** in the background, and slows down when its window is hidden.
+Devtop reads process data straight from the kernel (`libproc`, `sysctl`) instead of running `ps` or `lsof` on every refresh, and draws its big tables with AppKit. When its window is hidden it samples less often and skips the full process list.
+
+Measured with [`scripts/perf.sh`](scripts/perf.sh) on an M1 Pro running a normal day's work, with the default 2-second refresh:
+
+| State | CPU (share of one core) | Memory |
+|---|---|---|
+| Window in front | about 1.8% | about 105 MB |
+| In the background, menu bar on | about 0.9% | about 115 MB |
+
+Run `scripts/perf.sh` on your own Mac to check.
 
 ## Private by design
 
