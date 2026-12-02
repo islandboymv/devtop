@@ -1,11 +1,13 @@
-// Turns recorded frames (PNG + times.txt) into docs/images/demo.gif and site/demo.mp4.
-//   swift scripts/make-demo-media.swift <frames-folder>
+// Turns recorded frames (PNG + times.txt) into docs/images/demo.gif and site/demo.mp4,
+// or, with a scene name, into the website's feature clip site/clip-<scene>.mp4 (no GIF).
+//   swift scripts/make-demo-media.swift <frames-folder> [scene]
 import AVFoundation
 import AppKit
 import ImageIO
 import UniformTypeIdentifiers
 
 let dir = CommandLine.arguments[1]
+let scene = CommandLine.arguments.count > 2 ? CommandLine.arguments[2] : nil
 let times = try! String(contentsOfFile: dir + "/times.txt", encoding: .utf8).split(separator: "\n").compactMap { Double($0) }
 let files = (try! FileManager.default.contentsOfDirectory(atPath: dir)).filter { $0.hasSuffix(".png") }.sorted()
 let n = min(times.count, files.count)
@@ -17,6 +19,7 @@ func scaled(_ path: String, width: Int) -> CGImage {
 }
 
 // GIF for the README: 880 px wide, every frame with its real duration.
+if scene == nil {
 let gifURL = URL(fileURLWithPath: "docs/images/demo.gif")
 let gif = CGImageDestinationCreateWithURL(gifURL as CFURL, UTType.gif.identifier as CFString, n, nil)!
 CGImageDestinationSetProperties(gif, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFLoopCount: 0]] as CFDictionary)
@@ -25,9 +28,10 @@ for i in 0..<n {
     CGImageDestinationAddImage(gif, scaled(dir + "/" + files[i], width: 880), [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: d]] as CFDictionary)
 }
 CGImageDestinationFinalize(gif)
+}
 
 // MP4 for the website: 1600 px wide H.264 at 30 fps, holding each frame for its real duration.
-let mp4URL = URL(fileURLWithPath: "site/demo.mp4")
+let mp4URL = URL(fileURLWithPath: scene.map { "site/clip-\($0).mp4" } ?? "site/demo.mp4")
 try? FileManager.default.removeItem(at: mp4URL)
 let first = scaled(dir + "/" + files[0], width: 1600)
 let w = first.width / 2 * 2, h = first.height / 2 * 2
@@ -53,4 +57,4 @@ input.markAsFinished()
 let done = DispatchSemaphore(value: 0)
 writer.finishWriting { done.signal() }
 done.wait()
-print("demo.gif and demo.mp4 written (\(n) frames, \(String(format: "%.1f", times[n - 1] - times[0])) s)")
+print("\(scene.map { "clip-\($0).mp4" } ?? "demo.gif and demo.mp4") written (\(n) frames, \(String(format: "%.1f", times[n - 1] - times[0])) s)")

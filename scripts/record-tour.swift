@@ -1,7 +1,9 @@
 // Records the scripted demo tour as PNG frames, capturing only Devtop's own windows.
 // Nothing else on screen can appear: other apps' windows are excluded by ScreenCaptureKit, not cropped out.
-//   swift scripts/record-tour.swift <frames-folder>
-// Then: swift scripts/make-demo-media.swift <frames-folder>
+//   swift scripts/record-tour.swift <frames-folder> [scene]
+// Set DEVTOP_TOUR_SCREEN=<n> to record on another display (NSScreen index, for example 1 for an external one).
+// Then: swift scripts/make-demo-media.swift <frames-folder> [scene]
+// Without a scene it records the full tour; with one (search, processes, diagnose, agents) a short feature clip.
 import AppKit
 import ScreenCaptureKit
 
@@ -13,14 +15,17 @@ try! FileManager.default.createDirectory(atPath: out, withIntermediateDirectorie
 let app = Process()
 app.executableURL = URL(fileURLWithPath: "dist/Devtop.app/Contents/MacOS/Devtop")
 var env = ProcessInfo.processInfo.environment
-env["DEVTOP_DEMO"] = "1"; env["DEVTOP_TOUR"] = "1"
+let scene = CommandLine.arguments.count > 2 ? CommandLine.arguments[2] : nil
+env["DEVTOP_DEMO"] = "1"; env["DEVTOP_TOUR"] = scene ?? "1"
 app.environment = env
 let pipe = Pipe()
 app.standardOutput = pipe
 try! app.run()
-var tourDone = false
+var tourDone = false, tourStarted = false
 pipe.fileHandleForReading.readabilityHandler = { h in
-    if String(decoding: h.availableData, as: UTF8.self).contains("TOUR-DONE") { tourDone = true }
+    let s = String(decoding: h.availableData, as: UTF8.self)
+    if s.contains("TOUR-START") { tourStarted = true }
+    if s.contains("TOUR-DONE") { tourDone = true }
 }
 
 func shareable() async -> (SCShareableContent, SCRunningApplication, SCWindow)? {
@@ -34,6 +39,8 @@ func shareable() async -> (SCShareableContent, SCRunningApplication, SCWindow)? 
 let sem = DispatchSemaphore(value: 0)
 Task {
     var found: (SCShareableContent, SCRunningApplication, SCWindow)?
+    // A scene may move the window to another display first; it says so with TOUR-START.
+    if scene != nil { for _ in 0..<200 where !tourStarted { try? await Task.sleep(for: .milliseconds(50)) } }
     for _ in 0..<50 { found = await shareable(); if found != nil { break }; try? await Task.sleep(for: .milliseconds(200)) }
     guard let (content, devtop, window) = found, let display = content.displays.first(where: { $0.frame.intersects(window.frame) }) else {
         print("Devtop window not found"); app.terminate(); exit(1)
@@ -44,7 +51,7 @@ Task {
     // Only Devtop's windows are composited (other apps are left out entirely), then cropped to the area they cover.
     let filter = SCContentFilter(display: display, including: [devtop], exceptingWindows: [])
     let cfg = SCStreamConfiguration()
-    let scale = NSScreen.screens.first(where: { $0.frame.intersects(window.frame) })?.backingScaleFactor ?? 2
+    let scale = NSScreen.screens.first(where: { ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID) == display.displayID })?.backingScaleFactor ?? 2
     cfg.width = Int(display.frame.width * scale); cfg.height = Int(display.frame.height * scale)
     let r = window.frame
     // Everything except Devtop's windows is transparent, so the window is found from the first frame's opaque area.
@@ -60,6 +67,8 @@ Task {
         return CGRect(x: minX, y: minY, width: maxX - minX + 2, height: maxY - minY + 2)
     }
     cfg.showsCursor = false
+    // A feature clip starts with its scene, not with the app opening.
+    if scene != nil { while !tourStarted { try? await Task.sleep(for: .milliseconds(50)) } }
     let t0 = Date()
     var times: [String] = []
     var i = 0
@@ -72,7 +81,7 @@ Task {
             try? rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: String(format: "%@/f%04d.png", out, i)))
             times.append(String(format: "%.3f", Date().timeIntervalSince(t0))); i += 1
         }
-        try? await Task.sleep(for: .milliseconds(120))
+        try? await Task.sleep(for: .milliseconds(scene == nil ? 120 : 30))
     }
     try! times.joined(separator: "\n").write(toFile: out + "/times.txt", atomically: true, encoding: .utf8)
     print("\(i) frames, \(String(format: "%.1f", Date().timeIntervalSince(t0))) s, window \(Int(r.width))×\(Int(r.height))")

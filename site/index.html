@@ -132,7 +132,9 @@ h2 { font-size: clamp(28px, 4vw, 40px); letter-spacing: -0.02em; margin: 0 0 10p
 .tabs button[aria-selected="true"] { background: var(--blue); color: #fff; border-color: transparent; }
 .gallery figure { margin: 0; display: none; }
 .gallery figure.on { display: block; }
-.gallery img { width: 100%; height: auto; border-radius: 14px; border: 1px solid var(--line); box-shadow: 0 20px 60px rgba(0,0,0,.35); }
+.gallery img, .gallery video { display: block; width: 100%; height: auto; border-radius: 14px; border: 1px solid var(--line); box-shadow: 0 20px 60px rgba(0,0,0,.35); }
+.tabs .live { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--green); margin-left: 7px; vertical-align: 2px; }
+.tabs button[aria-selected="true"] .live { background: #fff; }
 .gallery figcaption { color: var(--muted); margin-top: 12px; font-size: 15px; }
 
 /* Two columns */
@@ -283,24 +285,28 @@ img, video { max-width: 100%; }
 <section id="screens">
   <div class="wrap">
     <h2>A closer look</h2>
-    <p class="sub">Shown with Devtop's built-in demo data.</p>
+    <p class="sub">How it works, in short clips with Devtop's built-in demo data.</p>
     <div class="tabs" role="tablist">
-      <button role="tab" aria-selected="true" data-i="0">Stacks</button>
-      <button role="tab" aria-selected="false" data-i="1">Agents</button>
-      <button role="tab" aria-selected="false" data-i="2">Port registry</button>
-      <button role="tab" aria-selected="false" data-i="3">History</button>
-      <button role="tab" aria-selected="false" data-i="4">Processes</button>
-      <button role="tab" aria-selected="false" data-i="5">Docker</button>
-      <button role="tab" aria-selected="false" data-i="6">Databases</button>
-      <button role="tab" aria-selected="false" data-i="7">Storage</button>
-      <button role="tab" aria-selected="false" data-i="8">Network</button>
+      <button role="tab" aria-selected="true" data-i="0">⌘K search<span class="live" aria-hidden="true"></span></button>
+      <button role="tab" aria-selected="false" data-i="1">Processes<span class="live" aria-hidden="true"></span></button>
+      <button role="tab" aria-selected="false" data-i="2">Diagnose<span class="live" aria-hidden="true"></span></button>
+      <button role="tab" aria-selected="false" data-i="3">Agents<span class="live" aria-hidden="true"></span></button>
+      <button role="tab" aria-selected="false" data-i="4">Stacks</button>
+      <button role="tab" aria-selected="false" data-i="5">Port registry</button>
+      <button role="tab" aria-selected="false" data-i="6">History</button>
+      <button role="tab" aria-selected="false" data-i="7">Docker</button>
+      <button role="tab" aria-selected="false" data-i="8">Databases</button>
+      <button role="tab" aria-selected="false" data-i="9">Storage</button>
+      <button role="tab" aria-selected="false" data-i="10">Network</button>
     </div>
     <div class="gallery">
-      <figure class="on"><img src="images/stacks.png" alt="Stacks screen" loading="lazy" width="1600" height="1000"><figcaption>Stacks: start a whole project with one click. A part never starts on a port something else holds.</figcaption></figure>
-      <figure><img src="images/agents.png" alt="Agents screen" loading="lazy" width="1600" height="1000"><figcaption>Agents: what each session started, a 24-hour timeline, and anything left running.</figcaption></figure>
-      <figure><img src="images/services.png" alt="Port registry board" loading="lazy" width="1600" height="1000"><figcaption>Port registry: your PORTS.md as a live board, with next free ports.</figcaption></figure>
+      <figure class="on"><video src="clip-search.mp4" poster="images/overview-dark.png" width="1600" height="1000" muted loop playsinline preload="none" aria-label="⌘K search: how it works"></video><figcaption>⌘K search: type a port number from anywhere and see what is on it, and which project registered it.</figcaption></figure>
+      <figure><video src="clip-processes.mp4" poster="images/processes.png" width="1600" height="1000" muted loop playsinline preload="none" aria-label="Processes: how it works"></video><figcaption>Processes: search like <code>project:shop cpu&gt;2</code>, then inspect a process: its command, folder, ports and what started it.</figcaption></figure>
+      <figure><video src="clip-diagnose.mp4" poster="images/overview-dark.png" width="1600" height="1000" muted loop playsinline preload="none" aria-label="Diagnose: how it works"></video><figcaption>Diagnose: a short check that explains in plain words why the Mac feels slow.</figcaption></figure>
+      <figure><video src="clip-agents.mp4" poster="images/agents.png" width="1600" height="1000" muted loop playsinline preload="none" aria-label="Agents: how it works"></video><figcaption>Agents: what each session started, a 24-hour timeline, and a server an agent left running, one click from its details.</figcaption></figure>
+      <figure><img src="images/stacks.png" alt="Stacks screen" loading="lazy" width="1600" height="1000"><figcaption>Stacks: start a whole project with one click. A part never starts on a port something else holds.</figcaption></figure>
+      <figure><img src="images/services.png" alt="Port registry screen" loading="lazy" width="1600" height="1000"><figcaption>Port registry: your PORTS.md as a live board, with next free ports.</figcaption></figure>
       <figure><img src="images/history.png" alt="History screen" loading="lazy" width="1600" height="1000"><figcaption>History: 30 days per project, build and test times, and response times for servers you watch.</figcaption></figure>
-      <figure><img src="images/processes.png" alt="Processes table" loading="lazy" width="1600" height="1000"><figcaption>Processes: a fast native table with friendly names and search like <code>port:3000 project:shop cpu&gt;20</code>.</figcaption></figure>
       <figure><img src="images/docker.png" alt="Docker screen" loading="lazy" width="1600" height="1000"><figcaption>Docker: containers by compose project, with logs, start, stop and restart.</figcaption></figure>
       <figure><img src="images/databases.png" alt="Databases screen" loading="lazy" width="1600" height="1000"><figcaption>Databases: sizes, connections and which projects use them. Starts and stops DBngin servers.</figcaption></figure>
       <figure><img src="images/storage.png" alt="Storage screen" loading="lazy" width="1600" height="1000"><figcaption>Storage: what caches use, and what is safe to clean. Folders go to the Bin.</figcaption></figure>
@@ -495,10 +501,21 @@ img, video { max-width: 100%; }
     .then(j => { if (j && j.stargazers_count) document.querySelector('[data-stars]').textContent = j.stargazers_count; }).catch(() => {});
   // Screenshot tabs.
   const tabs = document.querySelectorAll('.tabs button'), figs = document.querySelectorAll('.gallery figure');
-  tabs.forEach(b => b.addEventListener('click', () => {
-    tabs.forEach(t => t.setAttribute('aria-selected', t === b));
-    figs.forEach((f, i) => f.classList.toggle('on', i === +b.dataset.i));
-  }));
+  // Clips play only while their tab is showing; with reduced motion they wait for the play button.
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  function show(n) {
+    tabs.forEach((t, i) => t.setAttribute('aria-selected', i === n));
+    figs.forEach((f, i) => {
+      f.classList.toggle('on', i === n);
+      const v = f.querySelector('video'); if (!v) return;
+      if (i !== n) { v.pause(); return; }
+      if (still) { v.controls = true; return; }
+      v.preload = 'auto'; v.currentTime = 0; v.play().catch(() => { v.controls = true; });
+    });
+  }
+  tabs.forEach(b => b.addEventListener('click', () => show(+b.dataset.i)));
+  // The first clip starts when the gallery scrolls into view, not on page load.
+  new IntersectionObserver((e, o) => { if (e[0].isIntersecting) { o.disconnect(); show(0); } }, { threshold: 0.3 }).observe(document.querySelector('.gallery'));
 </script>
 </body>
 </html>

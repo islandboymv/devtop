@@ -210,19 +210,55 @@ enum Demo {
     static func wave(_ m: Int, _ seed: Int) -> Double { (sin(Double(m) / 37 + Double(seed)) + sin(Double(m) / 11 + Double(seed) * 2)) / 4 + 0.5 }
 }
 
-/// A scripted walk through the app for recording the demo video: `DEVTOP_DEMO=1 DEVTOP_TOUR=1`.
+/// A scripted walk through the app for recording the demo video: `DEVTOP_DEMO=1 DEVTOP_TOUR=1`,
+/// or one feature's short clip: `DEVTOP_TOUR=search|processes|diagnose|agents`.
 @MainActor enum Tour {
     static var on: Bool { Demo.on && ProcessInfo.processInfo.environment["DEVTOP_TOUR"] != nil }
     static func run(_ model: Model) {
         guard on else { return }
+        // DEVTOP_TOUR_SCREEN=<n> records on another display (for example an external one), at 1600×1000 points.
+        if let n = ProcessInfo.processInfo.environment["DEVTOP_TOUR_SCREEN"].flatMap(Int.init), NSScreen.screens.indices.contains(n),
+           let w = NSApp.windows.filter({ $0.isVisible && $0.frame.width > 600 }).max(by: { $0.frame.width < $1.frame.width }) {
+            let v = NSScreen.screens[n].visibleFrame, size = NSSize(width: min(1600, v.width), height: min(1000, v.height))
+            w.setFrame(NSRect(x: v.midX - size.width / 2, y: v.midY - size.height / 2, width: size.width, height: size.height), display: true)
+        }
         Task { @MainActor in
             func wait(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
+            func done() { print("TOUR-DONE"); fflush(stdout) }
+            print("TOUR-START"); fflush(stdout)
+            func key(_ pid: Int32) -> ProcKey? { Demo.procs.first { $0.pid == pid }.map { ProcKey(pid: pid, start: Demo.start($0.minutes)) } }
+            // Short scenes for the website's feature clips: DEVTOP_TOUR=<scene>.
+            switch ProcessInfo.processInfo.environment["DEVTOP_TOUR"] {
+            case "search": // ⌘K: type a port, see what's on it
+                model.section = .overview; await wait(1.5)
+                model.paletteSeed = "4000"; model.palette = true; await wait(4.2)
+                model.palette = false; await wait(1.0)
+                return done()
+            case "processes": // search the process list, then inspect one
+                model.show(.processes); model.inspector = false; await wait(1.5)
+                for c in "project:shop cpu>2" { model.query.append(c); await wait(0.09) }
+                await wait(1.6)
+                if let k = key(2002) { model.inspector = true; model.select(k) }
+                await wait(3.0)
+                return done()
+            case "diagnose": // the 10-second "why is my Mac slow?" check (3 seconds in demo mode)
+                model.section = .overview; await wait(1.2)
+                model.diagnoseSheet = true; await wait(6.5)
+                model.diagnoseSheet = false; await wait(0.8)
+                return done()
+            case "agents": // sessions, then a server an agent left running
+                model.section = .agents; await wait(3.5)
+                if let k = key(4201) { model.inspect(k) }
+                await wait(3.5)
+                return done()
+            default: break
+            }
             model.section = .overview; await wait(4.0)
             for (s, t) in [(Section.stacks, 3.0), (.agents, 3.0), (.services, 2.8), (.history, 2.8)] { model.section = s; await wait(t) }
             model.section = .overview; await wait(1.2)
             model.paletteSeed = "4000"; model.palette = true; await wait(3.6)
             model.palette = false; await wait(1.0)
-            print("TOUR-DONE"); fflush(stdout)
+            done()
         }
     }
 }
