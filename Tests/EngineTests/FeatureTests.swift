@@ -10,10 +10,11 @@ final class FeatureTests: XCTestCase {
     }
 
     func testGit() throws {
+        XCTAssertNil(Git.info(tmp()), "not a repository")
         let d = tmp()
-        XCTAssertNil(Git.info(d))
-        XCTAssertNotNil(Git.run(["-C", d, "init", "-q", "-b", "trunk"]))
-        XCTAssertNotNil(Git.run(["-C", d, "remote", "add", "origin", "git@github.com:me/app.git"]))
+        // Setup gets a long timeout: the first git run on a fresh CI runner can take several seconds.
+        XCTAssertNotNil(Git.run(["-C", d, "init", "-q", "-b", "trunk"], timeout: 60))
+        XCTAssertNotNil(Git.run(["-C", d, "remote", "add", "origin", "git@github.com:me/app.git"], timeout: 60))
         try "x".write(toFile: d + "/a.txt", atomically: true, encoding: .utf8)
         let g = try XCTUnwrap(Git.info(d))
         XCTAssertEqual(g.branch, "trunk"); XCTAssertEqual(g.untracked, 1); XCTAssertTrue(g.dirty)
