@@ -301,8 +301,8 @@ struct Digest {
     /// Samples once a second for `seconds`, then explains what it saw. Normal refreshes pause meanwhile.
     func diagnose(seconds: Int = 10, progress: @escaping @MainActor (Double) -> Void) async -> [Finding] {
         while busy { try? await Task.sleep(for: .milliseconds(100)) }
-        busy = true; diagnosing = true
-        defer { busy = false; diagnosing = false }
+        busy = true; diagnosing = true; Demo.busy = Demo.on
+        defer { busy = false; diagnosing = false; Demo.busy = false }
         var c = Diagnose.Capture()
         c.thermal = ProcessInfo.processInfo.thermalState
         for i in 0...seconds {

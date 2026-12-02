@@ -14,6 +14,8 @@ extension Sampler: ProcessSource {}
 /// Start it with `DEVTOP_DEMO=1` or the launch argument `-demo YES`.
 /// Nothing real is read, started, stopped or contacted, and the user's settings are left alone.
 enum Demo {
+    /// Set while Diagnose runs in demo mode: Spotlight and a test watcher get busy, so the check has something to explain.
+    nonisolated(unsafe) static var busy = false
     static let on: Bool = ProcessInfo.processInfo.environment["DEVTOP_DEMO"] != nil || UserDefaults.standard.bool(forKey: "demo")
     static let home = "/Users/demo", dev = "/Users/demo/dev"
     static let folder = NSTemporaryDirectory() + "devtop-demo"
@@ -243,7 +245,7 @@ enum Demo {
                 return done()
             case "diagnose": // the 10-second "why is my Mac slow?" check (3 seconds in demo mode)
                 model.section = .overview; await wait(1.2)
-                model.diagnoseSheet = true; await wait(6.5)
+                model.diagnoseSheet = true; await wait(7.5)
                 model.diagnoseSheet = false; await wait(0.8)
                 return done()
             case "agents": // sessions, then a server an agent left running
@@ -270,7 +272,9 @@ final class DemoSource: ProcessSource {
     func sample() -> Snapshot {
         tick += 1
         let procs = Demo.procs.map { p -> Proc in
-            let cpu = max(0, p.cpu * (0.6 + 0.8 * Demo.wave(tick * 3, Int(p.pid))))
+            var cpu = max(0, p.cpu * (0.6 + 0.8 * Demo.wave(tick * 3, Int(p.pid))))
+            if Demo.busy, p.name == "mds_stores" { cpu = 58 + 10 * Demo.wave(tick * 5, 3) }
+            if Demo.busy, p.pid == 4002 { cpu = 46 + 8 * Demo.wave(tick * 4, 5) } // vitest --watch in shop-web
             var ring = cpuRing[p.pid] ?? []; ring.append(Float(cpu)); if ring.count > 30 { ring.removeFirst() }; cpuRing[p.pid] = ring
             return Proc(key: ProcKey(pid: p.pid, start: Demo.start(p.minutes)), ppid: p.ppid, uid: 501, name: p.name, label: p.label, command: p.command,
                         path: p.path, cwd: p.cwd, projectRoot: p.root, cpu: cpu, memory: UInt64(p.mem * (0.97 + 0.06 * Demo.wave(tick, Int(p.pid))) * 1_048_576),
