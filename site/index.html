@@ -148,6 +148,18 @@ ul.checks b { color: var(--text); font-weight: 600; }
 .stat b { display: block; font-size: 30px; letter-spacing: -0.02em; }
 .stat span { color: var(--muted); font-size: 14px; }
 
+.ver, .count { font-weight: 500; opacity: .8; }
+.ver:not(:empty)::before, .count:not(:empty)::before { content: " · "; }
+.hero .note code { font-size: 13px; background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 1px 6px; }
+.hero .listed { margin-top: 6px; font-size: 14px; color: var(--muted); }
+.faq { display: grid; gap: 10px; max-width: 860px; }
+.faq summary { cursor: pointer; font-weight: 600; font-size: 17px; list-style: none; }
+.faq summary::-webkit-details-marker { display: none; }
+.faq summary::after { content: "+"; float: right; color: var(--muted); font-weight: 400; }
+.faq details[open] summary::after { content: "–"; }
+.faq details p { margin-top: 10px; }
+.sponsor .cta { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
+
 /* Sponsor */
 .sponsor { text-align: center; background: linear-gradient(135deg, color-mix(in srgb, var(--pink) 14%, var(--card)), var(--card));
            border: 1px solid var(--line); border-radius: 24px; padding: 48px 24px; }
@@ -202,6 +214,8 @@ img, video { max-width: 100%; }
       <a href="#screens" class="hide-sm">Screens</a>
       <a href="#modules" class="hide-sm">Modules</a>
       <a href="#install">Install</a>
+      <a href="#faq" class="hide-sm">FAQ</a>
+      <a href="https://github.com/islandboymv/devtop/blob/main/README.zh-CN.md" lang="zh" class="hide-sm">中文</a>
       <a href="https://github.com/islandboymv/devtop">GitHub</a>
     </div>
   </div>
@@ -213,11 +227,11 @@ img, video { max-width: 100%; }
     <h1><span>htop for developers,</span><br>as a native Mac app.</h1>
     <p class="lead">See every dev server, port, project, container, database and coding agent on your Mac, and start, stop or fix them in one place.</p>
     <div class="cta">
-      <a class="btn primary" href="https://github.com/islandboymv/devtop/releases/latest">⬇︎ Download</a>
-      <a class="btn" href="https://github.com/islandboymv/devtop">★ Star on GitHub</a>
-      <a class="btn pink" href="https://github.com/sponsors/islandboymv">♥ Sponsor</a>
+      <a class="btn primary" href="https://github.com/islandboymv/devtop/releases/latest">⬇︎ Download for Mac<span class="ver" data-version></span></a>
+      <a class="btn" href="https://github.com/islandboymv/devtop">★ Star on GitHub<span class="count" data-stars></span></a>
     </div>
-    <p class="note">Free and open source · MIT licence · macOS 14 or later · Liquid Glass on macOS 26</p>
+    <p class="note">Free and open source · MIT licence · macOS 14 or later, Apple silicon and Intel · or <code>brew install --cask islandboymv/tap/devtop</code></p>
+    <p class="listed">Listed in <a href="https://github.com/jaywcjlove/awesome-mac">Awesome Mac</a>, <a href="https://github.com/serhii-londar/open-source-mac-os-apps">open-source-mac-os-apps</a> and <a href="https://github.com/jeffreyjackson/mac-apps">mac-apps</a></p>
     <div class="shot">
       <video class="dark motion" src="demo.mp4" poster="images/overview-dark.png" width="1600" height="1006" autoplay muted loop playsinline aria-label="Devtop tour: Overview, Stacks, Agents, the port registry and History, then the ⌘K palette finding what's on port 4000"></video>
       <img class="dark still" src="images/overview-dark.png" alt="Devtop's Overview: CPU, memory, network and disk, running servers as cards, and things worth a look" width="1600" height="1000">
@@ -241,9 +255,11 @@ img, video { max-width: 100%; }
       <div class="card"><div class="dot" style="background:color-mix(in srgb,var(--blue) 18%,transparent)">🖥</div><h3>Every server, at a glance</h3><p>Each dev server is a card: its port, project, uptime, CPU and memory, with open, logs, check and stop buttons.</p></div>
       <div class="card"><div class="dot" style="background:color-mix(in srgb,var(--teal) 18%,transparent)">▶︎</div><h3>One-click stacks</h3><p>Start everything a project needs together. Suggested from <code>package.json</code>, Laravel, <code>Procfile</code> and compose files, with output saved to logs.</p></div>
       <div class="card"><div class="dot" style="background:color-mix(in srgb,var(--amber) 18%,transparent)">🔌</div><h3>Ports that never clash</h3><p>Keep a simple <code>PORTS.md</code> and Devtop warns when a project takes another's port, or runs where its sign-in redirect won't work.</p></div>
-      <div class="card"><div class="dot" style="background:color-mix(in srgb,var(--violet) 18%,transparent)">✦</div><h3>Coding agents, accounted for</h3><p>See what each terminal coding agent session started, when it worked, and the servers it left running after it ended.</p></div>
+      <div class="card"><div class="dot" style="background:color-mix(in srgb,var(--violet) 18%,transparent)">✦</div><h3>Coding agents, accounted for</h3><p>See what each terminal coding agent session started, when it worked, and what it left running after it ended, marked idle once it has done nothing for 10 minutes.</p></div>
+      <div class="card"><div class="dot" style="background:color-mix(in srgb,var(--blue) 18%,transparent)">🌐</div><h3>Who's on that port?</h3><p>Every listening port with its process, project and folder, whether your network can reach it, and whether ngrok, cloudflared, Expose or localtunnel has made it public.</p></div>
       <div class="card"><div class="dot" style="background:color-mix(in srgb,var(--green) 18%,transparent)">🔍</div><h3>Why is my Mac slow?</h3><p>A 10-second check that explains the cause in plain words: a busy watcher, Spotlight indexing, low memory, or heat.</p></div>
       <div class="card"><div class="dot" style="background:color-mix(in srgb,var(--pink) 18%,transparent)">⌘</div><h3>From anywhere</h3><p>⌃⌥Space opens the command palette over any app. Type <code>3000</code> to see what's on port 3000. A menu bar panel shows the essentials.</p></div>
+      <div class="card"><div class="dot" style="background:color-mix(in srgb,var(--teal) 18%,transparent)">🐳</div><h3>Containers and databases</h3><p>Docker containers by compose project, local PostgreSQL, MySQL and Redis with the projects that use them, and Laravel Herd sites.</p></div>
     </div>
   </div>
 </section>
@@ -337,6 +353,7 @@ img, video { max-width: 100%; }
       <p class="sub" style="margin-top:16px">Or with Homebrew:</p>
 <pre><span class="k">$</span> brew tap islandboymv/tap &amp;&amp; brew trust islandboymv/tap
 <span class="k">$</span> brew install --cask devtop</pre>
+      <p class="sub" style="margin-top:16px">Only want the command-line tool? <code>brew install islandboymv/tap/devtop-cli</code></p>
       <p class="sub" style="margin-top:16px">Devtop isn't notarised yet, so the first time macOS stops it: click <b>Done</b>, then <b>System Settings › Privacy &amp; Security › Open Anyway</b>. <a href="https://github.com/islandboymv/devtop/blob/main/docs/install.md">Install guide</a>.</p>
       <p class="sub">Or build it from source:</p>
 <pre><span class="k">$</span> git clone https://github.com/islandboymv/devtop.git
@@ -350,7 +367,7 @@ img, video { max-width: 100%; }
         <li><a href="https://github.com/islandboymv/devtop/discussions/categories/ideas"><b>Share an idea</b></a> and vote on others.</li>
         <li><a href="https://github.com/islandboymv/devtop/issues/new/choose"><b>Report a bug</b></a> with your macOS version and steps.</li>
         <li><a href="https://github.com/islandboymv/devtop/blob/main/CONTRIBUTING.md"><b>Contribute code</b></a>; issues labelled <i>good first issue</i> are a good start.</li>
-        <li><a href="https://github.com/islandboymv/devtop/blob/main/docs/ROADMAP.md"><b>See the roadmap</b></a>: Kubernetes, Homebrew services, tunnels, widgets…</li>
+        <li><a href="https://github.com/islandboymv/devtop/blob/main/docs/ROADMAP.md"><b>See the roadmap</b></a>: Kubernetes, Homebrew services, Ollama, Xcode simulators…</li>
       </ul>
     </div>
   </div>
@@ -359,12 +376,82 @@ img, video { max-width: 100%; }
 <section>
   <div class="wrap">
     <div class="sponsor">
-      <h2>Keep Devtop free</h2>
-      <p>Devtop is free and open source. Sponsorship pays for an Apple Developer ID so releases can be signed and notarised, and for time spent on the roadmap.</p>
-      <a class="btn primary" href="https://github.com/sponsors/islandboymv">♥ Sponsor on GitHub</a>
+      <h2>Help Devtop grow</h2>
+      <p>Devtop is free and open source, made by one developer. A star on GitHub, a mention to a friend or an idea for what it should detect next all help more than you'd think.</p>
+      <div class="cta"><a class="btn primary" href="https://github.com/islandboymv/devtop">★ Star on GitHub</a> <a class="btn" href="https://github.com/islandboymv/devtop/discussions/categories/ideas">Share an idea</a></div>
     </div>
   </div>
 </section>
+
+<section id="faq">
+  <div class="wrap">
+    <h2>Questions</h2>
+    <div class="faq">
+      <details class="card"><summary>Is Devtop safe to install?</summary><p>Yes. It's open source, so you can read every line, and it's built and released by GitHub Actions from the public repository with SHA-256 checksums on each release. It isn't notarised by Apple yet, which needs a paid developer account, so macOS asks you to confirm the first launch in System Settings › Privacy &amp; Security.</p></details>
+      <details class="card"><summary>Does it send my data anywhere?</summary><p>No. There's no account and no telemetry. Devtop never reads other processes' environment variables, and from a project's <code>.env</code> it reads only database connection keys, without passwords. The only request it makes by itself is a daily update check, which you can turn off.</p></details>
+      <details class="card"><summary>How is it different from Activity Monitor or htop?</summary><p>Activity Monitor and htop show processes. Devtop shows what those processes mean to a developer: which project each belongs to, which port it holds, what started it, whether it's a container or a database, and whether it was left running. Then it lets you stop the whole thing in one click.</p></details>
+      <details class="card"><summary>Does it work on Intel Macs and older macOS?</summary><p>Yes: macOS 14 Sonoma or later, on Apple silicon and Intel. On macOS 26 it uses the Liquid Glass design.</p></details>
+      <details class="card"><summary>How much does it slow my Mac down?</summary><p>Barely. It reads process data straight from the kernel instead of running <code>ps</code> and <code>lsof</code>. Measured on an M1 Pro: about 1.8% of one CPU core with the window open and about 0.9% in the background. <code>scripts/perf.sh</code> in the repository measures it on your Mac.</p></details>
+      <details class="card"><summary>Which coding agents does it recognise?</summary><p>Terminal coding agents such as Codex, Gemini CLI, Aider, OpenCode, Goose and others. It uses process data only and never reads their conversations.</p></details>
+    </div>
+  </div>
+</section>
+<script type="application/ld+json">
+{
+ "@context": "https://schema.org",
+ "@type": "FAQPage",
+ "mainEntity": [
+  {
+   "@type": "Question",
+   "name": "Is Devtop safe to install?",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "Yes. It's open source, so you can read every line, and it's built and released by GitHub Actions from the public repository with SHA-256 checksums on each release. It isn't notarised by Apple yet, which needs a paid developer account, so macOS asks you to confirm the first launch in System Settings › Privacy & Security."
+   }
+  },
+  {
+   "@type": "Question",
+   "name": "Does it send my data anywhere?",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "No. There's no account and no telemetry. Devtop never reads other processes' environment variables, and from a project's .env it reads only database connection keys, without passwords. The only request it makes by itself is a daily update check, which you can turn off."
+   }
+  },
+  {
+   "@type": "Question",
+   "name": "How is it different from Activity Monitor or htop?",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "Activity Monitor and htop show processes. Devtop shows what those processes mean to a developer: which project each belongs to, which port it holds, what started it, whether it's a container or a database, and whether it was left running. Then it lets you stop the whole thing in one click."
+   }
+  },
+  {
+   "@type": "Question",
+   "name": "Does it work on Intel Macs and older macOS?",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "Yes: macOS 14 Sonoma or later, on Apple silicon and Intel. On macOS 26 it uses the Liquid Glass design."
+   }
+  },
+  {
+   "@type": "Question",
+   "name": "How much does it slow my Mac down?",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "Barely. It reads process data straight from the kernel instead of running ps and lsof. Measured on an M1 Pro: about 1.8% of one CPU core with the window open and about 0.9% in the background. scripts/perf.sh in the repository measures it on your Mac."
+   }
+  },
+  {
+   "@type": "Question",
+   "name": "Which coding agents does it recognise?",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "Terminal coding agents such as Codex, Gemini CLI, Aider, OpenCode, Goose and others. It uses process data only and never reads their conversations."
+   }
+  }
+ ]
+}
+</script>
 
 <footer>
   <div class="wrap">
@@ -385,6 +472,11 @@ img, video { max-width: 100%; }
 </footer>
 
 <script>
+  // Latest version and star count from GitHub; the buttons read fine without them.
+  fetch('https://api.github.com/repos/islandboymv/devtop/releases/latest').then(r => r.ok ? r.json() : null)
+    .then(j => { if (j && j.tag_name) document.querySelector('[data-version]').textContent = j.tag_name.replace(/^v/, ''); }).catch(() => {});
+  fetch('https://api.github.com/repos/islandboymv/devtop').then(r => r.ok ? r.json() : null)
+    .then(j => { if (j && j.stargazers_count) document.querySelector('[data-stars]').textContent = j.stargazers_count; }).catch(() => {});
   // Screenshot tabs.
   const tabs = document.querySelectorAll('.tabs button'), figs = document.querySelectorAll('.gallery figure');
   tabs.forEach(b => b.addEventListener('click', () => {
