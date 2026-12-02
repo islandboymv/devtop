@@ -90,6 +90,8 @@ jobs:
               echo "Devtop isn't notarised yet, so the first time macOS asks: click **Done**, then **System Settings › Privacy & Security › Open Anyway**. [Install guide](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/docs/install.md)."
             fi
             echo
+            echo "Only want the \`devtop\` command-line tool? \`brew install islandboymv/tap/devtop-cli\`."
+            echo
             echo "macOS 14 or later, Apple silicon and Intel."
             echo
             echo "## Checksums (SHA-256)"
@@ -99,7 +101,7 @@ jobs:
             echo '```'
           } | cat -s > notes.md
           gh release create "${GITHUB_REF_NAME}" --draft --title "Devtop ${V}" --notes-file notes.md \
-            "dist/Devtop-${V}.dmg" "dist/Devtop-${V}.zip" "dist/Devtop-${V}.sha256" dist/appcast-item.xml
+            "dist/Devtop-${V}.dmg" "dist/Devtop-${V}.zip" "dist/devtop-cli-${V}.tar.gz" "dist/Devtop-${V}.sha256" dist/appcast-item.xml
       - name: Keep the build (manual runs)
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}
         uses: actions/upload-artifact@v7
@@ -107,4 +109,5 @@ jobs:
           name: Devtop
           path: |
             dist/Devtop-*
+            dist/devtop-cli-*
             dist/appcast-item.xml

@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Port 3000 is already in use on a Mac: find and stop what's using it · Devtop</title>
+<meta name="description" content="Fix &quot;port 3000 is already in use&quot; and EADDRINUSE on macOS: find which process is listening on a port with lsof, stop it safely, and why ports 5000 and 7000 are taken by AirPlay.">
+<link rel="canonical" href="https://devtop.islandboy.xyz/port-already-in-use-mac.html">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Port already in use on a Mac: find and stop what's using it">
+<meta property="og:description" content="Find which process holds a port on macOS, stop it safely, and avoid the AirPlay ports.">
+<meta property="og:image" content="https://devtop.islandboy.xyz/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/png" href="https://devtop.islandboy.xyz/images/icon-256.png">
+<link rel="stylesheet" href="guide.css">
+</head>
+<body>
+<nav><div class="in">
+  <a class="brand" href="./"><img src="images/icon-256.png" alt="">Devtop</a>
+  <a class="get" href="https://github.com/islandboymv/devtop/releases/latest">Get Devtop, free</a>
+</div></nav>
+<main>
+<h1>"Port 3000 is already in use" on a Mac: find and stop what's using it</h1>
+<p class="lead">Your dev server won't start because something else holds the port. Here's how to see what it is and stop it, in about a minute.</p>
+
+<p>The error looks different in every tool, but it means the same thing:</p>
+<pre><code>Error: listen EADDRINUSE: address already in use :::3000
+⚠ Port 3000 is in use, trying 3001 instead.
+Port 5173 is in use, trying another one...
+Address already in use - bind(2) for "127.0.0.1" port 3000</code></pre>
+<p>Usually it's a dev server you started earlier and forgot: in another terminal tab, in a closed editor window, or started by a script or a coding agent.</p>
+
+<h2>1. Find the process on the port</h2>
+<p>In Terminal, ask <code>lsof</code> what is listening on the port:</p>
+<pre><code>lsof -nP -iTCP:3000 -sTCP:LISTEN</code></pre>
+<p>You'll get something like:</p>
+<pre><code>COMMAND   PID  USER   FD   TYPE  DEVICE  SIZE/OFF NODE NAME
+node    48211  you    23u  IPv6  0x...       0t0  TCP *:3000 (LISTEN)</code></pre>
+<p>The number in the <code>PID</code> column is the process ID. <code>-nP</code> keeps addresses and ports as numbers, which is faster, and <code>-sTCP:LISTEN</code> shows only the process listening, not ones connected to it.</p>
+
+<h2>2. Check what it is before you stop it</h2>
+<p>"node" doesn't tell you which project it is. These two commands do:</p>
+<pre><code>ps -o pid,etime,command -p 48211      # the full command and how long it has run
+lsof -a -p 48211 -d cwd -Fn           # the folder it runs from</code></pre>
+<p>The folder is usually the project. If it's something you still need, start your new server on another port instead.</p>
+
+<h2>3. Stop it</h2>
+<pre><code>kill 48211</code></pre>
+<p><code>kill</code> asks the process to quit, so it can close files and connections. Only if it is still there a few seconds later, force it:</p>
+<pre><code>kill -9 48211</code></pre>
+<p class="note">Don't stop a process you don't recognise. On a shared or work Mac, a port can belong to a database, a tunnel or another person's service.</p>
+
+<h2>Ports 5000 and 7000 are taken by AirPlay</h2>
+<p>Since macOS Monterey, the AirPlay Receiver listens on ports 5000 and 7000, and <code>lsof</code> shows the process as <code>ControlCenter</code>. Don't kill it: either use another port, or turn the receiver off in <strong>System Settings › General › AirDrop &amp; Handoff › AirPlay Receiver</strong>.</p>
+
+<h2>If it's a Docker container</h2>
+<p>When <code>lsof</code> shows <code>com.docker.backend</code>, <code>OrbStack</code> or <code>limactl</code>, the port belongs to a container. Stop the container (<code>docker ps</code>, then <code>docker stop &lt;name&gt;</code>) rather than the Docker process, or every container goes down with it.</p>
+
+<div class="devtop">
+<h2>Or let Devtop do it</h2>
+<p>Devtop is a free, open-source Mac app that shows every listening port with the project, folder and command behind it, and a button to stop it. From the terminal:</p>
+<pre><code>devtop who 3000     # what is on port 3000, its project and folder
+devtop stop 3000    # stop it (asks first; refuses Docker's own process)
+devtop free 4000    # the next free port from 4000 up</code></pre>
+<p>Get the app with <code>brew install --cask islandboymv/tap/devtop</code>, or only the command-line tool with <code>brew install islandboymv/tap/devtop-cli</code>.</p>
+<img src="images/services.png" alt="Devtop's port list showing which project owns each port" loading="lazy">
+</div>
+
+<p class="more">More guides: <a href="stop-leftover-dev-servers-mac.html">Find and stop dev servers you forgot</a> · <a href="which-project-is-this-process-mac.html">Which project is that node process?</a></p>
+</main>
+<footer><div class="in"><a href="./">Devtop</a>: htop for developers, as a native Mac app. Free and open source (<a href="https://github.com/islandboymv/devtop">GitHub</a>).</div></footer>
+</body>
+</html>

@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Which project is that "node" process? Find the project behind a process on a Mac · Devtop</title>
+<meta name="description">Activity Monitor says &quot;node&quot; is using 4 GB but not which project. Find the folder, command, port and parent of any process on macOS from Terminal.">
+<link rel="canonical" href="https://devtop.islandboy.xyz/which-project-is-this-process-mac.html">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Which project is that node process? Find out on a Mac">
+<meta property="og:description" content="Find the folder, command, port and parent of any process on macOS.">
+<meta property="og:image" content="https://devtop.islandboy.xyz/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/png" href="https://devtop.islandboy.xyz/images/icon-256.png">
+<link rel="stylesheet" href="guide.css">
+</head>
+<body>
+<nav><div class="in">
+  <a class="brand" href="./"><img src="images/icon-256.png" alt="">Devtop</a>
+  <a class="get" href="https://github.com/islandboymv/devtop/releases/latest">Get Devtop, free</a>
+</div></nav>
+<main>
+<h1>Which project is that "node" process? Find the project behind a process on a Mac</h1>
+<p class="lead">Activity Monitor shows <code>node</code> using 4 GB of memory, five times over, and nothing about which project each one is. Terminal can tell you.</p>
+
+<h2>1. Get the process ID</h2>
+<p>In Activity Monitor, the PID column (View › Columns › PID if it's hidden). Or in Terminal, list the biggest processes by memory:</p>
+<pre><code>ps -Ao pid,rss,comm | sort -k2 -nr | head</code></pre>
+<p><code>rss</code> is memory in kilobytes, so 4000000 is about 4 GB.</p>
+
+<h2>2. The full command</h2>
+<pre><code>ps -o command= -p &lt;PID&gt;</code></pre>
+<p>This shows what was actually run, such as <code>node /Users/you/code/shop/node_modules/.bin/next dev</code>. The path often names the project straight away.</p>
+
+<h2>3. The folder it runs from</h2>
+<pre><code>lsof -a -p &lt;PID&gt; -d cwd -Fn</code></pre>
+<p>The line starting with <code>n</code> is the working directory, which for a dev server is almost always the project root.</p>
+
+<h2>4. What started it</h2>
+<pre><code>ps -o ppid= -p &lt;PID&gt;        # the parent's PID
+ps -o command= -p &lt;PPID&gt;    # what the parent is</code></pre>
+<p>Walk up a step or two and you'll find the terminal, editor, package manager or coding agent that started it. A parent of 1 means the original parent has gone.</p>
+
+<h2>5. Its ports</h2>
+<pre><code>lsof -nP -a -p &lt;PID&gt; -iTCP -sTCP:LISTEN</code></pre>
+
+<div class="devtop">
+<h2>Or see it without asking</h2>
+<p>Devtop does all of this for every process, continuously: it groups processes by project folder, shows each one's ports, git branch and what started it, and lets you search with queries like <code>project:shop mem&gt;500</code>. It reads process data straight from the kernel and stays under 2% of one CPU core while its window is open.</p>
+<pre><code>devtop who 3000     # the project, folder and command behind a port
+devtop projects     # CPU and memory per project</code></pre>
+<p><code>brew install --cask islandboymv/tap/devtop</code> for the app, or <code>brew install islandboymv/tap/devtop-cli</code> for the command-line tool only.</p>
+<img src="images/processes.png" alt="Devtop's process list with project, ports and memory" loading="lazy">
+</div>
+
+<p class="more">More guides: <a href="port-already-in-use-mac.html">"Port 3000 is already in use"</a> · <a href="stop-leftover-dev-servers-mac.html">Find and stop dev servers you forgot</a></p>
+</main>
+<footer><div class="in"><a href="./">Devtop</a>: htop for developers, as a native Mac app. Free and open source (<a href="https://github.com/islandboymv/devtop">GitHub</a>).</div></footer>
+</body>
+</html>

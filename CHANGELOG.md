@@ -4,6 +4,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+- The `devtop` command-line tool on its own: `brew install islandboymv/tap/devtop-cli`. Releases include `devtop-cli-<version>.tar.gz`.
+- Guides on the website: fixing "port already in use", finding forgotten dev servers, and finding the project behind a process.
+
 ## [0.5.6] – 2026-12-02
 
 ### Added

@@ -95,7 +95,7 @@ brew install --cask devtop
 
 Devtop 目前还没有经过 Apple 公证，所以第一次打开时 macOS 会拦截：点 **完成**，然后打开 **系统设置 › 隐私与安全性 › 仍要打开**。[安装指南](docs/install.md)（英文）。之后 Devtop 会自动更新。
 
-要在终端里使用命令行工具，打开 **Settings › Integrations › Copy Install Command**。
+要在终端里使用命令行工具，打开 **Settings › Integrations › Copy Install Command**（用 Homebrew cask 安装时会自动完成）。只想要命令行工具、不要应用？`brew install islandboymv/tap/devtop-cli`。
 
 **先用演示数据试试：** `DEVTOP_DEMO=1 /Applications/Devtop.app/Contents/MacOS/Devtop` 会在一台虚构的 Mac 上打开 Devtop，里面有几个示例项目。不会读取、启动或停止任何真实的东西。
 

@@ -97,7 +97,7 @@ Or **[download the latest Devtop.dmg](https://github.com/islandboymv/devtop/rele
 
 Devtop isn't notarised by Apple yet, so the first time you open it macOS will stop it: click **Done**, then **System Settings › Privacy & Security › Open Anyway**. [Install guide](docs/install.md).
 
-To put the command-line tool on your PATH, use **Settings › Integrations › Copy Install Command**.
+To put the command-line tool on your PATH, use **Settings › Integrations › Copy Install Command** (the Homebrew cask does this for you). Only want the command-line tool, without the app? `brew install islandboymv/tap/devtop-cli`.
 
 **Try it with sample data:** `DEVTOP_DEMO=1 /Applications/Devtop.app/Contents/MacOS/Devtop` opens Devtop on a made-up Mac with a few projects. Nothing real is read, started or stopped.
 

@@ -1,13 +1,13 @@
 #!/bin/sh
 # Packages dist/Devtop.app (from scripts/bundle.sh) as a drag-to-install disk image and a zip, with checksums.
-#   scripts/package.sh            → dist/Devtop-<version>.dmg, .zip and .sha256 files
+#   scripts/package.sh            → dist/Devtop-<version>.dmg, .zip, devtop-cli-<version>.tar.gz and .sha256 files
 set -e
 cd "$(dirname "$0")/.."
 VERSION="$(cat VERSION)"
 APP="dist/Devtop.app"
 [ -d "$APP" ] || { echo "Run scripts/bundle.sh first."; exit 1; }
-DMG="dist/Devtop-$VERSION.dmg" ZIP="dist/Devtop-$VERSION.zip"
-rm -f "$DMG" "$ZIP"
+DMG="dist/Devtop-$VERSION.dmg" ZIP="dist/Devtop-$VERSION.zip" CLI="dist/devtop-cli-$VERSION.tar.gz"
+rm -f "$DMG" "$ZIP" "$CLI"
 
 # Disk image: the app next to a link to Applications, so people drag one onto the other.
 # With dmgbuild (pip install dmgbuild) it gets the designed window: background, arrow and icon layout.
@@ -26,5 +26,7 @@ codesign --force --sign "${SIGN_IDENTITY:--}" "$DMG"
 [ -n "$NOTARY_KEY_ID" ] && scripts/notarize.sh "$DMG"
 
 ditto -c -k --keepParent "$APP" "$ZIP"
-(cd dist && shasum -a 256 "$(basename "$DMG")" "$(basename "$ZIP")" > "Devtop-$VERSION.sha256")
-ls -lh "$DMG" "$ZIP"
+# The command-line tool on its own, for brew install islandboymv/tap/devtop-cli.
+tar -czf "$CLI" -C "$APP/Contents/Helpers" devtop
+(cd dist && shasum -a 256 "$(basename "$DMG")" "$(basename "$ZIP")" "$(basename "$CLI")" > "Devtop-$VERSION.sha256")
+ls -lh "$DMG" "$ZIP" "$CLI"

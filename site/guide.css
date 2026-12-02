@@ -1,0 +1,31 @@
+/* Shared by the guide pages. Same colours as index.html. */
+:root {
+  --bg: #0f121a; --card: #1a1f2b; --line: rgba(255,255,255,.08);
+  --text: #e9edf5; --muted: #9aa4b8; --blue: #5b9bff; --teal: #3ed9c0; --amber: #ff9f45;
+}
+@media (prefers-color-scheme: light) {
+  :root { --bg: #f3f5f9; --card: #ffffff; --line: rgba(0,0,0,.08); --text: #141824; --muted: #5b6475; --blue: #2f6fe4; --teal: #0e9f8e; --amber: #d97a0b; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 17px/1.65 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+a { color: var(--blue); text-decoration: none; }
+a:hover { text-decoration: underline; }
+nav { border-bottom: 1px solid var(--line); }
+nav .in, main, footer .in { max-width: 760px; margin: 0 auto; padding: 0 20px; }
+nav .in { display: flex; align-items: center; gap: 10px; height: 58px; }
+nav .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; color: var(--text); }
+nav .brand img { width: 26px; height: 26px; }
+nav .get { margin-left: auto; font-size: 15px; }
+main { padding-top: 40px; padding-bottom: 40px; }
+h1 { font-size: clamp(30px, 5vw, 42px); line-height: 1.15; letter-spacing: -0.02em; margin: 0 0 14px; }
+h2 { font-size: 24px; letter-spacing: -0.01em; margin: 40px 0 8px; }
+.lead { font-size: 19px; color: var(--muted); margin: 0 0 8px; }
+code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: .9em; background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 1px 5px; }
+pre { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; overflow-x: auto; line-height: 1.5; }
+pre code { background: none; border: 0; padding: 0; font-size: 14.5px; }
+.note { border-left: 3px solid var(--amber); padding: 4px 0 4px 14px; color: var(--muted); }
+.devtop { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 18px 20px; margin: 32px 0; }
+.devtop h2 { margin-top: 0; }
+.devtop img { width: 100%; height: auto; border-radius: 10px; border: 1px solid var(--line); margin-top: 8px; }
+.more { color: var(--muted); }
+footer { border-top: 1px solid var(--line); padding: 24px 0 40px; color: var(--muted); font-size: 14px; }
