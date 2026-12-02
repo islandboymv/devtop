@@ -120,7 +120,9 @@ h2 { font-size: clamp(28px, 4vw, 40px); letter-spacing: -0.02em; margin: 0 0 10p
 .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 20px; }
 .card h3 { margin: 10px 0 6px; font-size: 18px; }
 .card p { margin: 0; color: var(--muted); font-size: 15px; }
-.dot { width: 38px; height: 38px; border-radius: 11px; display: grid; place-items: center; font-size: 19px; }
+.dot { width: 38px; height: 38px; border-radius: 11px; display: grid; place-items: center; }
+.i { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.dot .i { width: 20px; height: 20px; }
 .tag { display: inline-block; font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 999px; margin-left: 6px; vertical-align: 2px;
        background: color-mix(in srgb, var(--green) 16%, transparent); color: var(--green); }
 
@@ -205,6 +207,20 @@ img, video { max-width: 100%; }
 </style>
 </head>
 <body>
+<!-- Icons: Lucide (https://lucide.dev), ISC licence, Copyright (c) Lucide Contributors. -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-monitor" viewBox="0 0 24 24"><rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><polygon points="6 3 20 12 6 21 6 3"/></symbol>
+  <symbol id="i-plug" viewBox="0 0 24 24"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></symbol>
+  <symbol id="i-bot" viewBox="0 0 24 24"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></symbol>
+  <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></symbol>
+  <symbol id="i-activity" viewBox="0 0 24 24"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></symbol>
+  <symbol id="i-command" viewBox="0 0 24 24"><path d="M15 6v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3"/></symbol>
+  <symbol id="i-database" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></symbol>
+  <symbol id="i-star" viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></symbol>
+  <symbol id="i-lightbulb" viewBox="0 0 24 24"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></symbol>
+</svg>
 
 <nav>
   <div class="wrap">
@@ -227,8 +243,8 @@ img, video { max-width: 100%; }
     <h1><span>htop for developers,</span><br>as a native Mac app.</h1>
     <p class="lead">See every dev server, port, project, container, database and coding agent on your Mac, and start, stop or fix them in one place.</p>
     <div class="cta">
-      <a class="btn primary" href="https://github.com/islandboymv/devtop/releases/latest">⬇︎ Download for Mac<span class="ver" data-version></span></a>
-      <a class="btn" href="https://github.com/islandboymv/devtop">★ Star on GitHub<span class="count" data-stars></span></a>
+      <a class="btn primary" href="https://github.com/islandboymv/devtop/releases/latest"><svg class="i" aria-hidden="true"><use href="#i-download"/></svg>Download for Mac<span class="ver" data-version></span></a>
+      <a class="btn" href="https://github.com/islandboymv/devtop"><svg class="i" aria-hidden="true"><use href="#i-star"/></svg>Star on GitHub<span class="count" data-stars></span></a>
     </div>
     <p class="note">Free and open source · MIT licence · macOS 14 or later, Apple silicon and Intel · or <code>brew install --cask islandboymv/tap/devtop</code></p>
     <p class="listed">Listed in <a href="https://github.com/jaywcjlove/awesome-mac">Awesome Mac</a>, <a href="https://github.com/serhii-londar/open-source-mac-os-apps">open-source-mac-os-apps</a> and <a href="https://github.com/jeffreyjackson/mac-apps">mac-apps</a></p>
@@ -252,14 +268,14 @@ img, video { max-width: 100%; }
     <h2>Everything your dev machine is running</h2>
     <p class="sub">Built for the way developers work: by project, by port, by tool. Not by process ID.</p>
     <div class="grid">
-      <div class="card"><div class="dot" style="background:color-mix(in srgb,var(--blue) 18%,transparent)">🖥</div><h3>Every server, at a glance</h3><p>Each dev server is a card: its port, project, uptime, CPU and memory, with open, logs, check and stop buttons.</p></div>
-      <div class="card"><div class="dot" style="background:color-mix(in srgb,var(--teal) 18%,transparent)">▶︎</div><h3>One-click stacks</h3><p>Start everything a project needs together. Suggested from <code>package.json</code>, Laravel, <code>Procfile</code> and compose files, with output saved to logs.</p></div>
-      <div class="card"><div class="dot" style="background:color-mix(in srgb,var(--amber) 18%,transparent)">🔌</div><h3>Ports that never clash</h3><p>Keep a simple <code>PORTS.md</code> and Devtop warns when a project takes another's port, or runs where its sign-in redirect won't work.</p></div>
-      <div class="card"><div class="dot" style="background:color-mix(in srgb,var(--violet) 18%,transparent)">✦</div><h3>Coding agents, accounted for</h3><p>See what each terminal coding agent session started, when it worked, and what it left running after it ended, marked idle once it has done nothing for 10 minutes.</p></div>
-      <div class="card"><div class="dot" style="background:color-mix(in srgb,var(--blue) 18%,transparent)">🌐</div><h3>Who's on that port?</h3><p>Every listening port with its process, project and folder, whether your network can reach it, and whether ngrok, cloudflared, Expose or localtunnel has made it public.</p></div>
-      <div class="card"><div class="dot" style="background:color-mix(in srgb,var(--green) 18%,transparent)">🔍</div><h3>Why is my Mac slow?</h3><p>A 10-second check that explains the cause in plain words: a busy watcher, Spotlight indexing, low memory, or heat.</p></div>
-      <div class="card"><div class="dot" style="background:color-mix(in srgb,var(--pink) 18%,transparent)">⌘</div><h3>From anywhere</h3><p>⌃⌥Space opens the command palette over any app. Type <code>3000</code> to see what's on port 3000. A menu bar panel shows the essentials.</p></div>
-      <div class="card"><div class="dot" style="background:color-mix(in srgb,var(--teal) 18%,transparent)">🐳</div><h3>Containers and databases</h3><p>Docker containers by compose project, local PostgreSQL, MySQL and Redis with the projects that use them, and Laravel Herd sites.</p></div>
+      <div class="card"><div class="dot" style="background:color-mix(in srgb,var(--blue) 18%,transparent);color:var(--blue)"><svg class="i" aria-hidden="true"><use href="#i-monitor"/></svg></div><h3>Every server, at a glance</h3><p>Each dev server is a card: its port, project, uptime, CPU and memory, with open, logs, check and stop buttons.</p></div>
+      <div class="card"><div class="dot" style="background:color-mix(in srgb,var(--teal) 18%,transparent);color:var(--teal)"><svg class="i" aria-hidden="true"><use href="#i-play"/></svg></div><h3>One-click stacks</h3><p>Start everything a project needs together. Suggested from <code>package.json</code>, Laravel, <code>Procfile</code> and compose files, with output saved to logs.</p></div>
+      <div class="card"><div class="dot" style="background:color-mix(in srgb,var(--amber) 18%,transparent);color:var(--amber)"><svg class="i" aria-hidden="true"><use href="#i-plug"/></svg></div><h3>Ports that never clash</h3><p>Keep a simple <code>PORTS.md</code> and Devtop warns when a project takes another's port, or runs where its sign-in redirect won't work.</p></div>
+      <div class="card"><div class="dot" style="background:color-mix(in srgb,var(--violet) 18%,transparent);color:var(--violet)"><svg class="i" aria-hidden="true"><use href="#i-bot"/></svg></div><h3>Coding agents, accounted for</h3><p>See what each terminal coding agent session started, when it worked, and what it left running after it ended, marked idle once it has done nothing for 10 minutes.</p></div>
+      <div class="card"><div class="dot" style="background:color-mix(in srgb,var(--blue) 18%,transparent);color:var(--blue)"><svg class="i" aria-hidden="true"><use href="#i-globe"/></svg></div><h3>Who's on that port?</h3><p>Every listening port with its process, project and folder, whether your network can reach it, and whether ngrok, cloudflared, Expose or localtunnel has made it public.</p></div>
+      <div class="card"><div class="dot" style="background:color-mix(in srgb,var(--green) 18%,transparent);color:var(--green)"><svg class="i" aria-hidden="true"><use href="#i-activity"/></svg></div><h3>Why is my Mac slow?</h3><p>A 10-second check that explains the cause in plain words: a busy watcher, Spotlight indexing, low memory, or heat.</p></div>
+      <div class="card"><div class="dot" style="background:color-mix(in srgb,var(--pink) 18%,transparent);color:var(--pink)"><svg class="i" aria-hidden="true"><use href="#i-command"/></svg></div><h3>From anywhere</h3><p>⌃⌥Space opens the command palette over any app. Type <code>3000</code> to see what's on port 3000. A menu bar panel shows the essentials.</p></div>
+      <div class="card"><div class="dot" style="background:color-mix(in srgb,var(--teal) 18%,transparent);color:var(--teal)"><svg class="i" aria-hidden="true"><use href="#i-database"/></svg></div><h3>Containers and databases</h3><p>Docker containers by compose project, local PostgreSQL, MySQL and Redis with the projects that use them, and Laravel Herd sites.</p></div>
     </div>
   </div>
 </section>
@@ -349,7 +365,7 @@ img, video { max-width: 100%; }
     <div>
       <h2>Install</h2>
       <p class="sub">For macOS 14 or later, Apple silicon and Intel. Open the disk image and drag Devtop to Applications.</p>
-      <p><a class="btn primary" href="https://github.com/islandboymv/devtop/releases/latest">⬇︎ Download Devtop</a></p>
+      <p><a class="btn primary" href="https://github.com/islandboymv/devtop/releases/latest"><svg class="i" aria-hidden="true"><use href="#i-download"/></svg>Download Devtop</a></p>
       <p class="sub" style="margin-top:16px">Or with Homebrew:</p>
 <pre><span class="k">$</span> brew tap islandboymv/tap &amp;&amp; brew trust islandboymv/tap
 <span class="k">$</span> brew install --cask devtop</pre>
@@ -378,7 +394,7 @@ img, video { max-width: 100%; }
     <div class="sponsor">
       <h2>Help Devtop grow</h2>
       <p>Devtop is free and open source, made by one developer. A star on GitHub, a mention to a friend or an idea for what it should detect next all help more than you'd think.</p>
-      <div class="cta"><a class="btn primary" href="https://github.com/islandboymv/devtop">★ Star on GitHub</a> <a class="btn" href="https://github.com/islandboymv/devtop/discussions/categories/ideas">Share an idea</a></div>
+      <div class="cta"><a class="btn primary" href="https://github.com/islandboymv/devtop"><svg class="i" aria-hidden="true"><use href="#i-star"/></svg>Star on GitHub</a> <a class="btn" href="https://github.com/islandboymv/devtop/discussions/categories/ideas"><svg class="i" aria-hidden="true"><use href="#i-lightbulb"/></svg>Share an idea</a></div>
     </div>
   </div>
 </section>
