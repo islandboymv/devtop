@@ -46,7 +46,7 @@ Activity Monitor tells you a process called `node` is using 4 GB. Devtop tells y
 |---|---|
 | Stacks | Start and stop everything a project needs with one click. Suggested from `package.json`, Laravel, `Procfile` and compose files. Output goes to log files. |
 | Port registry | Reads a `PORTS.md` saying which project owns which port, warns about clashes, and shows a live board. [Format](docs/port-registry.md) |
-| Coding agents | Terminal coding agents such as Codex, Gemini CLI, Aider and others: what each session started, a timeline, and anything left running after it ended. |
+| Coding agents | Terminal coding agents such as Codex, Gemini CLI, Aider and others: what each session started, a timeline, and anything left running after it ended, marked idle once it has done no work for 10 minutes. |
 | Docker | Containers by compose project, with usage, logs, start, stop and restart. Docker Desktop, OrbStack and Colima. |
 | Databases | PostgreSQL, MySQL and Redis servers, their sizes and which projects use them. Starts and stops DBngin servers. |
 | Laravel Herd | Herd sites, HTTPS status, PHP version and logs. |

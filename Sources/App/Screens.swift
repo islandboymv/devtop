@@ -50,6 +50,10 @@ struct LeftoversView: View {
                             ProcessLine(proc: l.proc, detail: l.proc.listeners.isEmpty ? nil : Set(l.proc.listeners.map(\.port)).sorted().map { ":\($0)" }.joined(separator: " "),
                                         value: "PID \(String(l.proc.pid)) · up \(Format.uptime(l.proc.key)) · \(Format.memory(l.proc.memory))")
                             Text(l.reason).font(.caption).foregroundStyle(.secondary).padding(.leading, Metrics.icon + 8)
+                            if let q = l.idleFor() {
+                                Label("Idle for \(q): no CPU or disk work", systemImage: "moon.zzz").font(.caption).foregroundStyle(.secondary)
+                                    .padding(.leading, Metrics.icon + 8).help("Probably safe to stop if you don't need it")
+                            }
                             Text(l.proc.cwd).font(.system(.caption2, design: .monospaced)).foregroundStyle(.tertiary).lineLimit(1).truncationMode(.middle).padding(.leading, Metrics.icon + 8)
                         }
                         HStack {

@@ -23,7 +23,7 @@ final class Watchers: @unchecked Sendable {
         if Module.alerts.isOn { r.insights = trends.update(procs) }
         for l in r.leftovers where !l.proc.listeners.isEmpty {
             r.insights.append(Insight(kind: .leftover, title: "\(l.proc.label) was left running",
-                                      text: "\(l.reason). It still holds port \(Set(l.proc.listeners.map(\.port)).sorted().map(String.init).joined(separator: ", ")).", key: l.proc.key))
+                                      text: "\(l.reason). It still holds port \(Set(l.proc.listeners.map(\.port)).sorted().map(String.init).joined(separator: ", "))\(l.idleFor().map { " and has been idle for \($0)" } ?? "").", key: l.proc.key))
         }
         if Module.history.isOn {
             r.finished = builds.update(procs)

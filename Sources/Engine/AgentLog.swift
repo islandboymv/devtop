@@ -18,10 +18,17 @@ public struct AgentRecord: Codable, Identifiable, Sendable, Equatable {
 /// A process still running after the agent that started it ended, or one living in an agent's scratch folder.
 public struct Leftover: Identifiable, Sendable, Equatable {
     public let proc: Proc, reason: String
+    /// When it last did any work, once it has done none for `AgentTracker.quietAfter`; nil while it is active or hasn't been watched that long.
+    public var quietSince: Date? = nil
     public var id: ProcKey { proc.key }
     /// Ports and rough memory count too, so a leftover whose port is found later is republished.
     public static func == (a: Leftover, b: Leftover) -> Bool {
         a.proc.key == b.proc.key && a.reason == b.reason && a.proc.listeners == b.proc.listeners && (a.proc.memory ?? 0) >> 23 == (b.proc.memory ?? 0) >> 23
+            && a.quietSince == b.quietSince
+    }
+    /// "25 minutes": how long it has done nothing, or nil while it is still doing something.
+    public func idleFor(now: Date = Date()) -> String? {
+        quietSince.map { AgentTracker.span(now.timeIntervalSince($0)) }
     }
 }
 
@@ -29,6 +36,11 @@ public final class AgentTracker: @unchecked Sendable {
     public private(set) var records: [AgentRecord] = []
     private let file: String?
     private var owner: [ProcKey: String] = [:]   // child → record id
+    private var active: [ProcKey: Date] = [:]    // leftover → when it last did any work (or was first seen)
+    /// How long a leftover must do nothing before it is called quiet.
+    public static let quietAfter: TimeInterval = 10 * 60
+    /// Below both of these a process counts as doing nothing: an idle dev server sits at 0–0.3% CPU.
+    static let quietCPU = 0.5, quietDisk = 64.0 * 1024
     public init(file: String? = nil) {
         self.file = file
         if let file, let d = FileManager.default.contents(atPath: file), let r = try? JSONDecoder().decode([AgentRecord].self, from: d) {
@@ -76,7 +88,7 @@ public final class AgentTracker: @unchecked Sendable {
     }
 
     /// Processes that outlived the agent that started them, plus anything running from an agent's temporary folder.
-    public func leftovers(_ procs: [Proc]) -> [Leftover] {
+    public func leftovers(_ procs: [Proc], now: Date = Date()) -> [Leftover] {
         let ended = Dictionary(records.filter { $0.ended != nil }.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let liveAgents = Set(records.filter { $0.ended == nil }.map(\.id))
         var out: [Leftover] = [], alive = Set<ProcKey>()
@@ -86,13 +98,21 @@ public final class AgentTracker: @unchecked Sendable {
             let owned = owner[p.key]
             guard owned != nil || (p.ppid == 1 && Self.scratch(p.cwd)) else { continue }
             guard !Stop.isInteractive(p) else { continue }
+            let reason: String
             if let id = owned, !liveAgents.contains(id), let r = ended[id] {
-                out.append(.init(proc: p, reason: "Started by \(r.tool)\(r.project.map { " in \($0)" } ?? ""), which ended \(Self.ago(r.ended!))"))
+                reason = "Started by \(r.tool)\(r.project.map { " in \($0)" } ?? ""), which ended \(Self.ago(r.ended!))"
             } else if p.ppid == 1, Self.scratch(p.cwd) {
-                out.append(.init(proc: p, reason: "Running from a coding agent's temporary folder with no parent"))
-            }
+                reason = "Running from a coding agent's temporary folder with no parent"
+            } else { continue }
+            // Quiet: no CPU or disk work for a while. Unknown readings count as work, so nothing is called quiet on a guess.
+            let working = (p.cpu ?? 100) >= Self.quietCPU || (p.diskRead ?? 0) + (p.diskWrite ?? 0) >= Self.quietDisk
+            if working || active[p.key] == nil { active[p.key] = now }
+            let since = active[p.key]!
+            out.append(.init(proc: p, reason: reason, quietSince: now.timeIntervalSince(since) >= Self.quietAfter ? since : nil))
         }
         if owner.count > alive.count { owner = owner.filter { alive.contains($0.key) } }
+        let shown = Set(out.map(\.proc.key))
+        if active.count > shown.count { active = active.filter { shown.contains($0.key) } }
         return out.sorted { ($0.proc.listeners.isEmpty ? 1 : 0, $0.proc.key.start) < ($1.proc.listeners.isEmpty ? 1 : 0, $1.proc.key.start) }
     }
 
@@ -108,6 +128,11 @@ public final class AgentTracker: @unchecked Sendable {
         guard let file, let d = try? JSONEncoder().encode(records) else { return }
         try? FileManager.default.createDirectory(atPath: (file as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
         FileManager.default.createFile(atPath: file, contents: d, attributes: [.posixPermissions: 0o600])
+    }
+
+    static func span(_ seconds: TimeInterval) -> String {
+        let s = Int(seconds)
+        return s < 7200 ? "\(s / 60) minutes" : s < 172800 ? "\(s / 3600) hours" : "\(s / 86400) days"
     }
 
     static func ago(_ d: Date) -> String {

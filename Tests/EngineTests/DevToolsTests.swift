@@ -167,6 +167,18 @@ final class DevToolsTests: XCTestCase {
         XCTAssertFalse(AgentTracker.scratch("/Users/x/dev/app"))
     }
 
+    func testLeftoverGoesQuietAfterTenIdleMinutes() {
+        let t = AgentTracker(), now = Date()
+        let idle = { (cpu: Double?) in self.proc(300, "node", command: "node server.js", cwd: "/private/tmp/codex-501/x/scratchpad/app", cpu: cpu, ports: [4020], start: 9) }
+        XCTAssertNil(t.leftovers([idle(0)], now: now).first?.quietSince, "not watched long enough yet")
+        XCTAssertNil(t.leftovers([idle(0.1)], now: now.addingTimeInterval(9 * 60)).first?.quietSince)
+        let q = t.leftovers([idle(0.1)], now: now.addingTimeInterval(11 * 60)).first
+        XCTAssertEqual(q?.quietSince, now)
+        XCTAssertEqual(q?.idleFor(now: now.addingTimeInterval(25 * 60)), "25 minutes")
+        XCTAssertNil(t.leftovers([idle(12)], now: now.addingTimeInterval(12 * 60)).first?.quietSince, "work resets it")
+        XCTAssertNil(t.leftovers([idle(nil)], now: now.addingTimeInterval(30 * 60)).first?.quietSince, "an unknown reading is not called idle")
+    }
+
     func testDiagnoseExplainsCommonCauses() {
         var c = Diagnose.Capture()
         var sys = SystemStats(); sys.cpu = 95; sys.pressure = 4; sys.swapUsed = 2 << 30

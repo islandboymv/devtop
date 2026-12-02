@@ -44,7 +44,7 @@
 |---|---|
 | 技术栈（Stacks） | 一键启动和停止项目需要的所有服务。根据 `package.json`、Laravel、`Procfile` 和 compose 文件自动建议。输出写入日志文件。 |
 | 端口登记表 | 读取一份记录“哪个项目占用哪个端口”的 `PORTS.md`，提示端口冲突，并显示实时看板。[格式说明](docs/port-registry.md) |
-| 编程代理 | Codex、Gemini CLI、Aider 等终端编程代理：每个会话启动了什么、时间线，以及会话结束后仍在运行的进程。 |
+| 编程代理 | Codex、Gemini CLI、Aider 等终端编程代理：每个会话启动了什么、时间线，以及会话结束后仍在运行的进程；连续 10 分钟没有任何 CPU 或磁盘活动的会标为“空闲”。 |
 | Docker | 按 compose 项目分组的容器，显示资源占用和日志，可启动、停止、重启。支持 Docker Desktop、OrbStack 和 Colima。 |
 | 数据库 | PostgreSQL、MySQL 和 Redis 服务、数据大小，以及哪些项目在用它们。可启动和停止 DBngin 的服务。 |
 | Laravel Herd | Herd 站点、HTTPS 状态、PHP 版本和日志。 |

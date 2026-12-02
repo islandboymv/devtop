@@ -7,6 +7,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ### Added
 - A Chinese README ([README.zh-CN.md](README.zh-CN.md)).
 - `scripts/perf.sh` measures Devtop's own CPU and memory; the README's figures come from it.
+- Coding agents: a process left running after its session ended is marked **idle** once it has done no CPU or disk work for 10 minutes, with how long it has been idle, so you can tell what is safe to stop. Thanks to Jan Sytze Heegstra for the idea.
 
 ## [0.5.5] – 2026-12-01
 
