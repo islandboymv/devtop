@@ -4,6 +4,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [0.5.7] – 2026-12-03
+
 ### Added
 - **Homebrew services** module: everything `brew services` manages (PostgreSQL, Redis, nginx and others) with its state, CPU, memory, ports and logs, and Start, Stop (with a confirmation) and Restart. Services started with sudo are shown but left alone. brew runs only while the screen is open. Closes #8.
 - **Local model servers** module: Overview lists the models Ollama has loaded, with the memory each holds and when it unloads, and an eject button to unload one straight away. Ollama's own API is asked only while it runs and Overview is open. Closes #3.
