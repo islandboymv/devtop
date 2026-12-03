@@ -134,7 +134,16 @@ import SwiftUI
         if Brew.installed {
             let list = await Task.detached { Brew.services() }.value
             check(list != nil, "homebrew: brew services lists its services", "")
+            model.section = .brew; await wait(3)
+            check(model.section == .brew && Section.develop.contains(.brew), "homebrew: screen opens")
         }
+        // Local model servers, against a stand-in for Ollama's API (scripts/fake-ollama.py on 8198).
+        let models = await Ollama.loaded(port: 8198)
+        check(models?.map(\.name) == ["e2e-model:1b"] && models?.first?.unloads == nil, "models: loaded models are read", "\(String(describing: models))")
+        let unloadErr = await Ollama.unload("e2e-model:1b", port: 8198)
+        let afterUnload = await Ollama.loaded(port: 8198)
+        check(unloadErr == nil && afterUnload == [], "models: unload frees the model", "\(String(describing: unloadErr)) \(String(describing: afterUnload))")
+        check(await Ollama.loaded(port: 8199) == nil, "models: nothing listening means no answer, not an error")
         let old = base + "/old-proj"
         try? FileManager.default.createDirectory(atPath: old + "/node_modules", withIntermediateDirectories: true)
         FileManager.default.createFile(atPath: old + "/node_modules/big.bin", contents: Data(count: 25 << 20))
@@ -160,6 +169,15 @@ import SwiftUI
         model.modules.set(.registry, false); await wait(1)
         check(model.registry == nil && !Section.develop.contains(.services), "modules: registry off unloads it")
         model.modules.set(.registry, true); await wait(1)
+        model.section = .brew; await wait(1)
+        model.modules.set(.brew, false); await wait(1)
+        check(!Section.develop.contains(.brew) && model.section != .brew, "modules: Homebrew off hides its screen", "\(model.section)")
+        check(Palette.items(model, "homebrew").allSatisfy { $0.id != "sHomebrew" }, "modules: palette hides Homebrew")
+        model.modules.set(.brew, true); await wait(1)
+        check(Section.develop.contains(.brew), "modules: Homebrew back on")
+        model.modules.set(.models, false); await wait(1)
+        check(!Module.models.isOn, "modules: local models off")
+        model.modules.set(.models, true)
     }
 
     private func run() async {

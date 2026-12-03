@@ -6,7 +6,8 @@ rm -rf "$OUT"; mkdir -p "$OUT"
 swift build --scratch-path .build-debug > "$OUT/build.txt" 2>&1 || { grep error: "$OUT/build.txt"; exit 1; }
 scripts/stamp-sdk.sh "$(swift build --scratch-path .build-debug --show-bin-path)/DevtopApp"
 python3 scripts/fake-docker.py $SOCK & F=$!
+python3 scripts/fake-ollama.py 8198 & O=$!
 DEVTOP_E2E="$OUT" DEVTOP_HISTORY="$OUT/h.sqlite" DEVTOP_DOCKER=$SOCK "$(swift build --scratch-path .build-debug --show-bin-path)/DevtopApp" > "$OUT/out.txt" 2>&1
 echo "exit $?" >> "$OUT/out.txt"
-kill $F; rm -f $SOCK
+kill $F $O; rm -f $SOCK
 grep -E "FAIL|INFO|RESULT|exit" "$OUT/out.txt"
