@@ -231,6 +231,8 @@ enum Demo {
 /// A scripted walk through the app for recording the demo video: `DEVTOP_DEMO=1 DEVTOP_TOUR=1`,
 /// or one feature's short clip: `DEVTOP_TOUR=search|processes|diagnose|agents`.
 @MainActor enum Tour {
+    /// Lets a tour scene pick History's time range the way its control does.
+    static let historyRange = Notification.Name("DevtopTourHistoryRange")
     static var on: Bool { Demo.on && ProcessInfo.processInfo.environment["DEVTOP_TOUR"] != nil }
     static func run(_ model: Model) {
         guard on else { return }
@@ -275,6 +277,10 @@ enum Demo {
                 return done()
             case "models": // what a local model server has loaded
                 model.section = .overview; await wait(5.5)
+                return done()
+            case "history": // switching the time range
+                model.section = .history; await wait(2.0)
+                for r in ["7d", "1h", "30d", "24h"] { NotificationCenter.default.post(name: Tour.historyRange, object: r); await wait(1.6) }
                 return done()
             default: break
             }

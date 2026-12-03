@@ -240,6 +240,9 @@ struct HistoryScreen: View {
     let model: Model
     enum Range: String, CaseIterable, Identifiable { case hour = "1h", day = "24h", week = "7d", month = "30d"; var id: String { rawValue }; var seconds: Double { [3600, 86400, 604800, 2592000][Self.allCases.firstIndex(of: self)!] } }
     @State private var range = Range.day
+    /// The range the loaded points belong to. The charts' time axis follows it, not `range`, so the axis and the data change together.
+    @State private var shown = Range.day
+    @State private var loaded = ""
     @State private var selected = History.system
     @State private var points: [HistoryPoint] = []
     @State private var totals: [History.Total] = []
@@ -254,7 +257,7 @@ struct HistoryScreen: View {
                         ForEach(totals) { Text(($0.project as NSString).lastPathComponent).tag($0.project) }
                     }.frame(maxWidth: 300)
                 } trailing: {
-                    Picker("Range", selection: $range) { ForEach(Range.allCases) { Text($0.rawValue).tag($0) } }.pickerStyle(.segmented).labelsHidden().frame(width: 220)
+                    GlassSegments(options: Range.allCases, selection: $range) { $0.rawValue }.accessibilityLabel("Range")
                     Button { export() } label: { Label("Export CSV", systemImage: "square.and.arrow.up") }.secondaryAction().disabled(points.isEmpty)
                 }
                 if model.history == nil { Empty(title: "History is unavailable", icon: "chart.xyaxis.line", text: "The history file could not be opened.") }
@@ -282,6 +285,9 @@ struct HistoryScreen: View {
                     } }
                 }
         }
+        .onReceive(NotificationCenter.default.publisher(for: Tour.historyRange)) { n in
+            if let r = (n.object as? String).flatMap(Range.init(rawValue:)) { withAnimation(.snappy(duration: 0.3)) { range = r } }
+        }
         .task(id: "\(range.rawValue)|\(selected)|\(target)|\(model.extras.builds)") { while !Task.isCancelled { await load(); try? await Task.sleep(for: .seconds(60)) } }
     }
 
@@ -298,12 +304,12 @@ struct HistoryScreen: View {
             }
             if checks.count < 2 { Text("Checked every 30 seconds. Points appear here as they are collected.").foregroundStyle(.secondary).frame(height: 80) }
             else {
-                Chart(checks, id: \.time) { c in
+                ZStack { Chart(checks, id: \.time) { c in
                     if let m = c.ms, c.status > 0, c.status < 500 { LineMark(x: .value("Time", c.time), y: .value("ms", m)).foregroundStyle(Color(nsColor: Theme.network)) }
                     else { PointMark(x: .value("Time", c.time), y: .value("ms", 0)).foregroundStyle(Color(nsColor: Theme.critical)).symbolSize(20) }
                 }
-                .chartXScale(domain: Date().addingTimeInterval(-range.seconds)...Date())
-                .chartYAxisLabel("ms").frame(height: 200)
+                .chartXScale(domain: Date().addingTimeInterval(-shown.seconds)...Date())
+                .chartYAxisLabel("ms").id(loaded).transition(.opacity) }.frame(height: 200)
             }
           }.card(Theme.network)
         }
@@ -312,20 +318,26 @@ struct HistoryScreen: View {
     private func span(_ m: Double) -> String { m < 1 ? "\(Int(m * 60))s" : m < 60 ? "\(Int(m))m" : "\(Int(m) / 60)h \(Int(m) % 60)m" }
     private func load() async {
         guard let h = model.history else { return }
-        let since = Date().addingTimeInterval(-range.seconds), s = selected
+        let rg = range, since = Date().addingTimeInterval(-rg.seconds), s = selected
         let t = target, buildSince = Date().addingTimeInterval(-max(range.seconds, 30 * 86400))
         let r = await Task.detached { (h.points(s, since: since), h.totals(since: since), h.builds(since: buildSince), t.isEmpty ? [] : h.checks(t, since: since)) }.value
-        points = r.0; totals = r.1; builds = r.2; checks = r.3
+        // A new range or project eases into place; the minute-by-minute refresh doesn't animate.
+        let key = "\(rg.rawValue)|\(s)|\(t)"
+        withAnimation(key == loaded ? nil : .easeInOut(duration: 0.35)) {
+            points = r.0; totals = r.1; builds = r.2; checks = r.3; shown = rg; loaded = key
+        }
     }
     private func chart(_ t: String, _ unit: String, _ c: NSColor, _ v: @escaping (HistoryPoint) -> Double) -> some View {
         VStack(alignment: .leading, spacing: Metrics.inner) {
-            CardHeader(title: t) { Text(String(format: "peak %.1f%@", points.map(v).max() ?? 0, unit)).font(.caption).foregroundStyle(.secondary).monospacedDigit() }
-            Chart(points, id: \.time) { p in
+            CardHeader(title: t) { Text(String(format: "peak %.1f%@", points.map(v).max() ?? 0, unit)).font(.caption).foregroundStyle(.secondary).monospacedDigit().contentTransition(.numericText()) }
+            // A new range fades in over the old one; morphing unrelated lines into each other looks broken.
+            ZStack { Chart(points, id: \.time) { p in
                 AreaMark(x: .value("Time", p.time), y: .value(t, v(p))).foregroundStyle(LinearGradient(colors: [Color(nsColor: c).opacity(0.3), Color(nsColor: c).opacity(0.02)], startPoint: .top, endPoint: .bottom))
                 LineMark(x: .value("Time", p.time), y: .value(t, v(p))).foregroundStyle(Color(nsColor: c)).lineStyle(StrokeStyle(lineWidth: 1.5))
             }
-            .chartXScale(domain: Date().addingTimeInterval(-range.seconds)...Date()).chartYScale(domain: .automatic(includesZero: true))
+            .chartXScale(domain: Date().addingTimeInterval(-shown.seconds)...Date()).chartYScale(domain: .automatic(includesZero: true))
             .chartXAxis { AxisMarks(values: .automatic(desiredCount: 6)) { AxisGridLine(); AxisValueLabel(anchor: .top, collisionResolution: .greedy) } }
+            .id(loaded).transition(.opacity) }
             .frame(height: 300)
         }.card(c)
     }

@@ -64,6 +64,32 @@ extension View {
     }
 }
 
+/// A row of options on a glass capsule, like the toolbar's controls. The selection slides between options.
+struct GlassSegments<T: Hashable>: View {
+    let options: [T]
+    @Binding var selection: T
+    var label: (T) -> String
+    @Namespace private var ns
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(options, id: \.self) { o in
+                let on = o == selection
+                Button { withAnimation(.snappy(duration: 0.3)) { selection = o } } label: {
+                    Text(label(o)).font(.callout.weight(.medium)).monospacedDigit()
+                        .foregroundStyle(on ? Color.white : Color.secondary)
+                        .padding(.horizontal, 13).frame(height: 26)
+                        .background { if on { Capsule().fill(Color.accentColor).matchedGeometryEffect(id: "selection", in: ns) } }
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+        .padding(3)
+        .glassSurface(cornerRadius: 16)
+    }
+}
+
 // MARK: Layout
 
 /// Every scrolling screen: same edge padding, same space between sections.
