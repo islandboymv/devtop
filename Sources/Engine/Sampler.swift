@@ -2,7 +2,8 @@ import Darwin
 import Foundation
 
 /// Not thread-safe: confine each instance to one serial queue.
-public final class Sampler {
+/// Not thread-safe: the app calls it from one serial queue only, which is what makes handing it to that queue safe.
+public final class Sampler: @unchecked Sendable {
     private final class Record {
         let key: ProcKey
         var comm: String

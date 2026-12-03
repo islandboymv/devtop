@@ -105,7 +105,7 @@ final class FeatureTests: XCTestCase {
     func testDiskRates() throws {
         let s = Sampler(); _ = s.sample()
         let f = tmp() + "/w", fd = open(f, O_CREAT | O_RDWR, 0o600); defer { close(fd) }
-        let b = [UInt8](repeating: 7, count: 8 << 20); write(fd, b, b.count); fcntl(fd, F_FULLFSYNC)
+        let b = [UInt8](repeating: 7, count: 8 << 20); write(fd, b, b.count); _ = fcntl(fd, F_FULLFSYNC)
         usleep(200_000)
         XCTAssertGreaterThan(try XCTUnwrap(s.sample().procs.first { $0.pid == getpid() }?.diskWrite), 1_048_576)
     }

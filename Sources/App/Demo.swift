@@ -2,8 +2,8 @@ import AppKit
 import Engine
 import Foundation
 
-/// Where process data comes from: the kernel, or sample data in demo mode.
-protocol ProcessSource: AnyObject {
+/// Where process data comes from: the kernel, or sample data in demo mode. Used only from the model's serial sampling queue.
+protocol ProcessSource: AnyObject, Sendable {
     func sample() -> Snapshot
     func detail(_ key: ProcKey) -> Detail?
     func systemOnly() -> SystemStats
@@ -316,7 +316,7 @@ extension Demo {
 }
 
 /// Sample processes that move a little on every refresh.
-final class DemoSource: ProcessSource {
+final class DemoSource: ProcessSource, @unchecked Sendable { // only touched on the sampling queue
     private var tick = 0
     private var cpuRing: [Int32: [Float]] = [:]
     func sample() -> Snapshot {
