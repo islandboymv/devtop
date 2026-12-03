@@ -5,7 +5,8 @@ public struct AgentRecord: Codable, Identifiable, Sendable, Equatable {
     public struct Span: Codable, Sendable, Equatable { public var from: Date, to: Date, working: Bool }
     public struct Child: Codable, Sendable, Equatable, Hashable { public let pid: Int32, start: UInt64, label: String; public var ports: [UInt16] }
     public let pid: Int32, start: UInt64
-    public let tool: String, project: String?, folder: String
+    public let tool: String, folder: String
+    public var project: String?
     public var ended: Date?
     public var spans: [Span] = []
     public var ports: [UInt16] = []
@@ -59,10 +60,11 @@ public final class AgentTracker: @unchecked Sendable {
             let id = "\(s.proc.pid):\(s.proc.key.start)"
             var i = records.firstIndex { $0.id == id }
             if i == nil {
-                records.append(AgentRecord(pid: s.proc.pid, start: s.proc.key.start, tool: s.tool, project: s.proc.project, folder: s.proc.cwd))
+                records.append(AgentRecord(pid: s.proc.pid, start: s.proc.key.start, tool: s.tool, folder: s.proc.cwd, project: s.project))
                 i = records.count - 1; changed = true
             }
             var r = records[i!]
+            if r.project == nil, let p = s.project { r.project = p; changed = true } // learnt once it starts something in a project
             if let last = r.spans.last, last.working == s.working, now.timeIntervalSince(last.to) < 120 { r.spans[r.spans.count - 1].to = now }
             else { r.spans.append(.init(from: r.spans.last?.to ?? now, to: now, working: s.working)); changed = true }
             if r.spans.count > 400 { r.spans.removeFirst(r.spans.count - 400) }

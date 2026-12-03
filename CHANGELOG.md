@@ -8,6 +8,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - The `devtop` command-line tool on its own: `brew install islandboymv/tap/devtop-cli`. Releases include `devtop-cli-<version>.tar.gz`.
 - Guides on the website: fixing "port already in use", finding forgotten dev servers, and finding the project behind a process.
 
+### Fixed
+- Coding agents: a session started outside a project (from the home folder, say) is named after the project its processes run in, instead of "No project". Its folder buttons open that project.
+- Coding agents: the "Sessions, last 24 hours" chart covers the last 24 hours. A session running for days starts at the left edge instead of stretching the axis, and start times from earlier days show the date.
+
 ## [0.5.6] – 2026-12-02
 
 ### Added

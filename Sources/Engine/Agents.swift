@@ -9,6 +9,13 @@ public struct AgentSession: Identifiable, Sendable {
     public var memory: UInt64 { children.reduce(proc.memory ?? 0) { $0 + ($1.memory ?? 0) } }
     public var ports: [UInt16] { Set(children.flatMap(\.listeners).map(\.port)).sorted() }
     public var working: Bool { cpu > 3 }
+    /// The agent's own project, or, when it runs outside one (started from the home folder, say), the project most of its processes run in.
+    public var projectRoot: String? { proc.projectRoot ?? Self.mostCommon(children.compactMap(\.projectRoot)) }
+    public var project: String? { projectRoot.map { ($0 as NSString).lastPathComponent } }
+    private static func mostCommon(_ roots: [String]) -> String? {
+        let counts = Dictionary(roots.map { ($0, 1) }, uniquingKeysWith: +)
+        return counts.max { ($0.value, $1.key) < ($1.value, $0.key) }?.key
+    }
 
     private static let tools: [String: String] = ["claude": "Claude Code", "codex": "Codex", "gemini": "Gemini CLI", "aider": "Aider", "opencode": "OpenCode",
                                                   "cursor-agent": "Cursor Agent", "goose": "Goose", "amp": "Amp", "copilot": "Copilot CLI", "droid": "Droid"]
@@ -35,6 +42,6 @@ public struct AgentSession: Identifiable, Sendable {
             while let x = byPid[up], n < 64 { if ids.contains(x.pid) { return false }; up = x.ppid; n += 1 }
             return true
         }.map { p, t in AgentSession(proc: p, tool: t, children: ProcTree.subtree(of: p.key, in: procs).filter { $0.key != p.key }) }
-            .sorted { ($0.proc.project ?? "~", $0.proc.pid) < ($1.proc.project ?? "~", $1.proc.pid) }
+            .sorted { ($0.project ?? "~", $0.proc.pid) < ($1.project ?? "~", $1.proc.pid) }
     }
 }

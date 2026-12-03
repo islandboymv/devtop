@@ -29,7 +29,7 @@ struct AgentsScreen: View {
                 if !a.isEmpty {
                     ScreenNote("\(a.count) running · \(a.filter(\.working).count) working · \(Format.memory(a.reduce(0) { $0 + $1.memory })) in total")
                     CardGrid(count: a.count, minimum: 340) {
-                        ForEach(a) { AgentCard(session: $0, model: model, git: $0.proc.projectRoot.flatMap { git.info[$0] }) }
+                        ForEach(a) { AgentCard(session: $0, model: model, git: $0.projectRoot.flatMap { git.info[$0] }) }
                     }
                 }
                 if !extras.leftovers.isEmpty { LeftoversView(model: model, leftovers: extras.leftovers) }
@@ -70,16 +70,17 @@ struct LeftoversView: View {
 struct AgentTimeline: View {
     let records: [AgentRecord]
     var body: some View {
-        let from = min(records.map(\.began).min() ?? Date(), Date().addingTimeInterval(-3600)), now = Date()
+        // The axis covers what the title says, so a session running for days starts at the left edge instead of stretching it.
+        let now = Date(), from = max(now.addingTimeInterval(-86400), min(records.map(\.began).min() ?? now, now.addingTimeInterval(-3600)))
         Block(title: "Sessions, last 24 hours", count: records.count) {
             VStack(alignment: .leading, spacing: Metrics.gap) {
                 Chart {
                     ForEach(records) { r in
                         let y = label(r)
-                        RectangleMark(xStart: .value("From", r.began), xEnd: .value("To", r.ended ?? now), y: .value("Session", y), height: .fixed(4))
+                        RectangleMark(xStart: .value("From", max(r.began, from)), xEnd: .value("To", r.ended ?? now), y: .value("Session", y), height: .fixed(4))
                             .foregroundStyle(Color.secondary.opacity(0.35))
                         ForEach(Array(r.spans.enumerated()), id: \.offset) { _, s in
-                            if s.working { RectangleMark(xStart: .value("From", s.from), xEnd: .value("To", max(s.to, s.from.addingTimeInterval(30))), y: .value("Session", y), height: .fixed(12)).foregroundStyle(Color(nsColor: Theme.disk)) }
+                            if s.working, s.to > from { RectangleMark(xStart: .value("From", max(s.from, from)), xEnd: .value("To", max(s.to, s.from.addingTimeInterval(30))), y: .value("Session", y), height: .fixed(12)).foregroundStyle(Color(nsColor: Theme.disk)) }
                         }
                     }
                 }
@@ -92,7 +93,7 @@ struct AgentTimeline: View {
                     ForEach(records) { r in
                         GridRow {
                             Text(label(r)).lineLimit(1)
-                            Text(r.began, format: .dateTime.hour().minute())
+                            Text(started(r.began))
                             Text(span((r.ended ?? now).timeIntervalSince(r.began)))
                             Text(span(r.workingSeconds))
                             Text(r.ports.map { ":\($0)" }.joined(separator: " ")).foregroundStyle(.secondary).lineLimit(1)
@@ -103,7 +104,9 @@ struct AgentTimeline: View {
             }.card()
         }
     }
-    private func label(_ r: AgentRecord) -> String { "\(r.project ?? "no project") · \(r.tool) · \(r.began.formatted(date: .omitted, time: .shortened))\(r.ended == nil ? "" : " · ended")" }
+    private func label(_ r: AgentRecord) -> String { "\(r.project ?? "no project") · \(r.tool) · \(started(r.began))\(r.ended == nil ? "" : " · ended")" }
+    /// "21:07" today, "2 Dec 20:27" before.
+    private func started(_ d: Date) -> String { Calendar.current.isDateInToday(d) ? d.formatted(date: .omitted, time: .shortened) : d.formatted(.dateTime.day().month().hour().minute()) }
     private func span(_ s: Double) -> String { s < 60 ? "\(Int(s))s" : s < 3600 ? "\(Int(s / 60))m" : "\(Int(s / 3600))h \(Int(s) % 3600 / 60)m" }
 }
 
@@ -111,7 +114,7 @@ struct AgentCard: View {
     let session: AgentSession, model: Model, git: GitInfo?
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.inner) {
-            CardHeader(title: session.proc.project ?? "No project", icon: Icons.icon(session.proc)) {
+            CardHeader(title: session.project ?? "No project", icon: Icons.icon(session.proc)) {
                 Pill(session.working ? "Working" : "Idle", session.working ? .good : .neutral)
             }
             Text("\(session.tool) · PID \(String(session.proc.pid)) · up \(Format.uptime(session.proc.key))").font(.caption).foregroundStyle(.secondary)
@@ -129,7 +132,7 @@ struct AgentCard: View {
                 if session.children.count > 6 { Text("and \(session.children.count - 6) more").font(.caption).foregroundStyle(.secondary) }
             }
             CardActions {
-                FolderButtons(folder: session.proc.cwd)
+                FolderButtons(folder: session.projectRoot ?? session.proc.cwd)
             } trailing: {
                 Button("Inspect") { model.inspect(session.proc.key) }.secondaryAction()
                 Button("Stop…") { model.stopTree(session.proc) }.secondaryAction()

@@ -59,6 +59,17 @@ final class FeatureTests: XCTestCase {
                                   p(9, 1, "node", "node /opt/bin/codex"), p(10, 1, "Claude", "Claude", path: "/Applications/Claude.app/Contents/MacOS/Claude"), p(11, 1, "node", "node server.js")])
         XCTAssertEqual(a.map(\.proc.pid), [5, 9]); XCTAssertEqual(a.map(\.tool), ["Claude Code", "Codex"])
         XCTAssertEqual(a[0].children.count, 3); XCTAssertEqual(a[0].memory, 40); XCTAssertTrue(a[0].working); XCTAssertFalse(a[1].working)
+        XCTAssertNil(a[0].project, "started from no project and runs nothing in one")
+    }
+
+    func testAgentStartedOutsideAProjectTakesItsProcessesProject() {
+        func p(_ pid: Int32, _ pp: Int32, _ name: String, root: String? = nil) -> Proc {
+            Proc(key: .init(pid: pid, start: 1), ppid: pp, uid: 501, name: name, label: name, command: name, path: "/usr/bin/x", projectRoot: root, cpu: 0, memory: 10)
+        }
+        let a = AgentSession.all([p(5, 1, "claude"), p(6, 5, "node", root: "/u/code/shop"), p(7, 5, "php", root: "/u/code/shop"), p(8, 5, "node", root: "/u/code/blog")])
+        XCTAssertEqual(a.first?.project, "shop"); XCTAssertEqual(a.first?.projectRoot, "/u/code/shop")
+        let t = AgentTracker(); t.update(a)
+        XCTAssertEqual(t.records.first?.project, "shop")
     }
 
     func testStorage() throws {
