@@ -49,7 +49,9 @@ Activity Monitor tells you a process called `node` is using 4 GB. Devtop tells y
 | Coding agents | Terminal coding agents such as Codex, Gemini CLI, Aider and others: what each session started, a timeline, and anything left running after it ended, marked idle once it has done no work for 10 minutes. |
 | Docker | Containers by compose project, with usage, logs, start, stop and restart. Docker Desktop, OrbStack and Colima. |
 | Databases | PostgreSQL, MySQL and Redis servers, their sizes and which projects use them. Starts and stops DBngin servers. |
+| Homebrew services | Services started with `brew services` (PostgreSQL, Redis, nginx…): state, memory, ports and logs, with start, stop and restart. |
 | Laravel Herd | Herd sites, HTTPS status, PHP version and logs. |
+| Local model servers | Models Ollama has loaded and the memory each holds, with a button to unload one. |
 | Network | Traffic per process and the hosts each process talks to. |
 | History | CPU and memory per project for 30 days, build and test times, and response times for servers you watch. |
 | Alerts | Processes stuck at high CPU, and memory that keeps climbing. |

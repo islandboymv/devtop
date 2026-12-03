@@ -72,6 +72,7 @@ struct RootView: View {
                         case .stacks: StacksScreen(model: model, store: model.stacks, live: model.live)
                         case .services: ServicesScreen(model: model, live: model.live, checks: model.checks)
                         case .databases: DatabasesScreen(model: model)
+                        case .brew: BrewScreen(model: model, live: model.live)
                         case .sites: SitesScreen(model: model)
                         case .network: NetworkScreen(model: model, store: model.net)
                         default: ProcessTable(model: model, section: model.section, query: model.query)
@@ -265,12 +266,13 @@ struct OverviewSide: View {
                         VStack(spacing: Metrics.inner) {
                             ForEach(d.agents.prefix(6)) { a in
                                 Button { model.inspect(a.proc.key) } label: {
-                                    InfoRow(tone: a.working ? .good : .neutral, title: a.proc.project ?? a.tool, value: "\(Format.cpu(a.cpu)) · \(Format.memory(a.memory))")
+                                    InfoRow(tone: a.working ? .good : .neutral, title: a.project ?? a.tool, value: "\(Format.cpu(a.cpu)) · \(Format.memory(a.memory))")
                                 }.buttonStyle(.plain).help("\(a.tool), \(a.working ? "working" : "idle")")
                             }
                         }.card()
                     }
                 }
+                if Module.models.isOn, let s = d.servers.first(where: { Ollama.isServer($0.proc) }) { LoadedModelsBlock(port: s.port) }
                 if docker.available == true, !docker.containers.isEmpty {
                     Block(title: "Containers", count: docker.containers.filter(\.running).count, link: "Docker", go: { model.show(.docker) }) {
                         VStack(spacing: Metrics.inner) {

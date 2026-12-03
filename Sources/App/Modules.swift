@@ -5,7 +5,7 @@ import SwiftUI
 /// Optional parts of Devtop. A module that is off has no screen, no menu entries and does no background work.
 /// Processes, ports, projects, the overview and Diagnose are always on.
 enum Module: String, CaseIterable, Identifiable {
-    case stacks, registry, agents, docker, databases, herd, network, history, alerts, storage, git
+    case stacks, registry, agents, docker, databases, brew, herd, models, network, history, alerts, storage, git
     var id: String { rawValue }
 
     var title: String {
@@ -15,7 +15,9 @@ enum Module: String, CaseIterable, Identifiable {
         case .agents: "Coding agents"
         case .docker: "Docker"
         case .databases: "Databases"
+        case .brew: "Homebrew services"
         case .herd: "Laravel Herd"
+        case .models: "Local model servers"
         case .network: "Network per process"
         case .history: "History"
         case .alerts: "Alerts"
@@ -30,6 +32,8 @@ enum Module: String, CaseIterable, Identifiable {
         case .agents: "Terminal coding agents such as Codex, Gemini CLI and Aider: what each session started, a timeline, and anything left running."
         case .docker: "Containers by compose project, with usage, logs, start, stop and restart."
         case .databases: "PostgreSQL, MySQL and Redis servers, their sizes and which projects use them. Starts and stops DBngin servers."
+        case .brew: "Services started with brew services, such as PostgreSQL, Redis and nginx, with start, stop, restart and logs. Runs brew only while the screen is open."
+        case .models: "Models Ollama has loaded and the memory each holds, with a button to unload one. Asks Ollama only while it runs and Overview is open."
         case .herd: "Sites served by Laravel Herd, with HTTPS, PHP version and logs."
         case .network: "Traffic per process and who each process talks to. Runs nettop only while the screen is open."
         case .history: "CPU and memory per project for 30 days, build and test times, and response times for servers you watch."
@@ -45,7 +49,9 @@ enum Module: String, CaseIterable, Identifiable {
         case .agents: "sparkles"
         case .docker: "shippingbox"
         case .databases: "cylinder.split.1x2"
+        case .brew: "mug"
         case .herd: "globe"
+        case .models: "cpu"
         case .network: "arrow.up.arrow.down"
         case .history: "chart.xyaxis.line"
         case .alerts: "bell.badge"
@@ -61,11 +67,12 @@ enum Module: String, CaseIterable, Identifiable {
         case .agents: [.agents]
         case .docker: [.docker]
         case .databases: [.databases]
+        case .brew: [.brew]
         case .herd: [.sites]
         case .network: [.network]
         case .history: [.history]
         case .storage: [.storage]
-        case .alerts, .git: []
+        case .alerts, .git, .models: []
         }
     }
     /// Why it can't do anything on this Mac, if so.
@@ -77,6 +84,8 @@ enum Module: String, CaseIterable, Identifiable {
             let apps = ["/Applications/Docker.app", "/Applications/OrbStack.app", h + "/Applications/OrbStack.app"]
             return (sockets + apps).contains(where: fm.fileExists) ? nil : "Docker, OrbStack or Colima isn't installed."
         case .herd: return Herd.installed ? nil : "Laravel Herd isn't installed."
+        case .brew: return Brew.installed ? nil : "Homebrew isn't installed."
+        case .models: return Ollama.installed ? nil : "Ollama isn't installed."
         case .registry: return Paths.defaultRegistry != nil || !(UserDefaults.standard.string(forKey: "portsRegistry") ?? "").isEmpty ? nil : "No PORTS.md found. Choose one in Settings › Integrations."
         default: return nil
         }

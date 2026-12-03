@@ -80,6 +80,12 @@ enum Demo {
         P(pid: 4002, ppid: 4001, name: "node", label: "vitest", command: "node \(shop)/node_modules/.bin/vitest --watch", path: "/opt/homebrew/bin/node", cwd: shop, root: shop, ports: [], address: "", cpu: 4, mem: 310, minutes: 30),
         P(pid: 4003, ppid: 4001, name: "zsh", label: "zsh", command: "/bin/zsh -c npm run lint", path: "/bin/zsh", cwd: shop, root: shop, ports: [], address: "", cpu: 0, mem: 2, minutes: 2),
         P(pid: 4101, ppid: 1300, name: "gemini", label: "gemini", command: "gemini", path: "/opt/homebrew/bin/gemini", cwd: blog, root: blog, ports: [], address: "", cpu: 0.3, mem: 160, minutes: 95),
+        // Homebrew services and a local model server
+        P(pid: 3201, ppid: 1, name: "nginx", label: "nginx", command: "/opt/homebrew/opt/nginx/bin/nginx -g daemon off;", path: "/opt/homebrew/Cellar/nginx/1.27.3/bin/nginx", cwd: "/", root: nil, ports: [8080], address: "127.0.0.1", cpu: 0, mem: 9, minutes: 2000),
+        P(pid: 3202, ppid: 3201, name: "nginx", label: "nginx", command: "nginx: worker process", path: "/opt/homebrew/Cellar/nginx/1.27.3/bin/nginx", cwd: "/", root: nil, ports: [], address: "", cpu: 0, mem: 6, minutes: 2000),
+        P(pid: 3301, ppid: 1, name: "ollama", label: "ollama", command: "/Applications/Ollama.app/Contents/Resources/ollama serve", path: "/Applications/Ollama.app/Contents/Resources/ollama", cwd: "/", root: nil, ports: [11434], address: "127.0.0.1", cpu: 0.1, mem: 60, minutes: 900),
+        P(pid: 3302, ppid: 3301, name: "ollama", label: "ollama", command: "/Applications/Ollama.app/Contents/Resources/ollama runner --model qwen2.5-coder --port 52817", path: "/Applications/Ollama.app/Contents/Resources/ollama", cwd: "/", root: nil, ports: [52817], address: "127.0.0.1", cpu: 0.2, mem: 4900, minutes: 20),
+        P(pid: 3303, ppid: 3301, name: "ollama", label: "ollama", command: "/Applications/Ollama.app/Contents/Resources/ollama runner --model llama3.2 --port 53104", path: "/Applications/Ollama.app/Contents/Resources/ollama", cwd: "/", root: nil, ports: [53104], address: "127.0.0.1", cpu: 0, mem: 2300, minutes: 6),
         // A preview server an agent session left behind
         P(pid: 4201, ppid: 1, name: "Python", label: "http.server", command: "python3 -m http.server 8102", path: "/usr/bin/python3", cwd: "/private/tmp/codex-501/session/scratchpad/preview", root: nil, ports: [8102], address: "127.0.0.1", cpu: 0, mem: 18, minutes: 210),
     ]
@@ -89,6 +95,16 @@ enum Demo {
         Container(id: "c2", name: "shop-search", image: "meilisearch:v1.9", state: "running", status: "Up 3 hours", compose: "shop", folder: shop, ports: [7700], cpu: 0.6, memory: 140 << 20),
         Container(id: "c3", name: "shop-minio", image: "minio/minio", state: "running", status: "Up 3 hours", compose: "shop", folder: shop, ports: [9000], cpu: 0.2, memory: 96 << 20),
         Container(id: "c4", name: "old-cache", image: "redis:7", state: "exited", status: "Exited (0) 4 days ago", compose: nil, folder: nil, ports: []),
+    ]
+    static let brew = [
+        BrewService(name: "nginx", status: "started", running: true, user: "demo", pid: 3201, command: "/opt/homebrew/opt/nginx/bin/nginx -g daemon off;", log: "/opt/homebrew/var/log/nginx/error.log"),
+        BrewService(name: "dnsmasq", status: "started", running: true, user: "root", command: "/opt/homebrew/opt/dnsmasq/sbin/dnsmasq --keep-in-foreground -C /opt/homebrew/etc/dnsmasq.conf"),
+        BrewService(name: "mongodb-community@7.0", status: "error", running: false, user: "demo", exitCode: 48, command: "/opt/homebrew/opt/mongodb-community@7.0/bin/mongod --config /opt/homebrew/etc/mongod.conf", log: "/opt/homebrew/var/log/mongodb/output.log"),
+        BrewService(name: "rabbitmq", status: "none", running: false, command: "/opt/homebrew/opt/rabbitmq/sbin/rabbitmq-server"),
+    ]
+    static let models = [
+        LoadedModel(name: "qwen2.5-coder:7b", bytes: 4_900 << 20, gpuBytes: 4_900 << 20, parameters: "7.6B", quantization: "Q4_K_M", context: 4096, unloads: now.addingTimeInterval(4 * 60)),
+        LoadedModel(name: "llama3.2:3b", bytes: 2_300 << 20, gpuBytes: 2_300 << 20, parameters: "3.2B", quantization: "Q4_K_M", context: 4096, unloads: nil),
     ]
     static let git: [String: GitInfo] = [
         shop: GitInfo(branch: "feature/checkout", changed: 4, untracked: 1, ahead: 2, remote: URL(string: "https://github.com/example/shop-web")),
@@ -252,6 +268,12 @@ enum Demo {
                 model.section = .agents; await wait(3.5)
                 if let k = key(4201) { model.inspect(k) }
                 await wait(3.5)
+                return done()
+            case "homebrew": // brew services with their state, memory and ports
+                model.section = .brew; await wait(5.5)
+                return done()
+            case "models": // what a local model server has loaded
+                model.section = .overview; await wait(5.5)
                 return done()
             default: break
             }

@@ -334,3 +334,157 @@ struct NetworkScreen: View {
         .onAppear { store.begin() }.onDisappear { store.end() }
     }
 }
+
+// MARK: Homebrew services
+
+struct BrewScreen: View {
+    let model: Model
+    @ObservedObject var live: Live
+    @State private var services: [BrewService] = []
+    @State private var loaded = false
+    @State private var busy: Set<String> = []
+    @State private var problem: String?
+    var body: some View {
+        let q = model.query.lowercased()
+        let list = services.filter { q.isEmpty || $0.name.lowercased().contains(q) }
+        Group {
+            if !loaded { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
+            else if services.isEmpty { Empty(title: "No Homebrew services", icon: "mug", text: "Formulas with a service, such as postgresql, redis or nginx, appear here once installed.") }
+            else {
+                Screen {
+                    if let problem { Notice(symbol: "exclamationmark.triangle", tone: .critical, title: "Homebrew reported a problem", text: problem).card(Theme.critical) }
+                    ScreenNote("\(services.filter(\.running).count) of \(services.count) running · from brew services")
+                    CardGrid(count: list.count, minimum: 360) {
+                        ForEach(list) { card($0) }
+                    }
+                }
+            }
+        }
+        .task { while !Task.isCancelled { await load(); try? await Task.sleep(for: .seconds(15)) } }
+    }
+
+    private func load() async {
+        if Demo.on { if !loaded { services = Demo.brew; loaded = true }; return }
+        let r = await Task.detached { Brew.services() }.value
+        if let r { services = r } else if services.isEmpty { problem = "brew services could not be listed." }
+        loaded = true
+    }
+
+    @ViewBuilder private func card(_ s: BrewService) -> some View {
+        let procs = live.snapshot?.procs ?? []
+        let root = s.pid.flatMap { pid in procs.first { $0.pid == pid } }
+        let tree = root.map { ProcTree.subtree(of: $0.key, in: procs) } ?? []
+        let ports = Set(tree.flatMap(\.listeners).map(\.port)).sorted()
+        VStack(alignment: .leading, spacing: Metrics.inner) {
+            CardHeader(title: s.name, detail: ports.isEmpty ? nil : ports.map { ":\($0)" }.joined(separator: " ")) {
+                Pill(busy.contains(s.id) ? "Working…" : status(s), busy.contains(s.id) ? .info : s.running ? .good : s.failed ? .critical : .neutral)
+            }
+            if let root {
+                HStack(spacing: 18) {
+                    KeyValue("CPU", Format.cpu(tree.reduce(0) { $0 + ($1.cpu ?? 0) }))
+                    KeyValue("Memory", Format.memory(tree.reduce(0) { $0 + ($1.memory ?? 0) }))
+                    KeyValue("Up", Format.uptime(root.key))
+                    if tree.count > 1 { KeyValue("Processes", "\(tree.count)") }
+                }
+            }
+            if let c = s.command { Text(c).font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle) }
+            if s.asRoot { Text("Started with sudo, so it can only be changed with sudo brew services in Terminal.").font(.caption).foregroundStyle(.secondary) }
+            CardActions {
+                let logs = logSources(s)
+                if !logs.isEmpty { IconButton("text.alignleft", "Logs") { model.showLogs(s.name, extra: logs) } }
+                if let root { IconButton("info.circle", "Inspect") { model.inspect(root.key) } }
+            } trailing: {
+                if s.running {
+                    Button("Restart") { perform(s, .restart) }.secondaryAction()
+                    Button("Stop…") { stop(s, ports) }.secondaryAction()
+                } else { Button("Start") { perform(s, .start) }.primaryAction() }
+            }.disabled(busy.contains(s.id) || s.asRoot)
+        }.card(s.running ? Theme.disk : s.failed ? Theme.critical : nil, fill: true)
+    }
+    private func status(_ s: BrewService) -> String {
+        if s.running { return "Running" }
+        switch s.status {
+        case "error": return s.exitCode.map { "Failed, exit \($0)" } ?? "Failed"
+        case "none": return "Not started"
+        case "stopped": return "Stopped"
+        case "scheduled": return "Scheduled"
+        default: return s.status.capitalized
+        }
+    }
+    private func logSources(_ s: BrewService) -> [LogSource] {
+        Array(Set([s.log, s.errorLog].compactMap { $0 })).sorted().filter { Demo.on || FileManager.default.fileExists(atPath: $0) }
+            .map { LogSource(name: ($0 as NSString).lastPathComponent, path: $0) }
+    }
+    private func stop(_ s: BrewService, _ ports: [UInt16]) {
+        let a = NSAlert(); a.messageText = "Stop \(s.name)?"
+        a.informativeText = (ports.isEmpty ? "" : "It listens on \(ports.map { ":\($0)" }.joined(separator: " ")); apps using it will lose their connection. ")
+            + "brew services stop also keeps it from starting at login."
+        a.addButton(withTitle: "Stop"); a.addButton(withTitle: "Cancel")
+        if model.ask(a) { perform(s, .stop) }
+    }
+    private func perform(_ s: BrewService, _ action: Brew.Action) {
+        if Demo.on { problem = "Demo mode: services can't be changed."; return }
+        busy.insert(s.id); problem = nil
+        Task {
+            let err = await Task.detached { Brew.perform(action, s.name) }.value
+            busy.remove(s.id)
+            if let err { problem = "\(s.name): \(err)" }
+            await load(); model.tick(full: true)
+        }
+    }
+}
+
+// MARK: Local model servers
+
+/// What an Ollama server has loaded, on Overview. Asks Ollama every few seconds while Overview is visible.
+struct LoadedModelsBlock: View {
+    let port: UInt16
+    @State private var models: [LoadedModel]?
+    @State private var busy: Set<String> = []
+    @State private var problem: String?
+    var body: some View {
+        Group {
+            if let models {
+                Block(title: "Models", count: models.count) {
+                    VStack(alignment: .leading, spacing: Metrics.inner) {
+                        if models.isEmpty { Text("Ollama is running with no model loaded.").font(.callout).foregroundStyle(.secondary) }
+                        ForEach(models) { m in
+                            HStack(spacing: 8) {
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(m.name).lineLimit(1)
+                                    Text(detail(m)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                }
+                                Spacer(minLength: 4)
+                                Text(Format.memory(m.bytes)).monospacedDigit().foregroundStyle(.secondary)
+                                IconButton("eject", "Unload \(m.name) to free its memory") { unload(m) }.buttonStyle(.borderless).disabled(busy.contains(m.id))
+                            }.font(.callout)
+                        }
+                        if let problem { Text(problem).font(.caption).foregroundStyle(Color(nsColor: Theme.critical)) }
+                    }.card()
+                }
+            } else { Color.clear.frame(height: 0) } // something must be on screen for .task to run
+        }
+        .task(id: port) { while !Task.isCancelled { await load(); try? await Task.sleep(for: .seconds(5)) } }
+    }
+    private func detail(_ m: LoadedModel) -> String {
+        var parts = ["Ollama"] + [m.parameters, m.quantization].compactMap { $0 }
+        if m.gpuBytes > 0, m.gpuBytes < m.bytes { parts.append("\(Int((Double(m.gpuBytes) / Double(max(1, m.bytes)) * 100).rounded()))% on GPU") }
+        if let u = m.unloads {
+            let mins = Int((u.timeIntervalSinceNow / 60).rounded(.up))
+            parts.append(mins <= 0 ? "unloading" : "unloads in \(mins) min")
+        } else { parts.append("stays loaded") }
+        return parts.joined(separator: " · ")
+    }
+    private func load() async {
+        if Demo.on { if models == nil { models = Demo.models }; return }
+        if let m = await Ollama.loaded(port: port) { models = m }
+    }
+    private func unload(_ m: LoadedModel) {
+        if Demo.on { models?.removeAll { $0.id == m.id }; return }
+        busy.insert(m.id); problem = nil
+        Task {
+            if let err = await Ollama.unload(m.name, port: port) { problem = err }
+            busy.remove(m.id); await load()
+        }
+    }
+}

@@ -14,10 +14,10 @@ public struct Insight: Identifiable, Sendable, Equatable {
 }
 
 public enum DevServer {
-    private static let services = ["postgres", "mysqld", "mariadbd", "redis-server", "mongod", "caddy", "nginx", "httpd", "java", "elasticsearch"]
+    private static let services = ["postgres", "mysqld", "mariadbd", "redis-server", "mongod", "caddy", "nginx", "httpd", "java", "elasticsearch", "ollama"]
     /// A listener a developer would think of as a server: project-owned, a language runtime, or a common local service.
     public static func matches(_ p: Proc) -> Bool {
-        guard !p.listeners.isEmpty else { return false }
+        guard !p.listeners.isEmpty, !Ollama.isRunner(p) else { return false } // each loaded model's runner listens on a random port
         if isContainerHost(p) || isService(p) || RuntimeLabel.isRuntime(p.name) { return true }
         return p.projectRoot != nil && !Stop.isInteractive(p)
     }

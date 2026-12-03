@@ -131,6 +131,10 @@ import SwiftUI
             let list = await Task.detached { DBngin.servers() }.value
             check(list != nil, "databases: DBngin lists its servers", "")
         }
+        if Brew.installed {
+            let list = await Task.detached { Brew.services() }.value
+            check(list != nil, "homebrew: brew services lists its services", "")
+        }
         let old = base + "/old-proj"
         try? FileManager.default.createDirectory(atPath: old + "/node_modules", withIntermediateDirectories: true)
         FileManager.default.createFile(atPath: old + "/node_modules/big.bin", contents: Data(count: 25 << 20))

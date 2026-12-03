@@ -4,9 +4,9 @@ import Engine
 import SwiftUI
 
 enum Section: String, CaseIterable, Identifiable {
-    case overview = "Overview", stacks = "Stacks", ports = "Ports", projects = "Projects", services = "Services", databases = "Databases", sites = "Sites",
+    case overview = "Overview", stacks = "Stacks", ports = "Ports", projects = "Projects", services = "Services", databases = "Databases", brew = "Homebrew", sites = "Sites",
          agents = "Agents", docker = "Docker", network = "Network", history = "History", storage = "Storage", processes = "Processes", tree = "Process Tree"
-    static let order: [Section] = [.overview, .stacks, .ports, .projects, .services, .databases, .sites, .agents, .docker, .network, .history, .storage]
+    static let order: [Section] = [.overview, .stacks, .ports, .projects, .services, .databases, .brew, .sites, .agents, .docker, .network, .history, .storage]
     /// Sidebar items for the modules that are on.
     static var develop: [Section] { order.filter(\.shown) }
     /// The module that adds this screen; nil for screens that are always there.
@@ -20,6 +20,7 @@ enum Section: String, CaseIterable, Identifiable {
         case .stacks: "play.rectangle.on.rectangle"
         case .services: "checklist"
         case .databases: "cylinder.split.1x2"
+        case .brew: "mug"
         case .sites: "globe"
         case .network: "arrow.up.arrow.down"
         case .ports: "network"
@@ -462,6 +463,7 @@ enum Format {
         if let i = p.path.range(of: ".app/") {
             let app = String(p.path[..<i.lowerBound]) + ".app"
             if let c = cache[app] { return c }
+            guard FileManager.default.fileExists(atPath: app) else { return symbol("gearshape") } // a blank page icon otherwise
             // Keep one small bitmap rather than every resolution of the original icon.
             let full = NSWorkspace.shared.icon(forFile: app), size = NSSize(width: 18, height: 18)
             let img = NSImage(size: size)
