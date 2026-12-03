@@ -72,6 +72,21 @@ final class FeatureTests: XCTestCase {
         XCTAssertEqual(t.records.first?.project, "shop")
     }
 
+    func testAgentHelpersAreNotSessionsAndAFolderNamesASession() {
+        func p(_ pid: Int32, _ pp: Int32, _ command: String, cwd: String) -> Proc {
+            Proc(key: .init(pid: pid, start: 1), ppid: pp, uid: 501, name: "claude", label: "claude", command: command, path: "/u/.local/bin/claude", cwd: cwd, cpu: 0, memory: 10)
+        }
+        let home = NSHomeDirectory()
+        let a = AgentSession.all([p(5, 1, "claude --chrome-native-host", cwd: home + "/.claude/chrome"), p(6, 1, "claude mcp serve", cwd: home),
+                                  p(7, 1, "claude --dangerously-skip-permissions", cwd: home + "/dev/notes"), p(8, 1, "claude", cwd: home)])
+        XCTAssertEqual(a.map(\.proc.pid), [7, 8])
+        XCTAssertEqual(a.first?.project, "notes")
+        XCTAssertNil(a.last?.project, "the home folder names nothing")
+        for c in ["/", "/private/tmp/x", home + "/.claude/chrome", home + "/Library/Caches"] { XCTAssertNil(AgentSession.workFolder(c), c) }
+        let r = AgentRecord(pid: 1, start: 1, tool: "Claude Code", folder: home + "/dev/notes", project: nil)
+        XCTAssertEqual(r.name, "notes")
+    }
+
     func testStorage() throws {
         let d = tmp()
         try FileManager.default.createDirectory(atPath: d + "/dev/app/node_modules", withIntermediateDirectories: true)

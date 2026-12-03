@@ -101,6 +101,7 @@ struct Screen<Content: View>: View {
                 .padding(Metrics.page)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .defaultScrollAnchor(Tour.scene == "sessions" ? .bottom : nil) // the tour's session-chart scene starts at the bottom
     }
 }
 

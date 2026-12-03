@@ -73,41 +73,102 @@ struct AgentTimeline: View {
         // The axis covers what the title says, so a session running for days starts at the left edge instead of stretching it.
         let now = Date(), from = max(now.addingTimeInterval(-86400), min(records.map(\.began).min() ?? now, now.addingTimeInterval(-3600)))
         Block(title: "Sessions, last 24 hours", count: records.count) {
-            VStack(alignment: .leading, spacing: Metrics.gap) {
-                Chart {
-                    ForEach(records) { r in
-                        let y = label(r)
-                        RectangleMark(xStart: .value("From", max(r.began, from)), xEnd: .value("To", r.ended ?? now), y: .value("Session", y), height: .fixed(4))
-                            .foregroundStyle(Color.secondary.opacity(0.35))
-                        ForEach(Array(r.spans.enumerated()), id: \.offset) { _, s in
-                            if s.working, s.to > from { RectangleMark(xStart: .value("From", max(s.from, from)), xEnd: .value("To", max(s.to, s.from.addingTimeInterval(30))), y: .value("Session", y), height: .fixed(12)).foregroundStyle(Color(nsColor: Theme.disk)) }
+            VStack(spacing: 0) {
+                row { Text("Session") } lane: { TimeAxis(from: from, to: now) } values: { ("Working", "Length", "Processes", "Ports") }
+                    .font(.caption).foregroundStyle(.secondary).padding(.bottom, 8)
+                ForEach(records) { r in
+                    Divider()
+                    row {
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 6) {
+                                Circle().fill(r.ended == nil ? Color(nsColor: Theme.disk) : Color.secondary.opacity(0.35)).frame(width: 7, height: 7)
+                                    .help(r.ended == nil ? "Running" : "Ended")
+                                Text(r.name ?? "No project").fontWeight(.medium).lineLimit(1)
+                            }
+                            Text("\(r.tool) · \(times(r, now))").font(.caption).foregroundStyle(.secondary).lineLimit(1).padding(.leading, 13)
                         }
+                    } lane: { SessionLane(record: r, from: from, to: now).frame(height: 18) } values: {
+                        (span(r.workingSeconds), span((r.ended ?? now).timeIntervalSince(r.began)), r.children.count >= 200 ? "200+" : "\(r.children.count)", r.ports.map { ":\($0)" }.joined(separator: " "))
                     }
-                }
-                .chartXScale(domain: from...now)
-                .frame(height: CGFloat(records.count) * 26 + 30)
-                Divider()
-                Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 7) {
-                    GridRow { Text("Session"); Text("Started"); Text("Length").gridColumnAlignment(.trailing); Text("Working").gridColumnAlignment(.trailing); Text("Ports"); Text("Started processes").gridColumnAlignment(.trailing) }
-                        .font(.caption).foregroundStyle(.secondary)
-                    ForEach(records) { r in
-                        GridRow {
-                            Text(label(r)).lineLimit(1)
-                            Text(started(r.began))
-                            Text(span((r.ended ?? now).timeIntervalSince(r.began)))
-                            Text(span(r.workingSeconds))
-                            Text(r.ports.map { ":\($0)" }.joined(separator: " ")).foregroundStyle(.secondary).lineLimit(1)
-                            Text("\(r.children.count)")
-                        }.monospacedDigit().font(.callout)
-                    }
+                    .font(.callout).monospacedDigit().padding(.vertical, 9)
+                    .opacity(r.ended == nil ? 1 : 0.7)
                 }
             }.card()
         }
     }
-    private func label(_ r: AgentRecord) -> String { "\(r.project ?? "no project") · \(r.tool) · \(started(r.began))\(r.ended == nil ? "" : " · ended")" }
+    /// One line of the chart: the session, its lane (the only part that stretches), then fixed columns so every row lines up.
+    private func row<L: View, M: View>(@ViewBuilder _ label: () -> L, @ViewBuilder lane: () -> M, values: () -> (String, String, String, String)) -> some View {
+        let v = values()
+        return HStack(spacing: 16) {
+            label().frame(width: 220, alignment: .leading)
+            lane().frame(maxWidth: .infinity)
+            Text(v.0).frame(width: 62, alignment: .trailing)
+            Text(v.1).frame(width: 72, alignment: .trailing)
+            Text(v.2).frame(width: 70, alignment: .trailing)
+            Text(v.3).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail).frame(width: 120, alignment: .leading).help(v.3)
+        }
+    }
+    /// "since 18:31" while it runs, "18:31 – 21:10" once ended; earlier days carry the date.
+    private func times(_ r: AgentRecord, _ now: Date) -> String {
+        guard let e = r.ended else { return "since \(started(r.began))" }
+        let sameDay = Calendar.current.isDate(r.began, inSameDayAs: e)
+        return "\(started(r.began)) – \(sameDay ? e.formatted(date: .omitted, time: .shortened) : started(e))"
+    }
     /// "21:07" today, "2 Dec 20:27" before.
     private func started(_ d: Date) -> String { Calendar.current.isDateInToday(d) ? d.formatted(date: .omitted, time: .shortened) : d.formatted(.dateTime.day().month().hour().minute()) }
     private func span(_ s: Double) -> String { s < 60 ? "\(Int(s))s" : s < 3600 ? "\(Int(s / 60))m" : "\(Int(s / 3600))h \(Int(s) % 3600 / 60)m" }
+}
+
+/// Whole hours to mark on a session axis: every 1, 2, 3 or 6 hours depending on how much it covers.
+enum TimeTicks {
+    static func make(_ from: Date, _ to: Date) -> [Date] {
+        let hours = to.timeIntervalSince(from) / 3600
+        let step = hours <= 3 ? 1 : hours <= 8 ? 2 : hours <= 14 ? 3 : 6
+        let cal = Calendar.current
+        guard var t = cal.dateInterval(of: .hour, for: from)?.end else { return [] }
+        while cal.component(.hour, from: t) % step != 0 { t = t.addingTimeInterval(3600) }
+        var out: [Date] = []
+        while t < to { out.append(t); t = t.addingTimeInterval(Double(step) * 3600) }
+        return out
+    }
+}
+
+/// Clock times above the session lanes, ending in "now".
+struct TimeAxis: View {
+    let from: Date, to: Date
+    var body: some View {
+        GeometryReader { g in
+            let w = g.size.width, total = to.timeIntervalSince(from)
+            ZStack(alignment: .topLeading) {
+                ForEach(TimeTicks.make(from, to), id: \.self) { t in
+                    let x = w * t.timeIntervalSince(from) / total
+                    if x > 18, x < w - 44 { Text(t.formatted(date: .omitted, time: .shortened)).fixedSize().position(x: x, y: 7) }
+                }
+                Text("now").fixedSize().position(x: w - 12, y: 7)
+            }
+        }.frame(height: 14)
+    }
+}
+
+/// One session across the axis: a quiet track while it ran, green where it was working.
+struct SessionLane: View {
+    let record: AgentRecord, from: Date, to: Date
+    var body: some View {
+        let green = Color(nsColor: Theme.disk), ticks = TimeTicks.make(from, to)
+        Canvas { ctx, size in
+            let total = to.timeIntervalSince(from), h: CGFloat = 6, y = (size.height - h) / 2
+            func x(_ d: Date) -> CGFloat { min(size.width, max(0, size.width * d.timeIntervalSince(from) / total)) }
+            for t in ticks { ctx.fill(Path(CGRect(x: x(t), y: 0, width: 1, height: size.height)), with: .color(.primary.opacity(0.06))) }
+            let a = x(max(record.began, from)), b = x(record.ended ?? to)
+            ctx.fill(Path(roundedRect: CGRect(x: a, y: y, width: max(h, b - a), height: h), cornerRadius: h / 2), with: .color(.primary.opacity(0.12)))
+            for s in record.spans where s.working && s.to > from {
+                let l = x(max(s.from, from)), r = max(l + 2, x(s.to))
+                ctx.fill(Path(roundedRect: CGRect(x: l, y: y, width: r - l, height: h), cornerRadius: 1.5), with: .color(green))
+            }
+            if record.ended == nil { ctx.fill(Path(ellipseIn: CGRect(x: b - 4, y: size.height / 2 - 4, width: 8, height: 8)), with: .color(green.opacity(0.9))) }
+        }
+        .accessibilityLabel("\(record.name ?? "Session"): working \(Int(record.workingSeconds / 60)) minutes")
+    }
 }
 
 struct AgentCard: View {

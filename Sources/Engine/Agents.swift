@@ -9,8 +9,16 @@ public struct AgentSession: Identifiable, Sendable {
     public var memory: UInt64 { children.reduce(proc.memory ?? 0) { $0 + ($1.memory ?? 0) } }
     public var ports: [UInt16] { Set(children.flatMap(\.listeners).map(\.port)).sorted() }
     public var working: Bool { cpu > 3 }
-    /// The agent's own project, or, when it runs outside one (started from the home folder, say), the project most of its processes run in.
-    public var projectRoot: String? { proc.projectRoot ?? Self.mostCommon(children.compactMap(\.projectRoot)) }
+    /// The agent's own project; when it runs outside one (started from the home folder, say), the project most of its processes run in;
+    /// failing that, the folder it was started in, as a terminal names its tab.
+    public var projectRoot: String? { proc.projectRoot ?? Self.mostCommon(children.compactMap(\.projectRoot)) ?? Self.workFolder(proc.cwd) }
+    /// A folder worth naming a session after: not the home folder or the disk's root, and not a hidden, system or temporary folder.
+    public static func workFolder(_ cwd: String) -> String? {
+        let home = NSHomeDirectory(), c = cwd.hasSuffix("/") && cwd.count > 1 ? String(cwd.dropLast()) : cwd
+        guard c.hasPrefix("/"), c != "/", c != home, !c.contains("/."),
+              !["/private/", "/tmp/", "/var/", "/System/", "/Library/", "/Applications/", "/opt/", "/usr/", home + "/Library/"].contains(where: { (c + "/").hasPrefix($0) }) else { return nil }
+        return c
+    }
     public var project: String? { projectRoot.map { ($0 as NSString).lastPathComponent } }
     private static func mostCommon(_ roots: [String]) -> String? {
         let counts = Dictionary(roots.map { ($0, 1) }, uniquingKeysWith: +)
@@ -26,6 +34,9 @@ public struct AgentSession: Identifiable, Sendable {
         guard versionNamed || runtime || names.contains(p.name) || names.contains(p.label) else { return nil }
         guard !p.path.contains(".app/Contents/") else { return nil } // desktop apps and their helpers
         let arg0 = p.command.split(separator: " ", maxSplits: 1).first.map { ($0 as Substring).split(separator: "/").last.map(String.init) ?? "" } ?? ""
+        // The same programs run as helpers too (a browser extension's native host, an MCP server); those aren't sessions.
+        let args = p.command.split(separator: " ").dropFirst()
+        if args.contains(where: { $0.hasSuffix("native-host") }) || args.first(where: { !$0.hasPrefix("-") }) == "mcp" { return nil }
         if let t = tools[p.name.lowercased()] ?? tools[p.label.lowercased()] ?? tools[arg0.lowercased()] { return t }
         // Installed as a script: "node /path/bin/codex"
         guard runtime, let s = p.command.split(separator: " ").dropFirst().first(where: { !$0.hasPrefix("-") }),

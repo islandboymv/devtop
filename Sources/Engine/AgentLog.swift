@@ -7,6 +7,8 @@ public struct AgentRecord: Codable, Identifiable, Sendable, Equatable {
     public let pid: Int32, start: UInt64
     public let tool: String, folder: String
     public var project: String?
+    /// The project, or the folder the session was started in when it ran outside one.
+    public var name: String? { project ?? AgentSession.workFolder(folder).map { ($0 as NSString).lastPathComponent } }
     public var ended: Date?
     public var spans: [Span] = []
     public var ports: [UInt16] = []
@@ -102,7 +104,7 @@ public final class AgentTracker: @unchecked Sendable {
             guard !Stop.isInteractive(p) else { continue }
             let reason: String
             if let id = owned, !liveAgents.contains(id), let r = ended[id] {
-                reason = "Started by \(r.tool)\(r.project.map { " in \($0)" } ?? ""), which ended \(Self.ago(r.ended!))"
+                reason = "Started by \(r.tool)\(r.name.map { " in \($0)" } ?? ""), which ended \(Self.ago(r.ended!))"
             } else if p.ppid == 1, Self.scratch(p.cwd) {
                 reason = "Running from a coding agent's temporary folder with no parent"
             } else { continue }
