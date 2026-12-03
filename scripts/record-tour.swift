@@ -1,7 +1,8 @@
 // Records the scripted demo tour as PNG frames, capturing only Devtop's own windows.
 // Nothing else on screen can appear: other apps' windows are excluded by ScreenCaptureKit, not cropped out.
 //   swift scripts/record-tour.swift <frames-folder> [scene]
-// Set DEVTOP_TOUR_SCREEN=<n> to record on another display (NSScreen index, for example 1 for an external one).
+// Set DEVTOP_TOUR_SCREEN=<n> to record on another display (NSScreen index, for example 1 for an external one),
+// DEVTOP_TOUR_WIDTH=<points> for a narrower window and DEVTOP_TOUR_ARGS="-appearance light" for light mode.
 // Then: swift scripts/make-demo-media.swift <frames-folder> [scene]
 // Without a scene it records the full tour; with one (search, processes, diagnose, agents) a short feature clip.
 import AppKit
@@ -18,6 +19,8 @@ var env = ProcessInfo.processInfo.environment
 let scene = CommandLine.arguments.count > 2 ? CommandLine.arguments[2] : nil
 env["DEVTOP_DEMO"] = "1"; env["DEVTOP_TOUR"] = scene ?? "1"
 app.environment = env
+// DEVTOP_TOUR_ARGS="-appearance light" passes settings for this launch only (the argument domain is never saved).
+if let a = env["DEVTOP_TOUR_ARGS"] { app.arguments = a.split(separator: " ").map(String.init) }
 let pipe = Pipe()
 app.standardOutput = pipe
 try! app.run()

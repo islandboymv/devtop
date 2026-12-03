@@ -350,6 +350,7 @@ struct BrewScreen: View {
         Group {
             if !loaded { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
             else if services.isEmpty { Empty(title: "No Homebrew services", icon: "mug", text: "Formulas with a service, such as postgresql, redis or nginx, appear here once installed.") }
+            else if list.isEmpty { Empty(title: "No matches", icon: "mug", text: "No Homebrew service matches this search.") }
             else {
                 Screen {
                     if let problem { Notice(symbol: "exclamationmark.triangle", tone: .critical, title: "Homebrew reported a problem", text: problem).card(Theme.critical) }

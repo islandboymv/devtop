@@ -65,6 +65,8 @@ public enum RuntimeLabel {
         }
         // Tunnel agents: the bare binary names say little about what they do.
         if base == "cloudflared", args.contains("tunnel") { return "Cloudflare Tunnel" }
+        // Ollama runs one server and a runner per loaded model, all named "ollama".
+        if base == "ollama", let verb = args.dropFirst().first, ["serve", "runner"].contains(verb) { return "ollama \(verb)" }
         if base == "ngrok", let verb = args.dropFirst().first, ["http", "tls", "tcp"].contains(verb) { return "ngrok \(verb)" }
         guard isRuntime(name), let first = args.first else { return name }
         // Next.js and others rewrite argv[0], for example "next-server (v16)".

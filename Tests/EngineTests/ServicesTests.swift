@@ -41,5 +41,8 @@ final class ServicesTests: XCTestCase {
         let runner = p(11, "/Applications/Ollama.app/Contents/Resources/ollama runner --model x --port 52817", port: 52817)
         XCTAssertTrue(Ollama.isServer(server)); XCTAssertTrue(DevServer.matches(server))
         XCTAssertFalse(Ollama.isServer(runner)); XCTAssertFalse(DevServer.matches(runner), "a runner's random port isn't a server")
+        let ollama = "/Applications/Ollama.app/Contents/Resources/ollama"
+        XCTAssertEqual(RuntimeLabel.label(name: "ollama", args: [ollama, "serve"], path: ollama), "ollama serve")
+        XCTAssertEqual(RuntimeLabel.label(name: "ollama", args: [ollama, "runner", "--model", "/x/blobs/sha256-1"], path: ollama), "ollama runner")
     }
 }

@@ -83,9 +83,9 @@ enum Demo {
         // Homebrew services and a local model server
         P(pid: 3201, ppid: 1, name: "nginx", label: "nginx", command: "/opt/homebrew/opt/nginx/bin/nginx -g daemon off;", path: "/opt/homebrew/Cellar/nginx/1.27.3/bin/nginx", cwd: "/", root: nil, ports: [8080], address: "127.0.0.1", cpu: 0, mem: 9, minutes: 2000),
         P(pid: 3202, ppid: 3201, name: "nginx", label: "nginx", command: "nginx: worker process", path: "/opt/homebrew/Cellar/nginx/1.27.3/bin/nginx", cwd: "/", root: nil, ports: [], address: "", cpu: 0, mem: 6, minutes: 2000),
-        P(pid: 3301, ppid: 1, name: "ollama", label: "ollama", command: "/Applications/Ollama.app/Contents/Resources/ollama serve", path: "/Applications/Ollama.app/Contents/Resources/ollama", cwd: "/", root: nil, ports: [11434], address: "127.0.0.1", cpu: 0.1, mem: 60, minutes: 900),
-        P(pid: 3302, ppid: 3301, name: "ollama", label: "ollama", command: "/Applications/Ollama.app/Contents/Resources/ollama runner --model qwen2.5-coder --port 52817", path: "/Applications/Ollama.app/Contents/Resources/ollama", cwd: "/", root: nil, ports: [52817], address: "127.0.0.1", cpu: 0.2, mem: 4900, minutes: 20),
-        P(pid: 3303, ppid: 3301, name: "ollama", label: "ollama", command: "/Applications/Ollama.app/Contents/Resources/ollama runner --model llama3.2 --port 53104", path: "/Applications/Ollama.app/Contents/Resources/ollama", cwd: "/", root: nil, ports: [53104], address: "127.0.0.1", cpu: 0, mem: 2300, minutes: 6),
+        P(pid: 3301, ppid: 1, name: "ollama", label: "ollama serve", command: "/Applications/Ollama.app/Contents/Resources/ollama serve", path: "/Applications/Ollama.app/Contents/Resources/ollama", cwd: "/", root: nil, ports: [11434], address: "127.0.0.1", cpu: 0.1, mem: 60, minutes: 900),
+        P(pid: 3302, ppid: 3301, name: "ollama", label: "ollama runner", command: "/Applications/Ollama.app/Contents/Resources/ollama runner --model qwen2.5-coder --port 52817", path: "/Applications/Ollama.app/Contents/Resources/ollama", cwd: "/", root: nil, ports: [52817], address: "127.0.0.1", cpu: 0.2, mem: 4900, minutes: 20),
+        P(pid: 3303, ppid: 3301, name: "ollama", label: "ollama runner", command: "/Applications/Ollama.app/Contents/Resources/ollama runner --model llama3.2 --port 53104", path: "/Applications/Ollama.app/Contents/Resources/ollama", cwd: "/", root: nil, ports: [53104], address: "127.0.0.1", cpu: 0, mem: 2300, minutes: 6),
         // A preview server an agent session left behind
         P(pid: 4201, ppid: 1, name: "Python", label: "http.server", command: "python3 -m http.server 8102", path: "/usr/bin/python3", cwd: "/private/tmp/codex-501/session/scratchpad/preview", root: nil, ports: [8102], address: "127.0.0.1", cpu: 0, mem: 18, minutes: 210),
     ]
@@ -237,7 +237,8 @@ enum Demo {
         // DEVTOP_TOUR_SCREEN=<n> records on another display (for example an external one), at 1600×1000 points.
         if let n = ProcessInfo.processInfo.environment["DEVTOP_TOUR_SCREEN"].flatMap(Int.init), NSScreen.screens.indices.contains(n),
            let w = NSApp.windows.filter({ $0.isVisible && $0.frame.width > 600 }).max(by: { $0.frame.width < $1.frame.width }) {
-            let v = NSScreen.screens[n].visibleFrame, size = NSSize(width: min(1600, v.width), height: min(1000, v.height))
+            let width = ProcessInfo.processInfo.environment["DEVTOP_TOUR_WIDTH"].flatMap(Double.init) ?? 1600
+            let v = NSScreen.screens[n].visibleFrame, size = NSSize(width: min(width, v.width), height: min(1000, v.height))
             w.setFrame(NSRect(x: v.midX - size.width / 2, y: v.midY - size.height / 2, width: size.width, height: size.height), display: true)
         }
         Task { @MainActor in
