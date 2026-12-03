@@ -11,11 +11,9 @@ Ideas welcome: vote or add yours in [Discussions › Ideas](https://github.com/i
 ## Modules people have asked about
 
 - [ ] Kubernetes contexts and pods (kind, minikube, OrbStack) (**help wanted**)
-- [ ] Homebrew services (`brew services`)
-- [ ] Tailscale and tunnels (ngrok, Cloudflare Tunnel, Expose): what is exposed to the internet
+- [ ] Tailscale: what is shared on your tailnet
 - [ ] Python virtual environments and Jupyter kernels
 - [ ] Xcode simulators: running devices and their memory
-- [ ] Ollama and local models: loaded models and their memory
 
 ## Later
 
@@ -25,6 +23,9 @@ Ideas welcome: vote or add yours in [Discussions › Ideas](https://github.com/i
 
 ## Done
 
+- [x] Homebrew services (`brew services`), in 0.5.7
+- [x] Ollama and local models: loaded models and their memory, in 0.5.7
+- [x] Tunnels (ngrok, Cloudflare Tunnel, Expose, localtunnel): what is exposed to the internet, in 0.5.4
 - [x] Homebrew cask (`brew install --cask islandboymv/tap/devtop`)
 - [x] Automatic updates (Sparkle)
 - [x] Demo mode with sample data
