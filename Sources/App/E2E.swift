@@ -336,6 +336,14 @@ import SwiftUI
             check(await until { self.model.docker.containers.first { $0.name == "shop-web" }?.running == true }, "docker: start")
             let dockerPort = Server(proc: Proc(key: .init(pid: 999_998, start: 1), ppid: 1, uid: getuid(), name: "com.docker.backend", label: "Docker"), port: 8080, addresses: ["*"])
             check(model.docker.container(dockerPort)?.name == "shop-web", "docker: port maps to its container")
+            // Domains: a Caddy label on the container lands on the port its container port is published on.
+            model.domains.refresh([], containers: model.docker.containers, force: true)
+            check(await until { self.model.domains.on(8080).map(\.name) == ["shop.e2e.local"] }, "domains: Caddy label maps to the published port", "\(model.domains.all.map(\.id))")
+            check(model.domains.on(8080).first?.container == "shop-web" && model.domains.on(8080).first?.url == "http://shop.e2e.local:8080", "domains: route names its container and URL (no proxy running, so with the port)")
+            if case .hosts = model.domains.plan("x.local", server: dockerPort, container: w, containers: model.docker.containers) {} else if !model.domains.caddyAPI { check(false, "domains: no proxy means a hosts-only plan") }
+            model.domainTarget = dockerPort; await wait(1)
+            check(model.domainTarget?.port == 8080, "domains: sheet opens for a port")
+            model.domainTarget = nil; await wait(0.5)
             alerts = []; model.stopServer(dockerPort)
             check(await until { self.model.docker.containers.first { $0.name == "shop-web" }?.running == false } && alerts == ["Stop shop-web?"], "docker: stopping a port stops only that container", "\(alerts)")
             model.docker.perform(.start, w); _ = await until { self.model.docker.containers.first { $0.name == "shop-web" }?.running == true }

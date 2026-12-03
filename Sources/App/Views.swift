@@ -131,6 +131,7 @@ struct RootView: View {
         .frame(minWidth: 860, minHeight: 520)
         .sheet(item: $model.logs) { LogViewer(request: $0) }
         .sheet(isPresented: $model.diagnoseSheet) { DiagnoseSheet(model: model) }
+        .sheet(item: $model.domainTarget) { DomainSheet(server: $0, model: model, store: model.domains) }
         .sheet(isPresented: $welcome) { WelcomeSheet(store: model.modules) }
         .onAppear { model.openMain = { openWindow(id: "main") } }
     }
@@ -193,12 +194,12 @@ struct Overview: View {
                 // Wide windows put status beside the work instead of below it.
                 if width >= 1080 {
                     HStack(alignment: .top, spacing: Metrics.section) {
-                        OverviewMain(model: model, store: model.digests, git: model.git, docker: model.docker)
+                        OverviewMain(model: model, store: model.digests, git: model.git, docker: model.docker, domains: model.domains)
                         OverviewSide(model: model, store: model.digests, docker: model.docker, events: model.events).frame(width: min(460, max(330, width * 0.27)))
                     }
                 } else {
                     OverviewSide(model: model, store: model.digests, docker: model.docker, events: model.events, insightsOnly: true)
-                    OverviewMain(model: model, store: model.digests, git: model.git, docker: model.docker)
+                    OverviewMain(model: model, store: model.digests, git: model.git, docker: model.docker, domains: model.domains)
                     OverviewSide(model: model, store: model.digests, docker: model.docker, events: model.events, skipInsights: true)
                 }
             }.padding(Metrics.page)
@@ -212,6 +213,7 @@ struct OverviewMain: View {
     @ObservedObject var store: DigestStore
     @ObservedObject var git: GitStore
     @ObservedObject var docker: DockerStore
+    @ObservedObject var domains: DomainStore
     var body: some View {
         let d = store.digest
         VStack(alignment: .leading, spacing: Metrics.section) {
@@ -219,7 +221,7 @@ struct OverviewMain: View {
                 if d.servers.isEmpty { Text("No project is listening on a port. Start a dev server and it will appear here.").foregroundStyle(.secondary).card() }
                 else {
                     FillGrid(count: d.servers.count, minimum: 240, maximum: 520) {
-                        ForEach(d.servers) { srv in ServerCard(server: srv, model: model, container: docker.container(srv), tunnel: d.tunnels.first { $0.port == srv.port }).equatable() }
+                        ForEach(d.servers) { srv in ServerCard(server: srv, model: model, container: docker.container(srv), tunnel: d.tunnels.first { $0.port == srv.port }, domains: domains.on(srv.port)).equatable() }
                     }
                 }
             }
@@ -396,15 +398,16 @@ struct ServerCard: View, Equatable {
     let model: Model
     var container: Container? = nil
     var tunnel: Tunnel? = nil
+    var domains: [LocalDomain] = []
     private let stats: String
     @State private var health: String?
     @State private var checking = false
-    init(server: Server, model: Model, container: Container? = nil, tunnel: Tunnel? = nil) {
-        self.server = server; self.model = model; self.container = container; self.tunnel = tunnel
+    init(server: Server, model: Model, container: Container? = nil, tunnel: Tunnel? = nil, domains: [LocalDomain] = []) {
+        self.server = server; self.model = model; self.container = container; self.tunnel = tunnel; self.domains = domains
         stats = container.map { "\(Format.cpu($0.cpu)) · \(Format.memory($0.memory)) · \($0.status)" } ?? server.stats
     }
     static func == (a: Self, b: Self) -> Bool {
-        a.server.id == b.server.id && a.stats == b.stats && a.container?.id == b.container?.id && a.server.exposed == b.server.exposed && a.server.proc.label == b.server.proc.label && a.tunnel == b.tunnel
+        a.server.id == b.server.id && a.stats == b.stats && a.container?.id == b.container?.id && a.server.exposed == b.server.exposed && a.server.proc.label == b.server.proc.label && a.tunnel == b.tunnel && a.domains == b.domains
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -427,6 +430,7 @@ struct ServerCard: View, Equatable {
                         Text(container.map { "Docker · \($0.image)" } ?? (server.proc.project == nil ? server.proc.name : server.proc.label)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }
+                DomainLine(domains: domains, offerAdd: !DevServer.isService(server.proc) || [80, 443, 8080].contains(server.port)) { model.domainTarget = server }
                 HStack(spacing: 10) {
                     Text(health ?? stats)
                         .font(.caption).monospacedDigit().foregroundStyle(.secondary).lineLimit(1)

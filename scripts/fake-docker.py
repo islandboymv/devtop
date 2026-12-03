@@ -1,8 +1,9 @@
 """Stand-in Docker engine for end-to-end tests: python3 fake-docker.py <socket path>"""
 import json, os, socketserver, sys, http.server
-C = [{"Id": f"id{i}", "Names": [f"/{n}"], "Image": img, "State": st, "Status": s, "Labels": lab, "Ports": [{"PublicPort": p}] if p else []}
+C = [{"Id": f"id{i}", "Names": [f"/{n}"], "Image": img, "State": st, "Status": s, "Labels": lab, "Ports": [{"PrivatePort": 80 if n == "shop-web" else p, "PublicPort": p}] if p else []}
      for i, (n, img, st, s, lab, p) in enumerate([
-        ("shop-web", "nginx:1.27", "running", "Up 2 hours", {"com.docker.compose.project": "shop", "com.docker.compose.project.working_dir": "/tmp"}, 8080),
+        ("shop-web", "nginx:1.27", "running", "Up 2 hours", {"com.docker.compose.project": "shop", "com.docker.compose.project.working_dir": "/tmp",
+                                                                  "caddy": "http://shop.e2e.local", "caddy.reverse_proxy": "{{upstreams 80}}"}, 8080),
         ("shop-db", "postgres:17", "running", "Up 2 hours", {"com.docker.compose.project": "shop"}, 5433),
         ("old-cache", "redis:8", "exited", "Exited (0) 3 days ago", {}, 0)])]
 N = [0]

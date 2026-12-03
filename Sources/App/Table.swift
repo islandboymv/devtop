@@ -179,7 +179,7 @@ struct ProcessTable: NSViewRepresentable {
         var spec: [Column] = port ? [("port", "Port", 84)] : []
         spec.append(("name", "Name", 200))
         spec.append(section == .projects ? ("branch", "Branch", 190) : ("project", "Project", 140))
-        if port { spec += [("address", "Bound to", 80), ("registered", "Registered to", 110)] as [Column] } else { spec.append(("ports", "Ports", 80)) }
+        if port { spec += [("address", "Bound to", 80), ("registered", "Registered to", 110), ("domains", "Domains", 150)] as [Column] } else { spec.append(("ports", "Ports", 80)) }
         spec += [("cpu", "CPU", 72), ("memory", "Memory", 82), ("uptime", "Uptime", 72), ("pid", "PID", 56)] as [Column]
         if !port { spec.append(("user", "User", 90)) }
         spec += [("disk", "Disk", 92), ("command", "Command", 240)] as [Column]
@@ -312,6 +312,7 @@ struct ProcessTable: NSViewRepresentable {
         case "project": return n.project == nil ? n.proc?.project ?? "" : ""
         case "address": return n.server.map { $0.exposed ? "Network" : "This Mac" } ?? ""
         case "registered": return n.server.flatMap { model.registry?.owner($0.port) } ?? ""
+        case "domains": return n.server.map { model.domains.on($0.port).map(\.name).joined(separator: ", ") } ?? ""
         case "ports":
             let l = n.project?.procs.flatMap(\.listeners) ?? n.proc?.listeners ?? []
             return Set(l.map(\.port)).sorted().map(String.init).joined(separator: ", ")
@@ -343,6 +344,9 @@ struct ProcessTable: NSViewRepresentable {
             c.color = conflict ? Theme.critical : .secondaryLabelColor
         case "branch": c.color = n.project.flatMap { model.git.info[$0.root]?.dirty } == true ? Theme.memory : .secondaryLabelColor
         case "command": c.color = .tertiaryLabelColor; c.toolTip = c.value
+        case "domains":
+            c.color = .linkColor
+            c.toolTip = n.server.map { model.domains.on($0.port).map { "\($0.url) · \($0.source)" }.joined(separator: "\n") }
         default: c.color = .secondaryLabelColor
         }
     }
@@ -389,7 +393,7 @@ struct ProcessTable: NSViewRepresentable {
             let i = NSMenuItem(title: t, action: a, keyEquivalent: ""); i.target = self
             i.image = NSImage(systemSymbolName: icon, accessibilityDescription: nil); m.addItem(i)
         }
-        if n.server != nil { add("Open in Browser", "safari", #selector(openURL)); add("Copy URL", "link", #selector(copyURL)); if n.server?.exposed == true { add("Copy Network URL", "wifi", #selector(copyLAN)) }; m.addItem(.separator()) }
+        if n.server != nil { add("Open in Browser", "safari", #selector(openURL)); add("Copy URL", "link", #selector(copyURL)); add("Domains…", "link.badge.plus", #selector(editDomains)); if n.server?.exposed == true { add("Copy Network URL", "wifi", #selector(copyLAN)) }; m.addItem(.separator()) }
         if n.proc != nil { add("Copy PID", "number", #selector(copyPID)); add("Copy Command", "doc.on.doc", #selector(copyCommand)) }
         if folder(n) != nil { 
             if let e = Integrations.editor { add("Open in \(e.name)", "chevron.left.forwardslash.chevron.right", #selector(openEditor)) }
@@ -411,6 +415,7 @@ struct ProcessTable: NSViewRepresentable {
     }
     @objc private func openURL() { menuNode?.server?.url.map { _ = NSWorkspace.shared.open($0) } }
     @objc private func copyURL() { menuNode?.server?.url.map { Format.copy($0.absoluteString) } }
+    @objc private func editDomains() { if let s = menuNode?.server { model.domainTarget = s } }
     @objc private func copyPID() { menuNode?.proc.map { Format.copy(String($0.pid)) } }
     @objc private func copyCommand() { menuNode?.proc.map { Format.copy($0.command) } }
     @objc private func openFolder() { menuNode.flatMap(folder).map { _ = NSWorkspace.shared.open(URL(fileURLWithPath: $0)) } }

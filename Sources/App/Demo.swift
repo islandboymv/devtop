@@ -91,7 +91,8 @@ enum Demo {
     ]
 
     static let containers: [Container] = [
-        Container(id: "c1", name: "mailpit", image: "axllent/mailpit", state: "running", status: "Up 2 days (healthy)", compose: "mail", folder: dev + "/infra/mail", ports: [1025, 8025], cpu: 0.1, memory: 38 << 20),
+        Container(id: "c1", name: "mailpit", image: "axllent/mailpit", state: "running", status: "Up 2 days (healthy)", compose: "mail", folder: dev + "/infra/mail", ports: [1025, 8025],
+                  published: [1025: 1025, 8025: 8025], labels: ["caddy": "http://mail.local", "caddy.reverse_proxy": "{{upstreams 8025}}"], cpu: 0.1, memory: 38 << 20),
         Container(id: "c2", name: "shop-search", image: "meilisearch:v1.9", state: "running", status: "Up 3 hours", compose: "shop", folder: shop, ports: [7700], cpu: 0.6, memory: 140 << 20),
         Container(id: "c3", name: "shop-minio", image: "minio/minio", state: "running", status: "Up 3 hours", compose: "shop", folder: shop, ports: [9000], cpu: 0.2, memory: 96 << 20),
         Container(id: "c4", name: "old-cache", image: "redis:7", state: "exited", status: "Exited (0) 4 days ago", compose: nil, folder: nil, ports: []),
@@ -228,12 +229,23 @@ enum Demo {
     static func wave(_ m: Int, _ seed: Int) -> Double { (sin(Double(m) / 37 + Double(seed)) + sin(Double(m) / 11 + Double(seed) * 2)) / 4 + 0.5 }
 }
 
+extension Demo {
+    /// Local names for the sample servers: a Caddy route, a Docker label route, a Herd proxy and a hosts-file name Devtop added.
+    static let domains: [LocalDomain] = [
+        LocalDomain(name: "shop.local", via: .caddy, port: 4000, proxyPort: 80, ours: true),
+        LocalDomain(name: "mail.local", via: .caddy, port: 8025, proxyPort: 80, container: "mailpit"),
+        LocalDomain(name: "blog.test", via: .herd, port: 4001, proxyPort: 443, secure: true),
+        LocalDomain(name: "api.shop.local", via: .hosts, port: 8100, ours: true),
+    ]
+}
+
 /// A scripted walk through the app for recording the demo video: `DEVTOP_DEMO=1 DEVTOP_TOUR=1`,
 /// or one feature's short clip: `DEVTOP_TOUR=search|processes|diagnose|agents`.
 @MainActor enum Tour {
     /// Lets a tour scene pick History's time range the way its control does.
     static let historyRange = Notification.Name("DevtopTourHistoryRange")
     static var on: Bool { Demo.on && ProcessInfo.processInfo.environment["DEVTOP_TOUR"] != nil }
+    static var scene: String? { on ? ProcessInfo.processInfo.environment["DEVTOP_TOUR"] : nil }
     static func run(_ model: Model) {
         guard on else { return }
         // DEVTOP_TOUR_SCREEN=<n> records on another display (for example an external one), at 1600×1000 points.
@@ -277,6 +289,15 @@ enum Demo {
                 return done()
             case "models": // what a local model server has loaded
                 model.section = .overview; await wait(5.5)
+                return done()
+            case "sessions": // the session chart at the bottom of Agents
+                model.section = .agents; await wait(3.0)
+                return done()
+            case "domains": // local names on server cards, then one port's domains
+                model.section = .overview; await wait(2.5)
+                model.domainTarget = model.digests.digest.servers.first { $0.port == 4000 }; await wait(3.0)
+                model.domainTarget = nil; await wait(0.6)
+                model.show(.ports); await wait(2.5)
                 return done()
             case "history": // switching the time range
                 model.section = .history; await wait(2.0)

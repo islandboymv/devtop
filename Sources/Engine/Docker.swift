@@ -5,11 +5,17 @@ public struct Container: Identifiable, Sendable, Equatable {
     public let id: String, name: String, image: String, state: String, status: String
     public let compose: String?, folder: String?
     public let ports: [UInt16]
+    /// Container port → the port it is published on, for routing that names a container's own port.
+    public let published: [UInt16: UInt16]
+    public let labels: [String: String]
     public var cpu: Double?, memory: UInt64?
     public var running: Bool { state == "running" }
-    public init(id: String, name: String, image: String, state: String, status: String, compose: String?, folder: String?, ports: [UInt16], cpu: Double? = nil, memory: UInt64? = nil) {
+    /// The compose file the container came from, when compose started it.
+    public var composeFile: String? { labels["com.docker.compose.project.config_files"]?.split(separator: ",").first.map(String.init) }
+    public init(id: String, name: String, image: String, state: String, status: String, compose: String?, folder: String?, ports: [UInt16],
+                published: [UInt16: UInt16] = [:], labels: [String: String] = [:], cpu: Double? = nil, memory: UInt64? = nil) {
         self.id = id; self.name = name; self.image = image; self.state = state; self.status = status
-        self.compose = compose; self.folder = folder; self.ports = ports; self.cpu = cpu; self.memory = memory
+        self.compose = compose; self.folder = folder; self.ports = ports; self.published = published; self.labels = labels; self.cpu = cpu; self.memory = memory
     }
 }
 
@@ -94,11 +100,14 @@ public final class DockerClient: @unchecked Sendable {
         var out = list.compactMap { c -> Container? in
             guard let id = c["Id"] as? String else { return nil }
             let labels = c["Labels"] as? [String: String] ?? [:]
-            let ports = (c["Ports"] as? [[String: Any]] ?? []).compactMap { ($0["PublicPort"] as? Int).flatMap(UInt16.init(exactly:)) }
+            let mapped = c["Ports"] as? [[String: Any]] ?? []
+            let ports = mapped.compactMap { ($0["PublicPort"] as? Int).flatMap(UInt16.init(exactly:)) }
+            var published: [UInt16: UInt16] = [:]
+            for m in mapped { if let a = (m["PrivatePort"] as? Int).flatMap(UInt16.init(exactly:)), let b = (m["PublicPort"] as? Int).flatMap(UInt16.init(exactly:)) { published[a] = b } }
             return Container(id: id, name: String(((c["Names"] as? [String])?.first ?? id).drop { $0 == "/" }), image: c["Image"] as? String ?? "",
                              state: c["State"] as? String ?? "", status: c["Status"] as? String ?? "",
                              compose: labels["com.docker.compose.project"], folder: labels["com.docker.compose.project.working_dir"],
-                             ports: Array(Set(ports)).sorted(), cpu: nil, memory: nil)
+                             ports: Array(Set(ports)).sorted(), published: published, labels: labels, cpu: nil, memory: nil)
         }
         if stats {
             let running = out.indices.filter { out[$0].running }

@@ -124,6 +124,9 @@ struct Digest {
     let digests = DigestStore()
     let git = GitStore(), docker = DockerStore(), storage = StorageStore(), events = EventStore()
     let tunnels = TunnelStore()
+    let domains = DomainStore()
+    /// The port whose domains sheet is open.
+    @Published var domainTarget: Server?
     let stacks = StackStore(), extras = ExtrasStore(), checks = CheckStore(), net = NetStore()
     let watchers = Watchers()
     let modules = ModuleStore()
@@ -283,6 +286,7 @@ struct Digest {
         }
         guard active else { return }
         if Module.git.isOn, [.overview, .projects, .agents, .stacks].contains(section) || projectRoot != nil { git.refresh(projects.map(\.root)) }
+        if [.overview, .ports].contains(section) || domainTarget != nil { domains.refresh(s.procs, containers: Module.docker.isOn ? docker.containers : []) }
         guard Module.docker.isOn else { return }
         if section == .docker { docker.refresh(every: 4) } else if [.overview, .ports].contains(section) || menuOpen { docker.refresh(every: 30) }
     }

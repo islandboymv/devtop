@@ -4,6 +4,18 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+- **Local domains on ports.** Server cards, the Ports table and a new Domains sheet show which local names reach each port (`shop.local`, `mail.test`…), read from the hosts file, Herd and Valet proxies, Caddy (its admin API or caddy-docker-proxy labels) and Traefik (its API or Docker labels). A name this Mac doesn't resolve yet is flagged.
+- **Add a domain to a port.** Devtop adds the name to `/etc/hosts` (macOS asks for your password) and, when Caddy's admin API is running, a route to the port. For proxies that route by Docker labels it gives the exact labels to paste into the compose file. Devtop only ever removes hosts lines and routes it added itself.
+
+### Changed
+- History: the time range is a glass capsule like the toolbar, and charts fade to a new range once its data has loaded instead of jumping.
+- Agents: the session chart is one aligned list: each session's name and times, its bar on a clock-time axis ending at "now", then working time, length, processes and ports.
+
+### Fixed
+- Agents: a session outside any project is named after the folder it was started in, as terminals name their tabs, instead of "No project". Ended sessions in the chart get the same name from their log.
+- Agents: helper processes of coding agents (a browser extension's native host, an MCP server) are no longer listed as sessions.
+
 ## [0.5.7] – 2026-12-03
 
 ### Added
