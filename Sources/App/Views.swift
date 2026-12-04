@@ -217,6 +217,7 @@ struct OverviewMain: View {
     var body: some View {
         let d = store.digest
         VStack(alignment: .leading, spacing: Metrics.section) {
+            UpdatedNote()
             Block(title: "Running servers", count: d.servers.count, link: "All ports", go: { model.show(.ports) }) {
                 if d.servers.isEmpty { Text("No project is listening on a port. Start a dev server and it will appear here.").foregroundStyle(.secondary).card() }
                 else {
@@ -236,7 +237,9 @@ struct OverviewMain: View {
                     }
                 }.card()
             }
-        }.frame(maxWidth: .infinity, alignment: .topLeading)
+        }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .onAppear(perform: UpdatedNote.firstRun)
     }
 }
 

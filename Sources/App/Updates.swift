@@ -57,6 +57,7 @@ enum Project {
     static let website = URL(string: "https://devtop.islandboy.xyz/")!
     static let newIssue = URL(string: "https://github.com/islandboymv/devtop/issues/new/choose")!
     static let discussions = URL(string: "https://github.com/islandboymv/devtop/discussions")!
+    static func release(_ version: String) -> URL { repo.appendingPathComponent("releases/tag/v\(version)") }
 }
 
 /// The last section of Settings › General: a way to star, report bugs and share ideas.
@@ -92,6 +93,47 @@ struct UpdateSettings: View {
             }
         } else {
             LabeledContent("Updates", value: "Built from source: update with git pull and scripts/bundle.sh")
+        }
+    }
+}
+
+/// A one-time note at the top of Overview after Devtop updates itself: what changed, and a way to star the project.
+/// A first install only records the version, so the note never greets a new user. Demo and test runs leave it alone.
+struct UpdatedNote: View {
+    @AppStorage("lastRunVersion") private var last = ""
+    private static let current = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+    private static let skip = Demo.on || ProcessInfo.processInfo.environment["DEVTOP_E2E"] != nil
+    /// DEVTOP_UPDATED_NOTE=1 with demo data shows the note without reading or saving the real setting.
+    private static let demoShow = Demo.on && ProcessInfo.processInfo.environment["DEVTOP_UPDATED_NOTE"] != nil
+    @State private var demoDismissed = false
+    /// Called when Overview appears: a first run records the version, so only a later update shows the note.
+    static func firstRun() {
+        guard !skip, !current.isEmpty, UserDefaults.standard.string(forKey: "lastRunVersion") == nil else { return }
+        UserDefaults.standard.set(current, forKey: "lastRunVersion")
+    }
+    private var shown: Bool {
+        if Self.demoShow { return !demoDismissed }
+        return !Self.skip && !last.isEmpty && last != Self.current && !Self.current.isEmpty
+    }
+    var body: some View {
+        Group {
+            if shown {
+                HStack(spacing: 12) {
+                    Image(systemName: "sparkles").foregroundStyle(Color(nsColor: Theme.cpu)).accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Devtop updated to \(Self.current)").fontWeight(.semibold)
+                        Text("If it helps you, a star on GitHub helps other developers find it.").foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 8)
+                    Link("What's New", destination: Project.release(Self.current)).controlSize(.small)
+                    Link(destination: Project.repo) { Label("Star on GitHub", systemImage: "star") }.controlSize(.small)
+                    IconButton("xmark", "Dismiss") {
+                        withAnimation(.snappy) { if Self.demoShow { demoDismissed = true } else { last = Self.current } }
+                    }
+                }
+                .card()
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
         }
     }
 }

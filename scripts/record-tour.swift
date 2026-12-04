@@ -1,5 +1,6 @@
 // Records the scripted demo tour as PNG frames, capturing only Devtop's own windows.
-// Nothing else on screen can appear: other apps' windows are excluded by ScreenCaptureKit, not cropped out.
+// Nothing else on screen can appear: only the demo process's windows are captured by ScreenCaptureKit, not cropped out,
+// so other apps and an installed copy of Devtop showing real data are left out.
 //   swift scripts/record-tour.swift <frames-folder> [scene]
 // Set DEVTOP_TOUR_SCREEN=<n> to record on another display (NSScreen index, for example 1 for an external one),
 // DEVTOP_TOUR_WIDTH=<points> for a narrower window and DEVTOP_TOUR_ARGS="-appearance light" for light mode.
@@ -45,14 +46,23 @@ Task {
     // A scene may move the window to another display first; it says so with TOUR-START.
     if scene != nil { for _ in 0..<200 where !tourStarted { try? await Task.sleep(for: .milliseconds(50)) } }
     for _ in 0..<50 { found = await shareable(); if found != nil { break }; try? await Task.sleep(for: .milliseconds(200)) }
-    guard let (content, devtop, window) = found, let display = content.displays.first(where: { $0.frame.intersects(window.frame) }) else {
+    guard let (content, _, window) = found, let display = content.displays.first(where: { $0.frame.intersects(window.frame) }) else {
         print("Devtop window not found"); app.terminate(); exit(1)
     }
     // Keep the demo window active so it doesn't flicker between active and inactive styling.
     let front = NSRunningApplication(processIdentifier: app.processIdentifier)
     front?.activate(); try? await Task.sleep(for: .milliseconds(400))
-    // Only Devtop's windows are composited (other apps are left out entirely), then cropped to the area they cover.
-    let filter = SCContentFilter(display: display, including: [devtop], exceptingWindows: [])
+    // Only the demo process's own windows are composited, then cropped to the area they cover. Windows are picked
+    // by process, not by app: an installed copy of Devtop shares the bundle identifier and would otherwise be
+    // captured too, with real data. The list is refreshed every frame so sheets the tour opens are included.
+    func ownWindows() async -> [SCWindow] {
+        guard let c = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true) else { return [] }
+        return c.windows.filter { $0.owningApplication?.processID == app.processIdentifier && $0.windowLayer == 0 }
+    }
+    func filter() async -> SCContentFilter? {
+        let own = await ownWindows()
+        return own.isEmpty ? nil : SCContentFilter(display: display, including: own)
+    }
     let cfg = SCStreamConfiguration()
     let scale = NSScreen.screens.first(where: { ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID) == display.displayID })?.backingScaleFactor ?? 2
     cfg.width = Int(display.frame.width * scale); cfg.height = Int(display.frame.height * scale)
@@ -77,7 +87,7 @@ Task {
     var i = 0
     while !tourDone && Date().timeIntervalSince(t0) < 60 {
         if front?.isActive == false { front?.activate() }
-        if let full = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg) {
+        if let f = await filter(), let full = try? await SCScreenshotManager.captureImage(contentFilter: f, configuration: cfg) {
             if crop == nil { crop = opaqueBounds(full); print("crop \(crop!) of \(full.width)×\(full.height)") }
             guard let img = full.cropping(to: crop!) else { continue }
             let rep = NSBitmapImageRep(cgImage: img)
