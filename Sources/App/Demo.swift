@@ -371,7 +371,8 @@ final class DemoSource: ProcessSource, @unchecked Sendable { // only touched on 
             return Proc(key: ProcKey(pid: p.pid, start: Demo.start(p.minutes)), ppid: p.ppid, uid: 501, name: p.name, label: p.label, command: p.command,
                         path: p.path, cwd: p.cwd, projectRoot: p.root, cpu: cpu, memory: UInt64(p.mem * (0.97 + 0.06 * Demo.wave(tick, Int(p.pid))) * 1_048_576),
                         listeners: p.ports.map { Listener(port: $0, address: p.address) }, cpuAverage: cpu,
-                        diskRead: p.name == "mds_stores" ? 2.4e6 : 0, diskWrite: p.pid == 2003 ? 1.1e6 : 0)
+                        diskRead: p.name == "mds_stores" ? 0.6e6 + 3.2e6 * Demo.wave(tick * 3, 7) : 0,
+                        diskWrite: p.pid == 2003 ? 0.3e6 + 1.6e6 * Demo.wave(tick * 4, 9) : 0)
         }
         return Snapshot(procs: procs, system: systemOnly(), sampleMillis: 3, restricted: 0)
     }

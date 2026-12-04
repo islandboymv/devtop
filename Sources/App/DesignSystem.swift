@@ -121,20 +121,18 @@ struct MenuPicker<T: Hashable>: View {
     }
 }
 
-/// A soft wash of the app's colours behind every screen, so glass has something to refract.
+/// The one background behind the whole window, sidebar included, for the glass to refract. It is neutral on purpose:
+/// coloured glows tinted each card differently depending on where it sat. A gentle top-to-bottom shade gives depth.
 struct Backdrop: View {
     @Environment(\.colorScheme) private var scheme
     var body: some View {
-        let o = scheme == .dark ? 0.16 : 0.10
         ZStack {
             Color(nsColor: Theme.background)
-            RadialGradient(colors: [Color(nsColor: Theme.cpu).opacity(o), .clear], center: UnitPoint(x: 0.12, y: 0.05), startRadius: 0, endRadius: 620)
-            RadialGradient(colors: [Color(nsColor: Theme.network).opacity(o), .clear], center: UnitPoint(x: 0.95, y: 0.35), startRadius: 0, endRadius: 560)
-            RadialGradient(colors: [Color(nsColor: Theme.cpu2).opacity(o * 0.7), .clear], center: UnitPoint(x: 0.4, y: 1.0), startRadius: 0, endRadius: 620)
+            LinearGradient(colors: [Color.white.opacity(scheme == .dark ? 0.05 : 0.6), .clear], startPoint: .top, endPoint: .bottom)
         }
         .ignoresSafeArea()
-        .extendedUnderPanels()
-        .accessibilityHidden(true)
+            .extendedUnderPanels()
+            .accessibilityHidden(true)
     }
 }
 

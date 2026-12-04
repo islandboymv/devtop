@@ -93,6 +93,9 @@ struct Digest {
     var snapshot: Snapshot?
     @Published var stats = SystemStats()
     var cpu: [Float] = [], memory: [Float] = [], down: [Float] = [], up: [Float] = []
+    /// Disk reads and writes across all processes, bytes per second: history and the latest value.
+    var diskRead: [Float] = [], diskWrite: [Float] = []
+    var readRate = 0.0, writeRate = 0.0
 }
 
 /// Calls back only when the visible text changes, so the menu bar item redraws as little as possible.
@@ -263,7 +266,11 @@ struct Digest {
     private func record(_ s: SystemStats) {
         live.cpu.append(Float(s.cpu)); live.memory.append(Float(s.memoryUsed) / Float(max(1, s.memoryTotal)) * 100)
         live.down.append(Float(s.down)); live.up.append(Float(s.up))
+        let procs = live.snapshot?.procs ?? []
+        live.readRate = procs.reduce(0) { $0 + ($1.diskRead ?? 0) }; live.writeRate = procs.reduce(0) { $0 + ($1.diskWrite ?? 0) }
+        live.diskRead.append(Float(live.readRate)); live.diskWrite.append(Float(live.writeRate))
         if live.cpu.count > 90 { live.cpu.removeFirst(); live.memory.removeFirst(); live.down.removeFirst(); live.up.removeFirst() }
+        if live.diskRead.count > 90 { live.diskRead.removeFirst(); live.diskWrite.removeFirst() }
         live.stats = s
         menuBar.update(s)
     }

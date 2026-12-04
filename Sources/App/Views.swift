@@ -87,7 +87,6 @@ struct RootView: View {
                     else { Inspector(model: model, store: model.details) }
                 }.inspectorColumnWidth(min: 260, ideal: 300, max: 420)
             }
-            .background { Backdrop() }
             .toolbarBackground(.hidden, for: .windowToolbar) // the backdrop runs up behind the glass toolbar
             .navigationTitle(model.section.rawValue)
             // Native toolbar search field, Liquid Glass on macOS 26.
@@ -131,6 +130,7 @@ struct RootView: View {
             }
         }
         .frame(minWidth: 860, minHeight: 520)
+        .background { Backdrop() } // behind the whole window, so the sidebar floats as glass over it
         .sheet(item: $model.logs) { LogViewer(request: $0) }
         .sheet(isPresented: $model.diagnoseSheet) { DiagnoseSheet(model: model) }
         .sheet(item: $model.domainTarget) { DomainSheet(server: $0, model: model, store: model.domains) }
@@ -393,14 +393,25 @@ struct OverviewMetrics: View {
     private func disk(_ s: SystemStats) -> some View {
         let used = s.diskTotal > s.diskFree ? s.diskTotal - s.diskFree : 0, f = Double(used) / Double(max(1, s.diskTotal))
         let tint = f > 0.92 ? Theme.critical : Theme.disk
+        let top = max(live.diskRead.max() ?? 0, live.diskWrite.max() ?? 0, 1_000_000) * 1.1
+        // Same layout as CPU and Memory: the gauge beside its figures, then live activity like Network.
         return MetricCard(title: "Disk", icon: "internaldrive", tint: tint) {
-            VStack(spacing: 14) {
-                GaugeBlock(value: f, text: "\(Int((f * 100).rounded()))%", caption: "used", from: tint, to: Theme.disk2, size: 112)
+            HStack(spacing: 14) {
+                GaugeBlock(value: f, text: "\(Int((f * 100).rounded()))%", caption: "Used", from: tint, to: Theme.disk2, size: 80)
                 VStack(spacing: 6) {
-                    Stat(name: "Free", value: Format.bytes(s.diskFree))
+                    Stat(name: "Used", value: Format.bytes(used), color: tint)
+                    Stat(name: "Free", value: Format.bytes(s.diskFree), color: Theme.disk2)
                     Stat(name: "Total", value: Format.bytes(s.diskTotal))
                 }
-            }.frame(maxWidth: .infinity)
+            }
+            ZStack {
+                Sparkline(values: live.diskRead, top: Float(top), color: Color(nsColor: Theme.disk))
+                Sparkline(values: live.diskWrite, top: Float(top), color: Color(nsColor: Theme.disk2))
+            }.frame(maxHeight: .infinity)
+            HStack(spacing: 14) {
+                rate("arrow.down.doc", Format.rate(live.readRate), "Read", Theme.disk)
+                rate("arrow.up.doc", Format.rate(live.writeRate), "Write", Theme.disk2)
+            }
         }
     }
 }
