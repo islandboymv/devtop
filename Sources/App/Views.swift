@@ -48,6 +48,7 @@ struct RootView: View {
     @FocusState private var searching: Bool
     @State private var welcome = !UserDefaults.standard.bool(forKey: "welcomed") && ProcessInfo.processInfo.environment["DEVTOP_E2E"] == nil && ProcessInfo.processInfo.environment["DEVTOP_SNAPSHOT"] == nil && !Demo.on
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
     var body: some View {
         NavigationSplitView {
             // The system sidebar: Liquid Glass on macOS 26, the translucent sidebar before that.
@@ -134,6 +135,10 @@ struct RootView: View {
         .sheet(isPresented: $model.diagnoseSheet) { DiagnoseSheet(model: model) }
         .sheet(item: $model.domainTarget) { DomainSheet(server: $0, model: model, store: model.domains) }
         .sheet(isPresented: $welcome) { WelcomeSheet(store: model.modules) }
+        .onReceive(NotificationCenter.default.publisher(for: Tour.open)) { n in
+            if n.object as? String == "welcome" { welcome = true } else if n.object as? String == "close" { welcome = false }
+            if n.object as? String == "settings" { openSettings() }
+        }
         .onAppear { model.openMain = { openWindow(id: "main") } }
     }
 
@@ -190,6 +195,7 @@ struct Overview: View {
     @State private var width: CGFloat = 0
     var body: some View {
         ScrollView {
+          GlassGroup {
             VStack(alignment: .leading, spacing: Metrics.section) {
                 OverviewMetrics(live: model.live)
                 // Wide windows put status beside the work instead of below it.
@@ -204,7 +210,9 @@ struct Overview: View {
                     OverviewSide(model: model, store: model.digests, docker: model.docker, events: model.events, skipInsights: true)
                 }
             }.padding(Metrics.page)
+          }
         }
+        .softTopEdge()
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
     }
 }

@@ -187,7 +187,7 @@ struct DatabasesScreen: View {
                 if s.managed { IconButton("text.alignleft", "Logs") { model.showLogs(s.name, extra: logs(s)) } }
             } trailing: {
                 if s.managed {
-                    if s.running { Button("Stop…") { stop(s, users) }.secondaryAction() } else { Button("Start") { perform(s, start: true) }.primaryAction() }
+                    if s.running { Button("Stop…") { stop(s, users) }.secondaryAction() } else { Button("Start") { perform(s, start: true) }.secondaryAction() }
                 }
             }.disabled(busy.contains(s.id))
         }.card(s.running ? Theme.disk : nil, fill: true)
@@ -257,7 +257,7 @@ struct SitesScreen: View {
                             IconButton("text.alignleft", "Logs") { model.showLogs("\(s.name).\(s.tld)", root: s.path, extra: Herd.logs) }
                         } trailing: {
                             if !s.secure { Button("Copy Secure Command") { Format.copy("herd secure \(s.name)") }.secondaryAction().help("herd secure \(s.name)") }
-                            if let u = s.url { Button("Open") { NSWorkspace.shared.open(u) }.primaryAction() }
+                            if let u = s.url { Button("Open") { NSWorkspace.shared.open(u) }.secondaryAction() }
                         }
                     }.card(nil, fill: true)
                 }
@@ -398,7 +398,7 @@ struct BrewScreen: View {
                 if s.running {
                     Button("Restart") { perform(s, .restart) }.secondaryAction()
                     Button("Stop…") { stop(s, ports) }.secondaryAction()
-                } else { Button("Start") { perform(s, .start) }.primaryAction() }
+                } else { Button("Start") { perform(s, .start) }.secondaryAction() }
             }.disabled(busy.contains(s.id) || s.asRoot)
         }.card(s.running ? Theme.disk : s.failed ? Theme.critical : nil, fill: true)
     }

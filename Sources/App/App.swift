@@ -23,7 +23,10 @@ import SwiftUI
     let model: Model = { Migration.run(); Demo.setUp(); return Model() }()
     private(set) lazy var status = StatusItem(model)
     private(set) lazy var hotKey = HotKey(model)
+    /// The running delegate, for the demo tour (SwiftUI wraps NSApp.delegate).
+    static weak var current: Delegate?
     func applicationDidFinishLaunching(_ n: Notification) {
+        Self.current = self
         NSApp.setActivationPolicy(.regular)
         if UserDefaults.standard.bool(forKey: "alwaysVisible") { model.alwaysVisible = true } // for measuring with the display off
         status.refresh()

@@ -35,6 +35,7 @@ struct StacksScreen: View {
         }
         .onAppear { store.suggest(scope: model.registry?.scope ?? NSHomeDirectory() + "/dev", registry: model.registry) }
         .sheet(item: $editing) { StackEditor(stack: $0, store: store) }
+        .onReceive(NotificationCenter.default.publisher(for: Tour.open)) { n in if n.object as? String == "stack" { editing = store.stacks.first } else if n.object as? String == "close" { editing = nil } }
     }
 }
 
@@ -58,11 +59,11 @@ struct StackCard: View {
             } trailing: {
                 Button("Edit…") { edit(stack) }.secondaryAction()
                 if suggested {
-                    Button("Use This Stack") { store.save(stack) }.primaryAction()
+                    Button("Use This Stack") { store.save(stack) }.secondaryAction()
                 } else {
                     Button("Logs") { model.showLogs(stack.name, root: stack.root) }.secondaryAction()
                     if up > 0 { Button("Stop All") { store.stop(stack, model: model) }.secondaryAction() }
-                    if up < stack.parts.count { Button(up == 0 ? "Start" : "Start the Rest") { store.start(stack, procs: procs); refresh() }.primaryAction() }
+                    if up < stack.parts.count { Button(up == 0 ? "Start" : "Start the Rest") { store.start(stack, procs: procs); refresh() }.secondaryAction() }
                 }
             }
         }.card(up > 0 ? Theme.disk : nil, fill: true)
@@ -119,10 +120,10 @@ struct StackEditor: View {
                 GridRow { Text("Name"); Text("Folder"); Text("Command"); Text("Port"); Text("") }.font(.caption).foregroundStyle(.secondary)
                 ForEach($stack.parts.indices, id: \.self) { i in
                     GridRow {
-                        GlassField("web", text: $stack.parts[i].name).frame(width: 110)
-                        GlassField("root", text: $stack.parts[i].folder).frame(width: 110)
-                        GlassField("npm run dev", text: $stack.parts[i].command, monospaced: true).frame(minWidth: 320)
-                        TextField("none", value: $stack.parts[i].port, format: .number.grouping(.never)).glassField().frame(width: 80)
+                        TextInput("web", text: $stack.parts[i].name).frame(width: 110)
+                        TextInput("root", text: $stack.parts[i].folder).frame(width: 110)
+                        TextInput("npm run dev", text: $stack.parts[i].command, monospaced: true).frame(minWidth: 320)
+                        TextField("none", value: $stack.parts[i].port, format: .number.grouping(.never)).inputField().frame(width: 80)
                         IconButton("minus.circle", "Remove part") { stack.parts.remove(at: i) }
                     }
                 }
@@ -156,9 +157,9 @@ struct LogViewer: View {
             } else {
                 HStack {
                     if request.sources.count > 1 {
-                        GlassMenu(options: request.sources.map { Optional($0) }, selection: $source) { $0?.name ?? "" }.frame(maxWidth: 260)
+                        MenuPicker(options: request.sources.map { Optional($0) }, selection: $source) { $0?.name ?? "" }.frame(maxWidth: 260)
                     }
-                    GlassField("Filter", text: $filter).frame(maxWidth: 220)
+                    TextInput("Filter", text: $filter).frame(maxWidth: 220)
                     Toggle("Errors only", isOn: $errorsOnly).toggleStyle(.switch)
                     Toggle("Follow", isOn: $follow).toggleStyle(.switch)
                     Spacer()
@@ -181,7 +182,7 @@ struct LogViewer: View {
                 }
             }
         } footer: {
-            Button("Done") { dismiss() }.keyboardShortcut(.cancelAction).primaryAction()
+            Button("Close") { dismiss() }.keyboardShortcut(.cancelAction).secondaryAction()
         }
         .frame(width: 980, height: 640)
         .onAppear { source = request.sources.first }
@@ -233,14 +234,14 @@ struct DiagnoseSheet: View {
                                 if let k = f.key { Button("Inspect") { dismiss(); model.inspect(k) } }
                             }
                         }
-                    }
+                    }.card()
                 }
             } else {
                 ProgressView(value: progress)
             }
         } footer: {
             if findings != nil { Button("Check Again") { run() }.secondaryAction() }
-            Button("Done") { dismiss() }.keyboardShortcut(.cancelAction).primaryAction()
+            Button("Close") { dismiss() }.keyboardShortcut(.cancelAction).secondaryAction()
         }
         .frame(width: 560, height: findings == nil ? 170 : 480)
         .onAppear { run() }

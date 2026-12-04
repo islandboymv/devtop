@@ -4,6 +4,12 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Changed
+- **Liquid Glass everywhere.** Sheets are glass, Settings sits on the same backdrop as the window, the sidebar and inspector float as glass over it, and the title bar is no longer a black strip.
+- Cards are glass without colour: no coloured outlines, and nothing from the desktop wallpaper tints them.
+- Buttons, text fields, menus and the History range use the system controls, which macOS 26 draws in Liquid Glass. Each view has at most one prominent button.
+- Settings tabs all have one size, so nothing is cut off. Sheets that only show information close with Close.
+
 ## [0.5.9] – 2026-12-04
 
 ### Added

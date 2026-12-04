@@ -3,13 +3,19 @@ import SwiftUI
 
 struct SettingsView: View {
     let model: Model
+    @State private var tab = "general"
     var body: some View {
-        TabView {
-            General(model: model).tabItem { Label("General", systemImage: "gearshape") }
-            Form { ModuleList(store: model.modules) }.formStyle(.grouped).tabItem { Label("Modules", systemImage: "square.grid.2x2") }
-            Apps().tabItem { Label("Integrations", systemImage: "puzzlepiece.extension") }
-            DataTab(model: model).tabItem { Label("Data", systemImage: "cylinder") }
-        }.frame(width: 500)
+        TabView(selection: $tab) {
+            General(model: model).settingsPage().tabItem { Label("General", systemImage: "gearshape") }.tag("general")
+            Form { ModuleList(store: model.modules) }.formStyle(.grouped).settingsPage().tabItem { Label("Modules", systemImage: "square.grid.2x2") }.tag("modules")
+            Apps().settingsPage().tabItem { Label("Integrations", systemImage: "puzzlepiece.extension") }.tag("integrations")
+            DataTab(model: model).settingsPage().tabItem { Label("Data", systemImage: "cylinder") }.tag("data")
+        }
+        // One size for every tab: each tab is a grouped form that scrolls inside it, under the toolbar's system tab bar.
+        .frame(width: 560, height: 520)
+        .onReceive(NotificationCenter.default.publisher(for: Tour.open)) { n in
+            if let t = n.object as? String, t.hasPrefix("settings-") { tab = String(t.dropFirst(9)) }
+        }
     }
     struct General: View {
         let model: Model

@@ -232,6 +232,7 @@ struct DockerScreen: View {
         }
         .onAppear { store.refresh(every: 0, force: true) }
         .sheet(item: $logs) { LogSheet(container: $0, store: store) }
+        .onReceive(NotificationCenter.default.publisher(for: Tour.open)) { n in if n.object as? String == "dockerLogs" { logs = store.containers.first } else if n.object as? String == "close" { logs = nil } }
     }
     /// Running first, then by compose project (standalone last), then name, so a project's containers sit together.
     private func ordered(_ l: [Container]) -> [Container] {
@@ -289,7 +290,7 @@ struct LogSheet: View {
         } footer: {
             Button("Refresh") { Task { text = await store.logs(container) } }.secondaryAction()
             Button("Copy") { Format.copy(text ?? "") }.secondaryAction().disabled(text == nil)
-            Button("Done") { dismiss() }.keyboardShortcut(.cancelAction).primaryAction()
+            Button("Close") { dismiss() }.keyboardShortcut(.cancelAction).secondaryAction()
         }
         .frame(width: 900, height: 600).task { text = await store.logs(container) }
     }
@@ -313,11 +314,12 @@ struct HistoryScreen: View {
     var body: some View {
         Screen {
                 ScreenBar {
-                    GlassMenu(options: [History.system] + totals.map(\.project), selection: $selected) {
+                    MenuPicker(options: [History.system] + totals.map(\.project), selection: $selected) {
                         $0 == History.system ? "This Mac" : ($0 as NSString).lastPathComponent
                     }.frame(maxWidth: 300, alignment: .leading)
                 } trailing: {
-                    GlassSegments(options: Range.allCases, selection: $range) { $0.rawValue }.accessibilityLabel("Range")
+                    Picker("Range", selection: $range) { ForEach(Range.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
+                        .pickerStyle(.segmented).labelsHidden().fixedSize() // the system control, glass on macOS 26
                     Button { export() } label: { Label("Export CSV", systemImage: "square.and.arrow.up") }.secondaryAction().disabled(points.isEmpty)
                 }
                 if model.history == nil { Empty(title: "History is unavailable", icon: "chart.xyaxis.line", text: "The history file could not be opened.") }
@@ -357,7 +359,7 @@ struct HistoryScreen: View {
         Block(title: "Response time") {
           VStack(alignment: .leading, spacing: Metrics.inner) {
             CardHeader(title: "Server") {
-                GlassMenu(options: model.checks.watched, selection: $target) { ":" + $0.dropFirst(5) }
+                MenuPicker(options: model.checks.watched, selection: $target) { ":" + $0.dropFirst(5) }
                 if !ms.isEmpty { Text("median \(Int(ms[ms.count / 2])) ms · slowest \(Int(ms.last!)) ms").font(.caption).foregroundStyle(.secondary).monospacedDigit() }
                 if failed > 0 { Pill("\(failed) failed", .critical) }
             }

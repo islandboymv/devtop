@@ -122,6 +122,7 @@ struct ModuleList: View {
                         Text(m.unavailable ?? m.summary).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading) // every switch lines up on the right
             }
             .toggleStyle(.switch)
         }
@@ -135,7 +136,7 @@ struct WelcomeSheet: View {
     var body: some View {
         SheetFrame(title: "Welcome to Devtop", symbol: "sparkles",
                    subtitle: "Processes, ports, projects and the overview are always on. Choose the extras you want; the rest stay off and do no work. You can change this any time in Settings › Modules.") {
-            ScrollView { VStack(alignment: .leading, spacing: 12) { ModuleList(store: store) } }.frame(height: 420)
+            ScrollView { VStack(alignment: .leading, spacing: 14) { ModuleList(store: store) }.card() }.frame(height: 420)
         } footer: {
             Button("Start Using Devtop") { UserDefaults.standard.set(true, forKey: "welcomed"); dismiss() }.keyboardShortcut(.defaultAction).primaryAction()
         }

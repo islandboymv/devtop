@@ -171,11 +171,7 @@ struct DomainSheet: View {
     var body: some View {
         let container = model.docker.container(server)
         let list = store.on(server.port)
-        VStack(alignment: .leading, spacing: 16) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(verbatim: "Domains for :\(server.port)").font(.title3.weight(.semibold))
-                Text(container?.name ?? server.proc.project ?? server.proc.label).foregroundStyle(.secondary)
-            }
+        SheetFrame(title: "Domains for :\(server.port)", symbol: "link", subtitle: container?.name ?? server.proc.project ?? server.proc.label) {
             if list.isEmpty { Text("No local domain reaches this port yet.").foregroundStyle(.secondary) }
             else {
                 VStack(spacing: 0) {
@@ -188,15 +184,16 @@ struct DomainSheet: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Add a domain").font(.headline)
                 HStack {
-                    GlassField("shop.local", text: $name, onSubmit: add)
+                    TextInput("shop.local", text: $name, onSubmit: add)
                     Button(busy ? "Adding…" : "Add", action: add).primaryAction().disabled(!Hosts.valid(name) || busy)
                 }
                 plan(container)
             }
             if let note { Text(note).font(.caption).foregroundStyle(Color(nsColor: Theme.memory)).fixedSize(horizontal: false, vertical: true) }
-            HStack { Spacer(); Button("Done") { dismiss() }.keyboardShortcut(.cancelAction).secondaryAction() }
+        } footer: {
+            Button("Close") { dismiss() }.keyboardShortcut(.cancelAction).secondaryAction()
         }
-        .padding(24).frame(width: 540)
+        .frame(width: 540)
         .onAppear { if name.isEmpty { name = store.suggestion(server, container: container) } }
     }
 

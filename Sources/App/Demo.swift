@@ -1,6 +1,7 @@
 import AppKit
 import Engine
 import Foundation
+import ScreenCaptureKit
 
 /// Where process data comes from: the kernel, or sample data in demo mode. Used only from the model's serial sampling queue.
 protocol ProcessSource: AnyObject, Sendable {
@@ -243,7 +244,9 @@ extension Demo {
 /// or one feature's short clip: `DEVTOP_TOUR=search|processes|diagnose|agents`.
 @MainActor enum Tour {
     /// Lets a tour scene pick History's time range the way its control does.
-    static let historyRange = Notification.Name("DevtopTourHistoryRange")
+    nonisolated static let historyRange = Notification.Name("DevtopTourHistoryRange")
+    /// Opens a sheet or window a screen keeps to itself ("stack", "dockerLogs", "welcome", "settings", "settings-<tab>", "close").
+    nonisolated static let open = Notification.Name("DevtopTourOpen")
     static var on: Bool { Demo.on && ProcessInfo.processInfo.environment["DEVTOP_TOUR"] != nil }
     static var scene: String? { on ? ProcessInfo.processInfo.environment["DEVTOP_TOUR"] : nil }
     static func run(_ model: Model) {
@@ -307,6 +310,37 @@ extension Demo {
                 model.paletteSeed = "4000"; model.palette = true; await wait(2.2)
                 model.palette = false; await wait(0.5)
                 return done()
+            case "surfaces": // every sheet, panel and window, one still each into DEVTOP_SHOTS
+                let dir = ProcessInfo.processInfo.environment["DEVTOP_SHOTS"] ?? NSTemporaryDirectory()
+                func post(_ s: String) { NotificationCenter.default.post(name: Tour.open, object: s) }
+                func snap(_ name: String, _ settle: Double = 1.6) async { await wait(settle); await TourShot.save(name, dir) }
+                model.section = .overview; await snap("overview", 2.5)
+                let web = Demo.procs.first { $0.pid == 2002 }.flatMap { key($0.pid) }
+                model.show(.ports); if let web { model.select(web) }; model.inspector = true; await snap("ports-inspector")
+                if let web { model.inspect(web) }; await snap("processes-inspector")
+                model.inspector = false; model.show(.projects); await snap("projects")
+                model.section = .overview; model.paletteSeed = "4000"; model.palette = true; await snap("palette")
+                model.palette = false
+                model.domainTarget = model.digests.digest.servers.first { $0.port == 4000 }; await snap("sheet-domains")
+                model.domainTarget = nil; await wait(0.8)
+                model.diagnoseSheet = true; await snap("sheet-diagnose", 12)
+                model.diagnoseSheet = false; await wait(0.8)
+                if let p = model.live.snapshot?.procs.first(where: { $0.pid == 2002 }) { model.showLogs("shop-web :4000", proc: p, root: p.projectRoot) }; await snap("sheet-logs")
+                model.logs = nil; await wait(0.8)
+                model.section = .stacks; await wait(1.2); post("stack"); await snap("sheet-stack-editor")
+                post("close"); await wait(0.8)
+                model.section = .docker; await wait(1.2); post("dockerLogs"); await snap("sheet-docker-logs")
+                post("close"); await wait(0.8)
+                model.section = .overview; post("welcome"); await snap("sheet-welcome")
+                post("close"); await wait(0.8)
+                Delegate.current?.status.toggle(); await snap("menu-bar-panel", 2.5)
+                Delegate.current?.status.toggle(); await wait(0.8)
+                Delegate.current?.hotKey.toggle(); await snap("quick-panel")
+                Delegate.current?.hotKey.toggle(); await wait(0.8)
+                post("settings"); await wait(1.5)
+                for t in ["general", "modules", "integrations", "data"] { post("settings-" + t); await snap("settings-" + t, 1.2) }
+                NSApp.windows.first { $0.identifier?.rawValue.contains("Settings") == true || $0.title.contains("Settings") || $0.title == "General" }?.close()
+                return done()
             case "history": // switching the time range
                 model.section = .history; await wait(2.0)
                 for r in ["7d", "1h", "30d", "24h"] { NotificationCenter.default.post(name: Tour.historyRange, object: r); await wait(1.6) }
@@ -360,5 +394,40 @@ final class DemoSource: ProcessSource, @unchecked Sendable { // only touched on 
         return Detail(key: key, threads: Int(p.pid % 23) + 4, files: ["3  \(p.cwd)/package.json", "4  \(p.cwd)/storage/logs/laravel.log"].filter { _ in p.root != nil },
                       sockets: p.ports.map { "5  TCP \(p.address):\($0) listening" } + (p.root != nil ? ["6  TCP 127.0.0.1:52811 → 127.0.0.1:5432"] : []),
                       cpuHistory: ring, memoryHistory: ring.map { _ in Float(p.mem) })
+    }
+}
+
+/// Saves what the demo process shows on screen, every window it has open (sheets, popovers and panels included),
+/// cropped to them. Other apps never appear: only this process's windows are composited.
+@MainActor enum TourShot {
+    static func save(_ name: String, _ dir: String) async {
+        guard let c = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true) else { return }
+        // The status item's button (status level) is left out; it is a strip at the top of the screen.
+        let status = Int(CGWindowLevelForKey(.statusWindow)), pid = getpid()
+        let own: [SCWindow] = c.windows.filter { $0.owningApplication?.processID == pid }
+        let mine: [SCWindow] = own.filter { w in w.windowLayer != status && w.frame.width > 40 && w.frame.height > 40 }
+        // One image per display that shows any of them, cropped to the area they cover there.
+        for (i, d) in c.displays.filter({ d in mine.contains { $0.frame.intersects(d.frame) } }).enumerated() {
+            let here = mine.filter { $0.frame.intersects(d.frame) }
+            let k = NSScreen.screens.first { ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID) == d.displayID }?.backingScaleFactor ?? 2
+            let cfg = SCStreamConfiguration()
+            cfg.width = Int(d.frame.width * k); cfg.height = Int(d.frame.height * k); cfg.showsCursor = false
+            guard let full = try? await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(display: d, including: here), configuration: cfg),
+                  let img = full.cropping(to: opaque(full)) else { continue }
+            let file = i == 0 ? name : "\(name)-\(i + 1)"
+            try? NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(dir)/\(file).png"))
+        }
+        print("SHOT \(name)"); fflush(stdout)
+    }
+    /// Everything but this app's windows is transparent; the windows are where the pixels are.
+    private static func opaque(_ img: CGImage) -> CGRect {
+        let w = img.width, h = img.height
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return CGRect(x: 0, y: 0, width: w, height: h) }
+        ctx.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
+        let px = ctx.data!.bindMemory(to: UInt8.self, capacity: w * h * 4)
+        var minX = w, minY = h, maxX = 0, maxY = 0
+        for y in stride(from: 0, to: h, by: 2) { for x in stride(from: 0, to: w, by: 2) where px[(y * w + x) * 4 + 3] > 200 {
+            minX = min(minX, x); maxX = max(maxX, x); minY = min(minY, y); maxY = max(maxY, y) } }
+        return maxX > minX ? CGRect(x: minX, y: minY, width: maxX - minX + 2, height: maxY - minY + 2) : CGRect(x: 0, y: 0, width: w, height: h)
     }
 }
