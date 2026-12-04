@@ -119,14 +119,14 @@ struct StackEditor: View {
                 GridRow { Text("Name"); Text("Folder"); Text("Command"); Text("Port"); Text("") }.font(.caption).foregroundStyle(.secondary)
                 ForEach($stack.parts.indices, id: \.self) { i in
                     GridRow {
-                        TextField("web", text: $stack.parts[i].name).frame(width: 90)
-                        TextField("root", text: $stack.parts[i].folder).frame(width: 90)
-                        TextField("npm run dev", text: $stack.parts[i].command).font(.system(.body, design: .monospaced)).frame(minWidth: 320)
-                        TextField("none", value: $stack.parts[i].port, format: .number.grouping(.never)).frame(width: 64)
+                        GlassField("web", text: $stack.parts[i].name).frame(width: 110)
+                        GlassField("root", text: $stack.parts[i].folder).frame(width: 110)
+                        GlassField("npm run dev", text: $stack.parts[i].command, monospaced: true).frame(minWidth: 320)
+                        TextField("none", value: $stack.parts[i].port, format: .number.grouping(.never)).glassField().frame(width: 80)
                         IconButton("minus.circle", "Remove part") { stack.parts.remove(at: i) }
                     }
                 }
-            }.textFieldStyle(.roundedBorder)
+            }
             Button { stack.parts.append(StackPart(name: "part\(stack.parts.count + 1)", command: "")) } label: { Label("Add Part", systemImage: "plus") }.secondaryAction()
         } footer: {
             if store.stacks.contains(where: { $0.root == stack.root }) { Button("Remove Stack", role: .destructive) { store.remove(stack); dismiss() }.secondaryAction() }
@@ -156,11 +156,11 @@ struct LogViewer: View {
             } else {
                 HStack {
                     if request.sources.count > 1 {
-                        Picker("Log", selection: $source) { ForEach(request.sources) { Text($0.name).tag(Optional($0)) } }.labelsHidden().frame(maxWidth: 260)
+                        GlassMenu(options: request.sources.map { Optional($0) }, selection: $source) { $0?.name ?? "" }.frame(maxWidth: 260)
                     }
-                    TextField("Filter", text: $filter).textFieldStyle(.roundedBorder).frame(maxWidth: 220)
-                    Toggle("Errors only", isOn: $errorsOnly)
-                    Toggle("Follow", isOn: $follow)
+                    GlassField("Filter", text: $filter).frame(maxWidth: 220)
+                    Toggle("Errors only", isOn: $errorsOnly).toggleStyle(.switch)
+                    Toggle("Follow", isOn: $follow).toggleStyle(.switch)
                     Spacer()
                     let n = lines.filter { LogText.level($0[...]) == .error }.count
                     if n > 0 { Text("\(n) error line\(n == 1 ? "" : "s")").font(.caption).foregroundStyle(Color(nsColor: Theme.critical)) }
@@ -176,7 +176,7 @@ struct LogViewer: View {
                             }
                         }.padding(10)
                     }
-                    .background(Color(nsColor: Theme.background), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .well()
                     .onChange(of: lines.count) { if follow, !shown.isEmpty { proxy.scrollTo(shown.count - 1, anchor: .bottom) } }
                 }
             }

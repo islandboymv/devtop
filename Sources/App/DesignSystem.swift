@@ -4,8 +4,7 @@ import SwiftUI
 // The app's building blocks. Screens use these instead of styling things themselves,
 // so the same kind of thing always looks and behaves the same way.
 //
-// Liquid Glass (macOS 26+) is used for the navigation and control layer only: toolbar, sidebar, search,
-// floating panels and controls. Content cards stay solid so numbers remain easy to read.
+// Liquid Glass (macOS 26+) is the app's one surface: cards, controls, panels, toolbar and sidebar.
 
 enum Metrics {
     static let page: CGFloat = 20      // screen edge padding
@@ -18,19 +17,47 @@ enum Metrics {
 }
 
 // MARK: Surfaces
+//
+// One look everywhere: on macOS 26 and later every card, control and panel is Liquid Glass over a soft backdrop;
+// on 14 and 15 the same components fall back to materials. Screens never style surfaces or controls themselves;
+// they use `card()`, `primaryAction()`, `secondaryAction()`, `GlassField`, `GlassMenu` and `IconButton`.
+// The `compiler` checks let the project build with Xcode 16, whose SDK has no glass APIs.
+
+enum LiquidGlass {
+    static var available: Bool {
+        #if compiler(>=6.2)
+        if #available(macOS 26, *) { return true }
+        #endif
+        return false
+    }
+}
 
 extension View {
-    /// A content card. `tint` marks the card's state (running, warning…); `fill` stretches it to match grid neighbours.
+    /// A content card: glass on macOS 26. `tint` marks the card's state (running, warning…); `fill` stretches it to match grid neighbours.
     func card(_ tint: NSColor? = nil, fill: Bool = false) -> some View {
         padding(Metrics.cardPadding)
             .frame(maxWidth: .infinity, maxHeight: fill ? .infinity : nil, alignment: .topLeading)
-            .background(Color(nsColor: Theme.card), in: RoundedRectangle(cornerRadius: Metrics.radius, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Metrics.radius, style: .continuous)
-                .strokeBorder(tint.map { Color(nsColor: $0).opacity(0.32) } ?? Color.primary.opacity(0.08)))
+            .glassPanel(cornerRadius: Metrics.radius, tint: tint)
     }
 
-    /// A floating surface (palette, quick panel, chips): Liquid Glass on macOS 26, a material before that.
-    /// The `compiler` checks let the project build with Xcode 16, whose SDK has no glass APIs.
+    /// The glass behind a card or panel, with a faint state tint.
+    @ViewBuilder func glassPanel(cornerRadius: CGFloat, tint: NSColor? = nil) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        #if compiler(>=6.2)
+        if #available(macOS 26, *) {
+            glassEffect(.regular, in: shape)
+                .overlay(shape.strokeBorder(tint.map { Color(nsColor: $0).opacity(0.4) } ?? .clear))
+        } else { solidPanel(shape, tint) }
+        #else
+        solidPanel(shape, tint)
+        #endif
+    }
+    private func solidPanel(_ shape: RoundedRectangle, _ tint: NSColor?) -> some View {
+        background(Color(nsColor: Theme.card), in: shape)
+            .overlay(shape.strokeBorder(tint.map { Color(nsColor: $0).opacity(0.32) } ?? Color.primary.opacity(0.08)))
+    }
+
+    /// A floating surface (palette, segmented control): Liquid Glass on macOS 26, a material before that.
     @ViewBuilder func glassSurface(cornerRadius: CGFloat = 18, interactive: Bool = false) -> some View {
         #if compiler(>=6.2)
         if #available(macOS 26, *) {
@@ -40,27 +67,123 @@ extension View {
         materialSurface(cornerRadius)
         #endif
     }
-    private func materialSurface(_ r: CGFloat) -> some View {
+    fileprivate func materialSurface(_ r: CGFloat) -> some View {
         background(.regularMaterial, in: RoundedRectangle(cornerRadius: r, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: r, style: .continuous).strokeBorder(Color.primary.opacity(0.12)))
     }
 
-    /// The main action of a card or sheet. Capsule-shaped like the toolbar's glass controls,
-    /// whatever the control size (small macOS buttons are otherwise rounded rectangles).
-    @ViewBuilder func primaryAction() -> some View {
+    /// The glass capsule look for any TextField (GlassField uses it; number fields apply it directly).
+    func glassField() -> some View {
+        textFieldStyle(.plain).padding(.horizontal, 12).frame(height: 28).glassCapsule()
+    }
+
+    /// A recessed area inside a card for text that scrolls: logs, command output.
+    func well() -> some View {
+        background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    /// The main action of a card or sheet: an accent glass capsule.
+    func primaryAction() -> some View { buttonStyle(ActionStyle(kind: .primary)) }
+    /// Every other text button in a card, sheet or screen bar: a clear glass capsule of the same size.
+    func secondaryAction() -> some View { buttonStyle(ActionStyle(kind: .secondary)) }
+}
+
+/// The one shape for text buttons: a capsule of fixed height at every control size, so a row of actions always lines up.
+struct ActionStyle: ButtonStyle {
+    enum Kind { case primary, secondary }
+    let kind: Kind
+    func makeBody(configuration: Configuration) -> some View { ActionLabel(configuration: configuration, kind: kind) }
+    private struct ActionLabel: View {
+        let configuration: Configuration, kind: Kind
+        @Environment(\.isEnabled) private var enabled
+        @Environment(\.controlSize) private var size
+        var body: some View {
+            let small = size == .small || size == .mini
+            configuration.label
+                .font(small ? .callout.weight(.medium) : .body.weight(.medium))
+                .lineLimit(1)
+                .foregroundStyle(kind == .primary ? Color.white : Color.primary)
+                .padding(.horizontal, small ? 11 : 14)
+                .frame(height: small ? 24 : 30)
+                .glassCapsule(prominent: kind == .primary, pressed: configuration.isPressed)
+                .contentShape(Capsule())
+                .opacity(enabled ? 1 : 0.45)
+                .scaleEffect(configuration.isPressed ? 0.97 : 1)
+                .animation(.snappy(duration: 0.15), value: configuration.isPressed)
+        }
+    }
+}
+
+extension View {
+    /// Puts the view in a glass capsule, accent-tinted for the main action. The glass is applied to the view itself
+    /// (not drawn behind it), so inside a GlassEffectContainer its label stays above the glass.
+    @ViewBuilder func glassCapsule(prominent: Bool = false, pressed: Bool = false) -> some View {
         #if compiler(>=6.2)
-        if #available(macOS 26, *) { buttonStyle(.glassProminent).buttonBorderShape(.capsule) } else { buttonStyle(.borderedProminent).buttonBorderShape(.capsule) }
+        if #available(macOS 26, *) {
+            glassEffect(prominent ? .regular.tint(.accentColor).interactive() : .regular.interactive(), in: Capsule())
+        } else { capsuleFallback(prominent, pressed) }
         #else
-        buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+        capsuleFallback(prominent, pressed)
         #endif
     }
-    /// Every other text button in a card or sheet.
-    @ViewBuilder func secondaryAction() -> some View {
-        #if compiler(>=6.2)
-        if #available(macOS 26, *) { buttonStyle(.glass).buttonBorderShape(.capsule) } else { buttonStyle(.bordered).buttonBorderShape(.capsule) }
-        #else
-        buttonStyle(.bordered).buttonBorderShape(.capsule)
-        #endif
+    fileprivate func capsuleFallback(_ prominent: Bool, _ pressed: Bool) -> some View {
+        background(prominent ? AnyShapeStyle(Color.accentColor.opacity(pressed ? 0.8 : 1)) : AnyShapeStyle(.regularMaterial), in: Capsule())
+            .overlay(Capsule().strokeBorder(Color.primary.opacity(prominent ? 0 : 0.12)))
+    }
+}
+
+/// The one text field: a glass capsule like the toolbar's search.
+struct GlassField: View {
+    let prompt: String
+    @Binding var text: String
+    var monospaced = false
+    var onSubmit: () -> Void = {}
+    init(_ prompt: String, text: Binding<String>, monospaced: Bool = false, onSubmit: @escaping () -> Void = {}) {
+        self.prompt = prompt; _text = text; self.monospaced = monospaced; self.onSubmit = onSubmit
+    }
+    var body: some View {
+        TextField(prompt, text: $text)
+            .font(monospaced ? .body.monospaced() : .body)
+            .onSubmit(onSubmit)
+            .glassField()
+    }
+}
+
+/// The one menu picker: the current choice in a glass capsule, with the choices in a menu.
+struct GlassMenu<T: Hashable>: View {
+    let options: [T]
+    @Binding var selection: T
+    var label: (T) -> String
+    var body: some View {
+        Menu {
+            Picker("", selection: $selection) { ForEach(options, id: \.self) { Text(label($0)).tag($0) } }
+                .pickerStyle(.inline).labelsHidden()
+        } label: {
+            HStack(spacing: 6) {
+                Text(label(selection)).lineLimit(1)
+                Image(systemName: "chevron.up.chevron.down").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+            }
+            .font(.callout.weight(.medium))
+        }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        .padding(.horizontal, 12).frame(height: 28)
+        .glassCapsule()
+    }
+}
+
+/// A soft wash of the app's colours behind every screen, so glass has something to refract.
+struct Backdrop: View {
+    @Environment(\.colorScheme) private var scheme
+    var body: some View {
+        let o = scheme == .dark ? 0.16 : 0.10
+        ZStack {
+            Color(nsColor: Theme.background)
+            RadialGradient(colors: [Color(nsColor: Theme.cpu).opacity(o), .clear], center: UnitPoint(x: 0.12, y: 0.05), startRadius: 0, endRadius: 620)
+            RadialGradient(colors: [Color(nsColor: Theme.network).opacity(o), .clear], center: UnitPoint(x: 0.95, y: 0.35), startRadius: 0, endRadius: 560)
+            RadialGradient(colors: [Color(nsColor: Theme.cpu2).opacity(o * 0.7), .clear], center: UnitPoint(x: 0.4, y: 1.0), startRadius: 0, endRadius: 620)
+        }
+        .ignoresSafeArea()
+        .accessibilityHidden(true)
     }
 }
 
@@ -97,11 +220,26 @@ struct Screen<Content: View>: View {
     @ViewBuilder var content: Content
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: Metrics.section) { content }
-                .padding(Metrics.page)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            GlassGroup {
+                VStack(alignment: .leading, spacing: Metrics.section) { content }
+                    .padding(Metrics.page)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
         .defaultScrollAnchor(Tour.scene == "sessions" ? .bottom : nil) // the tour's session-chart scene starts at the bottom
+    }
+}
+
+/// Puts the glass on a screen in one container: it renders faster, and cards side by side refract the same backdrop.
+/// Spacing 0 keeps cards separate; they never melt into each other.
+struct GlassGroup<Content: View>: View {
+    @ViewBuilder var content: Content
+    var body: some View {
+        #if compiler(>=6.2)
+        if #available(macOS 26, *) { GlassEffectContainer(spacing: 0) { content } } else { content }
+        #else
+        content
+        #endif
     }
 }
 

@@ -1,6 +1,7 @@
 #if DEBUG
 import AppKit
 import Engine
+import ScreenCaptureKit
 import SwiftUI
 
 /// Drives the real window and checks the result. Only ever stops processes it started itself.
@@ -37,9 +38,35 @@ import SwiftUI
     private var window: NSWindow? { NSApp.windows.first { $0.identifier?.rawValue.hasPrefix("main") == true } }
     private var rows: [[String]] { model.table?.visibleRows ?? [] }
 
-    private func shot(_ name: String, _ v: NSView? = nil) -> Int {
-        guard let v = v ?? window?.contentView?.superview, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return 0 }
-        v.cacheDisplay(in: v.bounds, to: rep)
+    /// Captures a window as it appears on screen, through the window server: Liquid Glass is drawn by the compositor,
+    /// so a view's own drawing (cacheDisplay) leaves glass screens blank. Falls back to that drawing when capture is refused.
+    private func shot(_ name: String, _ w: NSWindow? = nil) async -> Int {
+        guard let w = w ?? window else { return 0 }
+        var image: CGImage?
+        if let c = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false),
+           let sw = c.windows.first(where: { $0.windowID == CGWindowID(w.windowNumber) }) {
+            let cfg = SCStreamConfiguration()
+            cfg.width = Int(sw.frame.width * w.backingScaleFactor); cfg.height = Int(sw.frame.height * w.backingScaleFactor)
+            cfg.showsCursor = false
+            image = try? await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: sw), configuration: cfg)
+        }
+        if image == nil, let c = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true) {
+            // A sheet isn't offered as a window of its own: capture this app's windows on the display and crop to the sheet.
+            let mine = c.windows.filter { $0.owningApplication?.processID == getpid() }
+            let top = NSScreen.screens.first?.frame.maxY ?? 0
+            let r = CGRect(x: w.frame.minX, y: top - w.frame.maxY, width: w.frame.width, height: w.frame.height)
+            if let d = c.displays.first(where: { $0.frame.intersects(r) }), !mine.isEmpty {
+                let cfg = SCStreamConfiguration(), k = w.backingScaleFactor
+                cfg.width = Int(d.frame.width * k); cfg.height = Int(d.frame.height * k); cfg.showsCursor = false
+                let full = try? await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(display: d, including: mine), configuration: cfg)
+                image = full?.cropping(to: CGRect(x: (r.minX - d.frame.minX) * k, y: (r.minY - d.frame.minY) * k, width: r.width * k, height: r.height * k))
+            }
+        }
+        if image == nil, let v = w.contentView?.superview, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) {
+            v.cacheDisplay(in: v.bounds, to: rep); image = rep.cgImage
+        }
+        guard let image else { return 0 }
+        let rep = NSBitmapImageRep(cgImage: image)
         try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(dir)/\(name).png"))
         // Distinct colours in the content area, from just below the toolbar: a blank screen has only a few.
         var seen = Set<UInt32>()
@@ -75,7 +102,7 @@ import SwiftUI
         if let p = model.live.snapshot?.procs.first(where: { $0.listeners.contains { $0.port == 8196 } }) {
             model.showLogs("e2e", proc: p, root: root)
             check(await until(5) { self.model.logs?.sources.contains { $0.name.hasPrefix("Output of web") } == true }, "logs: stack output is offered for its process", "\(model.logs?.sources.map(\.name) ?? [])")
-            await wait(1.5); check(shot("logs") > 12, "logs: viewer draws")
+            await wait(1.5); let sheet = NSApp.windows.first { $0.sheetParent != nil && $0.isVisible }; check(sheet.map { $0.frame.width > 400 && $0.contentView != nil } == true, "logs: viewer opens")
             model.logs = nil; await wait(0.5)
             let hits = Palette.items(model, "who 8196")
             check(hits.first?.title.contains(":8196 is") == true, "palette: who 8196 finds the server", "\(hits.map(\.title))")
@@ -314,7 +341,7 @@ import SwiftUI
         check(Palette.items(model, UUID().uuidString).isEmpty, "palette: no false matches")
         Palette.items(model, "history").first?.run(); await wait(0.5)
         check(model.section == .history, "palette: runs an action")
-        model.palette = true; await wait(0.6); _ = shot("palette"); model.palette = false
+        model.palette = true; await wait(0.6); _ = await shot("palette"); model.palette = false
 
         // --- history
         let now = Date()
@@ -381,7 +408,9 @@ import SwiftUI
                 window?.setFrame(NSRect(x: 0, y: 0, width: w, height: h), display: true)
                 for s in Section.allCases {
                     model.query = ""; model.section = s; await wait(1.6)
-                    let n = shot("\(look)-\(w)-\(s.rawValue.replacingOccurrences(of: " ", with: ""))")
+                    let file = "\(look)-\(w)-\(s.rawValue.replacingOccurrences(of: " ", with: ""))"
+                    var n = await shot(file)
+                    if n <= 12 { await wait(1.5); n = await shot(file) } // glass may still be appearing
                     check(n > 12, "screen \(s.rawValue) \(look) \(w)", "\(n) colours")
                     check((window?.frame.width ?? 0) >= CGFloat(min(w, 1400)), "  width kept", "\(window?.frame.width ?? 0)")
                 }

@@ -188,7 +188,7 @@ struct DomainSheet: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Add a domain").font(.headline)
                 HStack {
-                    TextField("shop.local", text: $name).textFieldStyle(.roundedBorder).onSubmit(add)
+                    GlassField("shop.local", text: $name, onSubmit: add)
                     Button(busy ? "Adding…" : "Add", action: add).primaryAction().disabled(!Hosts.valid(name) || busy)
                 }
                 plan(container)
@@ -234,7 +234,7 @@ struct DomainSheet: View {
             caption(hosts + "\(proxy) runs in Docker and routes by labels, which can't change on a running container. Add these\(snippet.hasPrefix("http:") ? " to Traefik's dynamic config file" : " to the compose file"), then run docker compose up -d:")
             Text(snippet).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(10)
-                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .well()
             HStack {
                 Button("Copy") { Format.copy(snippet) }.secondaryAction().controlSize(.small)
                 if let file { Button("Open compose file") { NSWorkspace.shared.open(URL(fileURLWithPath: file)) }.secondaryAction().controlSize(.small) }

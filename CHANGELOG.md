@@ -4,6 +4,12 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+- After an update, Overview says once which version you now have, with links to what's new and to star the project.
+
+### Changed
+- **One Liquid Glass design throughout (macOS 26 and later).** Cards, buttons, text fields and menus are glass over a soft colour backdrop, and every screen uses the same components: one capsule shape and height for all text buttons, one text field, one menu picker and switches for on/off settings. macOS 14 and 15 get the same layout with materials.
+
 ## [0.5.8] – 2026-12-03
 
 ### Added

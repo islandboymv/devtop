@@ -86,7 +86,7 @@ struct RootView: View {
                     else { Inspector(model: model, store: model.details) }
                 }.inspectorColumnWidth(min: 260, ideal: 300, max: 420)
             }
-            .background(Color(nsColor: Theme.background))
+            .background { Backdrop() }
             .navigationTitle(model.section.rawValue)
             // Native toolbar search field, Liquid Glass on macOS 26.
             .searchable(text: $model.query, placement: .toolbar, prompt: "Search  port:3000  project:name  cpu>20")
@@ -545,7 +545,7 @@ struct Inspector: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                     if let copy { IconButton("doc.on.doc", "Copy \(t.lowercased())") { Format.copy(copy) } }
                 }
-                .padding(8).background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .padding(10).well()
             }
         }
     }

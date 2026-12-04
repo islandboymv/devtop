@@ -285,7 +285,7 @@ struct LogSheet: View {
         SheetFrame(title: container.name, symbol: "text.alignleft", subtitle: "Last 200 lines from Docker") {
             ScrollView {
                 Text((text ?? "Loading…").isEmpty ? "No log output." : text ?? "Loading…").font(.system(.caption, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(10)
-            }.defaultScrollAnchor(.bottom).background(Color(nsColor: Theme.background), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }.defaultScrollAnchor(.bottom).well()
         } footer: {
             Button("Refresh") { Task { text = await store.logs(container) } }.secondaryAction()
             Button("Copy") { Format.copy(text ?? "") }.secondaryAction().disabled(text == nil)
@@ -313,10 +313,9 @@ struct HistoryScreen: View {
     var body: some View {
         Screen {
                 ScreenBar {
-                    Picker("Show", selection: $selected) {
-                        Text("This Mac").tag(History.system)
-                        ForEach(totals) { Text(($0.project as NSString).lastPathComponent).tag($0.project) }
-                    }.frame(maxWidth: 300)
+                    GlassMenu(options: [History.system] + totals.map(\.project), selection: $selected) {
+                        $0 == History.system ? "This Mac" : ($0 as NSString).lastPathComponent
+                    }.frame(maxWidth: 300, alignment: .leading)
                 } trailing: {
                     GlassSegments(options: Range.allCases, selection: $range) { $0.rawValue }.accessibilityLabel("Range")
                     Button { export() } label: { Label("Export CSV", systemImage: "square.and.arrow.up") }.secondaryAction().disabled(points.isEmpty)
@@ -358,8 +357,7 @@ struct HistoryScreen: View {
         Block(title: "Response time") {
           VStack(alignment: .leading, spacing: Metrics.inner) {
             CardHeader(title: "Server") {
-                Picker("Server", selection: $target) { ForEach(model.checks.watched, id: \.self) { Text(":" + $0.dropFirst(5)).tag($0) } }.labelsHidden().frame(width: 110)
-                Spacer()
+                GlassMenu(options: model.checks.watched, selection: $target) { ":" + $0.dropFirst(5) }
                 if !ms.isEmpty { Text("median \(Int(ms[ms.count / 2])) ms · slowest \(Int(ms.last!)) ms").font(.caption).foregroundStyle(.secondary).monospacedDigit() }
                 if failed > 0 { Pill("\(failed) failed", .critical) }
             }

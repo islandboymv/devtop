@@ -457,7 +457,7 @@ struct LoadedModelsBlock: View {
                                 }
                                 Spacer(minLength: 4)
                                 Text(Format.memory(m.bytes)).monospacedDigit().foregroundStyle(.secondary)
-                                IconButton("eject", "Unload \(m.name) to free its memory") { unload(m) }.buttonStyle(.borderless).disabled(busy.contains(m.id))
+                                IconButton("eject", "Unload \(m.name) to free its memory") { unload(m) }.disabled(busy.contains(m.id))
                             }.font(.callout)
                         }
                         if let problem { Text(problem).font(.caption).foregroundStyle(Color(nsColor: Theme.critical)) }

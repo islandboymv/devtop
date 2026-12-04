@@ -299,6 +299,14 @@ extension Demo {
                 model.domainTarget = nil; await wait(0.6)
                 model.show(.ports); await wait(2.5)
                 return done()
+            case "screens": // every screen for a still each (2.2 s apart), then the Domains sheet and the palette
+                for sec in Section.allCases { model.section = sec; await wait(2.2) }
+                model.section = .overview; await wait(1.0)
+                model.domainTarget = model.digests.digest.servers.first { $0.port == 4000 }; await wait(2.2)
+                model.domainTarget = nil; await wait(0.8)
+                model.paletteSeed = "4000"; model.palette = true; await wait(2.2)
+                model.palette = false; await wait(0.5)
+                return done()
             case "history": // switching the time range
                 model.section = .history; await wait(2.0)
                 for r in ["7d", "1h", "30d", "24h"] { NotificationCenter.default.post(name: Tour.historyRange, object: r); await wait(1.6) }
