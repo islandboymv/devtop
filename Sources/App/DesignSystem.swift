@@ -226,7 +226,19 @@ struct Screen<Content: View>: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
+        .softTopEdge()
         .defaultScrollAnchor(Tour.scene == "sessions" ? .bottom : nil) // the tour's session-chart scene starts at the bottom
+    }
+}
+
+extension View {
+    /// Content scrolling under the toolbar fades softly instead of meeting a hard edge (macOS 26).
+    @ViewBuilder func softTopEdge() -> some View {
+        #if compiler(>=6.2)
+        if #available(macOS 26, *) { scrollEdgeEffectStyle(.soft, for: .top) } else { self }
+        #else
+        self
+        #endif
     }
 }
 

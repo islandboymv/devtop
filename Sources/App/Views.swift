@@ -87,6 +87,7 @@ struct RootView: View {
                 }.inspectorColumnWidth(min: 260, ideal: 300, max: 420)
             }
             .background { Backdrop() }
+            .toolbarBackground(.hidden, for: .windowToolbar) // the backdrop runs up behind the glass toolbar
             .navigationTitle(model.section.rawValue)
             // Native toolbar search field, Liquid Glass on macOS 26.
             .searchable(text: $model.query, placement: .toolbar, prompt: "Search  port:3000  project:name  cpu>20")
