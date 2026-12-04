@@ -114,12 +114,15 @@ final class CoreBarsView: NSView {
 struct MemoryBar: View {
     let parts: [(String, UInt64, NSColor)]
     var body: some View {
-        let total = max(1, parts.reduce(0) { $0 + $1.1 })
+        let total = Double(max(1, parts.reduce(0) { $0 + $1.1 }))
+        let gaps = CGFloat(2 * (parts.count - 1))
         GeometryReader { g in
+            let room: CGFloat = max(0, g.size.width - gaps)
             HStack(spacing: 2) {
                 ForEach(parts, id: \.0) { p in
+                    let share = CGFloat(Double(p.1) / total)
                     RoundedRectangle(cornerRadius: 2.5).fill(Color(nsColor: p.2))
-                        .frame(width: max(0, (g.size.width - 2 * CGFloat(parts.count - 1)) * CGFloat(Double(p.1) / Double(total))))
+                        .frame(width: room * share)
                         .help("\(p.0): \(Format.memory(p.1))")
                 }
             }

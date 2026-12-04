@@ -26,8 +26,11 @@ import Engine
         guard !busy, force || -last.timeIntervalSinceNow >= s else { return }
         busy = true; last = Date()
         let caddy = procs.contains { $0.name.lowercased() == "caddy" && $0.listeners.contains { $0.port == 2019 } }
-        let traefik = Set(procs.filter { $0.name.lowercased() == "traefik" }.flatMap { $0.listeners.map(\.port) }.filter { ![80, 443].contains($0) }
-            + containers.filter { $0.running && $0.image.lowercased().contains("traefik") }.compactMap { $0.published[8080] })
+        let native: [UInt16] = procs.filter { $0.name.lowercased() == "traefik" }
+            .flatMap { $0.listeners.map(\.port) }.filter { $0 != 80 && $0 != 443 }
+        let docked: [UInt16] = containers.filter { $0.running && $0.image.lowercased().contains("traefik") }
+            .compactMap { $0.published[8080] }
+        let traefik = Set(native + docked)
         Task {
             let (text, files) = await Task.detached {
                 let text = (try? String(contentsOfFile: Hosts.path, encoding: .utf8)) ?? ""
@@ -149,7 +152,9 @@ import Engine
         let base = (container?.name ?? server.proc.project ?? server.proc.name).lowercased()
             .map { $0.isLetter || $0.isNumber ? $0 : "-" }.reduce(into: "") { $0.append($1) }.trimmingCharacters(in: CharacterSet(charactersIn: "-"))
         let tlds = Hosts.local(hostsText).keys.compactMap { $0.split(separator: ".").last.map(String.init) }
-        let tld = Dictionary(tlds.map { ($0, 1) }, uniquingKeysWith: +).max { $0.value < $1.value }?.key ?? "localhost"
+        var counts: [String: Int] = [:]
+        for t in tlds { counts[t, default: 0] += 1 }
+        let tld = counts.max { $0.value < $1.value }?.key ?? "localhost"
         return (base.isEmpty ? "app" : base) + "." + tld
     }
 }
