@@ -12,6 +12,7 @@ VERSION="$(cat VERSION)"
 BUILD="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
 swift build -c release $ARCH --product DevtopApp
 swift build -c release $ARCH --product devtop
+swift build -c release $ARCH --product DevtopWidgets
 BIN="$(swift build -c release $ARCH --show-bin-path)"
 APP="dist/Devtop.app"
 rm -rf "$APP"
@@ -23,7 +24,26 @@ cp "$BIN/DevtopApp" "$APP/Contents/MacOS/Devtop"
 # Sparkle (software updates). Keeps its own signature from the Sparkle project.
 ditto "$BIN/Sparkle.framework" "$APP/Contents/Frameworks/Sparkle.framework"
 install_name_tool -add_rpath "@executable_path/../Frameworks" "$APP/Contents/MacOS/Devtop" 2>/dev/null || true
-scripts/stamp-sdk.sh "$APP/Contents/MacOS/Devtop" "$APP/Contents/Helpers/devtop"
+# The widget extension (Devtop, Servers, Projects): sandboxed, reading only the summary the app writes for it.
+X="$APP/Contents/PlugIns/DevtopWidgets.appex"
+mkdir -p "$X/Contents/MacOS"
+cp "$BIN/DevtopWidgets" "$X/Contents/MacOS/DevtopWidgets"
+cat > "$X/Contents/Info.plist" <<P
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>DevtopWidgets</string>
+<key>CFBundleIdentifier</key><string>io.github.islandboymv.devtop.widgets</string>
+<key>CFBundleName</key><string>DevtopWidgets</string>
+<key>CFBundleDisplayName</key><string>Devtop</string>
+<key>CFBundlePackageType</key><string>XPC!</string>
+<key>CFBundleShortVersionString</key><string>$VERSION</string>
+<key>CFBundleVersion</key><string>$BUILD</string>
+<key>LSMinimumSystemVersion</key><string>14.0</string>
+<key>NSExtension</key><dict><key>NSExtensionPointIdentifier</key><string>com.apple.widgetkit-extension</string></dict>
+</dict></plist>
+P
+scripts/stamp-sdk.sh "$APP/Contents/MacOS/Devtop" "$APP/Contents/Helpers/devtop" "$X/Contents/MacOS/DevtopWidgets"
 cat > "$APP/Contents/Info.plist" <<P
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -37,6 +57,7 @@ cat > "$APP/Contents/Info.plist" <<P
 <key>CFBundleShortVersionString</key><string>$VERSION</string>
 <key>CFBundleVersion</key><string>$BUILD</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
+<key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>Devtop</string><key>CFBundleURLSchemes</key><array><string>devtop</string></array></dict></array>
 <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
 <key>NSHumanReadableCopyright</key><string>© 2026 Mifzaal Abdul Bari (islandboymv) · MIT licence</string>
 <key>NSHighResolutionCapable</key><true/>
@@ -49,6 +70,7 @@ P
 ID="${SIGN_IDENTITY:--}"
 if [ "$ID" = "-" ]; then
   codesign --force --sign - "$APP/Contents/Helpers/devtop"
+  codesign --force --sign - --entitlements Resources/Widgets.entitlements "$X"
   codesign --force --sign - "$APP"
 else
   # Sparkle's helpers are signed inside out with the same identity, as Sparkle's documentation describes.
@@ -60,6 +82,7 @@ else
   $SIGN "$ID" "$SP/Updater.app"
   $SIGN "$ID" "$APP/Contents/Frameworks/Sparkle.framework"
   $SIGN "$ID" "$APP/Contents/Helpers/devtop"
+  $SIGN "$ID" --entitlements Resources/Widgets.entitlements "$X"
   $SIGN "$ID" "$APP"
   codesign --verify --deep --strict "$APP"
 fi

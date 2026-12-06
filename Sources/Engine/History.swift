@@ -1,7 +1,10 @@
 import Foundation
 import SQLite3
 
-public struct HistoryPoint: Sendable, Equatable { public let time: Date, cpu: Double, memory: Double }
+public struct HistoryPoint: Sendable, Equatable {
+    public let time: Date, cpu: Double, memory: Double
+    public init(time: Date, cpu: Double, memory: Double) { self.time = time; self.cpu = cpu; self.memory = memory }
+}
 
 /// One row a minute for each project (and one for the whole Mac), kept 30 days in a private local file.
 public final class History: @unchecked Sendable {
@@ -73,7 +76,10 @@ public final class History: @unchecked Sendable {
         return out
     }
 
-    public struct Total: Sendable, Identifiable { public let project: String, averageCPU: Double, peakMemory: Double, minutes: Int; public var id: String { project } }
+    public struct Total: Sendable, Identifiable {
+        public let project: String, averageCPU: Double, peakMemory: Double, minutes: Int; public var id: String { project }
+        public init(project: String, averageCPU: Double, peakMemory: Double, minutes: Int) { self.project = project; self.averageCPU = averageCPU; self.peakMemory = peakMemory; self.minutes = minutes }
+    }
     public func totals(since: Date) -> [Total] {
         lock.lock(); defer { lock.unlock() }
         var st: OpaquePointer?, out: [Total] = []

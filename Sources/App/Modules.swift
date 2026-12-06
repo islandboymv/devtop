@@ -3,7 +3,7 @@ import Engine
 import SwiftUI
 
 /// Optional parts of Devtop. A module that is off has no screen, no menu entries and does no background work.
-/// Processes, ports, projects, the overview and Diagnose are always on.
+/// Overview, Projects, Servers, Processes and Diagnose are always on.
 enum Module: String, CaseIterable, Identifiable {
     case stacks, registry, agents, docker, databases, brew, herd, models, network, history, alerts, storage, git
     var id: String { rawValue }
@@ -27,21 +27,46 @@ enum Module: String, CaseIterable, Identifiable {
     }
     var summary: String {
         switch self {
-        case .stacks: "Start and stop everything a project needs with one click, with output saved to log files."
-        case .registry: "Reads a PORTS.md that says which project owns which port, warns about clashes and shows a live board."
+        case .stacks: "Start and stop everything a project needs with one click, from its card on Projects, with output saved to log files."
+        case .registry: "Reads a PORTS.md that says which project owns which port, warns about clashes, and checks it against what is running on Servers."
         case .agents: "Terminal coding agents such as Codex, Gemini CLI and Aider: what each session started, a timeline, and anything left running."
-        case .docker: "Containers by compose project, with usage, logs, start, stop and restart."
-        case .databases: "PostgreSQL, MySQL and Redis servers, their sizes and which projects use them. Starts and stops DBngin servers."
-        case .brew: "Services started with brew services, such as PostgreSQL, Redis and nginx, with start, stop, restart and logs. Runs brew only while the screen is open."
+        case .docker: "Containers on Servers, by compose project, with usage, logs, start, stop and restart."
+        case .databases: "Database servers on Services, from DBngin, Homebrew or started by hand: their sizes, which projects use them, start and stop."
+        case .brew: "Services started with brew services, such as PostgreSQL, Redis and nginx, on Services with start, stop, restart and logs. Runs brew only while Services is open."
         case .models: "Models Ollama has loaded and the memory each holds, with a button to unload one. Asks Ollama only while it runs and Overview is open."
-        case .herd: "Sites served by Laravel Herd, with HTTPS, PHP version and logs."
-        case .network: "Traffic per process and who each process talks to. Runs nettop only while the screen is open."
+        case .herd: "Sites served by Laravel Herd, on Servers, with HTTPS, PHP version and logs."
+        case .network: "Traffic per process and who each process talks to. Runs nettop only while Network is open."
         case .history: "CPU and memory per project for 30 days, build and test times, and response times for servers you watch."
         case .alerts: "Notices processes stuck at high CPU or with memory that keeps climbing."
         case .storage: "What developer caches and build folders use, and what is safe to clean."
         case .git: "Branch and changed files for each project, refreshed every 20 seconds while visible."
         }
     }
+    /// One line for the list; the full summary is the row's tooltip.
+    var short: String {
+        switch self {
+        case .stacks: "Start a project's whole stack in one click"
+        case .registry: "Check ports against your PORTS.md"
+        case .agents: "Sessions, timeline and anything left running"
+        case .git: "Branch and changed files on each project"
+        case .docker: "Containers by compose project"
+        case .herd: "Herd sites with HTTPS and PHP version"
+        case .databases: "Database servers, sizes and who uses them"
+        case .brew: "brew services: start, stop and logs"
+        case .models: "Loaded Ollama models and their memory"
+        case .network: "Traffic per process and who it talks to"
+        case .history: "30 days of usage, build and test times"
+        case .storage: "Developer caches and what is safe to clean"
+        case .alerts: "Runaway CPU and memory that keeps climbing"
+        }
+    }
+    /// Groups in the module list, in the sidebar's order.
+    static let groups: [(String, [Module])] = [
+        ("Work", [.stacks, .agents, .git, .registry]),
+        ("Running", [.docker, .herd, .databases, .brew, .models]),
+        ("This Mac", [.network, .history, .storage, .alerts]),
+    ]
+
     var symbol: String {
         switch self {
         case .stacks: "play.rectangle.on.rectangle"
@@ -113,18 +138,28 @@ enum Module: String, CaseIterable, Identifiable {
 struct ModuleList: View {
     @ObservedObject var store: ModuleStore
     var body: some View {
-        ForEach(Module.allCases) { m in
-            Toggle(isOn: store.binding(m)) {
-                HStack(alignment: .top, spacing: 10) {
-                    Image(systemName: m.symbol).foregroundStyle(Color.accentColor).frame(width: Metrics.icon)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(m.title)
-                        Text(m.unavailable ?? m.summary).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        ForEach(Module.groups, id: \.0) { group in
+            SwiftUI.Section(group.0) {
+                ForEach(group.1) { m in
+                    HStack(spacing: 10) {
+                        Image(systemName: m.symbol).font(.system(size: 13, weight: .medium)).foregroundStyle(.white)
+                            .frame(width: 26, height: 26)
+                            .background(Color.accentColor.gradient, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                            .opacity(m.unavailable == nil ? 1 : 0.5)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(m.title)
+                            if let why = m.unavailable {
+                                Label(why, systemImage: "exclamationmark.circle").font(.caption).foregroundStyle(Color(nsColor: Tone.warning.color)).lineLimit(1)
+                            } else {
+                                Text(m.short).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                        }
+                        Spacer(minLength: 12)
+                        Toggle(m.title, isOn: store.binding(m)).toggleStyle(.switch).labelsHidden()   // centred beside both lines
                     }
+                    .help(m.summary)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading) // every switch lines up on the right
             }
-            .toggleStyle(.switch)
         }
     }
 }
@@ -135,8 +170,8 @@ struct WelcomeSheet: View {
     @Environment(\.dismiss) private var dismiss
     var body: some View {
         SheetFrame(title: "Welcome to Devtop", symbol: "sparkles",
-                   subtitle: "Processes, ports, projects and the overview are always on. Choose the extras you want; the rest stay off and do no work. You can change this any time in Settings › Modules.") {
-            ScrollView { VStack(alignment: .leading, spacing: 14) { ModuleList(store: store) }.card() }.frame(height: 420)
+                   subtitle: "Overview, Projects, Servers and Processes are always on. Choose the extras you want; the rest stay off and do no work. You can change this any time in Settings › Modules.") {
+            Form { ModuleList(store: store) }.formStyle(.grouped).scrollContentBackground(.hidden).frame(height: 420)
         } footer: {
             Button("Start Using Devtop") { UserDefaults.standard.set(true, forKey: "welcomed"); dismiss() }.keyboardShortcut(.defaultAction).primaryAction()
         }

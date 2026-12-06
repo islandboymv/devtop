@@ -24,6 +24,7 @@ All under `~/Library/Application Support/Devtop` and `~/Library/Logs/Devtop`, re
 - `agents.json`: coding-agent session timelines (process names and ports, never conversations). Kept 7 days.
 - `stacks.json`, `running.json`: your saved stacks and what Devtop started.
 - Logs of stack parts you start.
+- `widget.json` and `widget-icons/`: the small summary the desktop widgets show (CPU, memory, disk and network figures; your running servers, projects, coding agents and alerts by name and port; framework logos). Rewritten every few seconds while Devtop runs. The widgets can only read this folder; they have no network access.
 
 ## Network access
 

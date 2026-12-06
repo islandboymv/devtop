@@ -18,14 +18,14 @@ func scaled(_ path: String, width: Int) -> CGImage {
     return CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary)!
 }
 
-// GIF for the README: 880 px wide, every frame with its real duration.
+// GIF for the README: 800 px wide (under the 10 MB GitHub shows inline), every frame with its real duration.
 if scene == nil {
 let gifURL = URL(fileURLWithPath: "docs/images/demo.gif")
 let gif = CGImageDestinationCreateWithURL(gifURL as CFURL, UTType.gif.identifier as CFString, n, nil)!
 CGImageDestinationSetProperties(gif, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFLoopCount: 0]] as CFDictionary)
 for i in 0..<n {
     let d = i + 1 < n ? times[i + 1] - times[i] : 2.0
-    CGImageDestinationAddImage(gif, scaled(dir + "/" + files[i], width: 880), [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: d]] as CFDictionary)
+    CGImageDestinationAddImage(gif, scaled(dir + "/" + files[i], width: 800), [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: d]] as CFDictionary)
 }
 CGImageDestinationFinalize(gif)
 }

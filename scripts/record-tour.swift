@@ -15,7 +15,8 @@ try! FileManager.default.createDirectory(atPath: out, withIntermediateDirectorie
 
 // Launch Devtop on sample data with the scripted tour.
 let app = Process()
-app.executableURL = URL(fileURLWithPath: "dist/Devtop.app/Contents/MacOS/Devtop")
+// DEVTOP_APP picks another build, for example "dist/Devtop Dev.app" from scripts/demo.sh.
+app.executableURL = URL(fileURLWithPath: (ProcessInfo.processInfo.environment["DEVTOP_APP"] ?? "dist/Devtop.app") + "/Contents/MacOS/Devtop")
 var env = ProcessInfo.processInfo.environment
 let scene = CommandLine.arguments.count > 2 ? CommandLine.arguments[2] : nil
 env["DEVTOP_DEMO"] = "1"; env["DEVTOP_TOUR"] = scene ?? "1"

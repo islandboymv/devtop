@@ -142,3 +142,19 @@ STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING
 IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 POSSIBILITY OF SUCH DAMAGE.
 ```
+
+## Simple Icons
+
+Devtop shows brand logos for the servers and tools it recognises (Sources/App/Logos.swift), taken from
+[Simple Icons](https://simpleicons.org) 16.39.0, released under
+[CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/). Six of the marks carry their own licences:
+
+- The Angular logo: CC BY 4.0, © Google LLC.
+- The Apache feather (Apache HTTP Server): Apache License 2.0, © The Apache Software Foundation.
+- The Deno logo: MIT License, © the Deno authors.
+- The Gin logo: CC BY 4.0, © the Gin authors.
+- The OpenJDK logo: BSD 3-Clause License, © Oracle and/or its affiliates.
+- The Storybook logo: MIT License, © Storybook contributors.
+
+All product names, logos and brands are property of their respective owners and are used only to identify the
+software they belong to. Their use does not imply endorsement.

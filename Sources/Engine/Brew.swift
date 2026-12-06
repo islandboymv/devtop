@@ -21,6 +21,8 @@ public struct BrewService: Identifiable, Sendable, Equatable {
 public enum Brew {
     public static let path: String? = ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"].first { FileManager.default.isExecutableFile(atPath: $0) }
     public static var installed: Bool { path != nil }
+    /// Where Homebrew keeps its formulas: /opt/homebrew on Apple silicon, /usr/local on Intel.
+    public static var prefix: String { path.map { (($0 as NSString).deletingLastPathComponent as NSString).deletingLastPathComponent } ?? "/opt/homebrew" }
 
     /// Every service with its status, process and log files; nil if brew couldn't be run.
     public static func services() -> [BrewService]? {

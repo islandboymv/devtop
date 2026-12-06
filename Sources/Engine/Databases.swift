@@ -1,8 +1,13 @@
 import Foundation
 
 /// A database server known to DBngin, or found running.
+/// Where a database server comes from, and so how it is started and stopped.
+public enum ServiceSource: String, Sendable, Hashable { case dbngin = "DBngin", homebrew = "Homebrew", manual = "Started by hand" }
+
 public struct DBServer: Identifiable, Hashable, Sendable {
-    public let id: String         // DBngin id, or "pid:<n>" for servers DBngin doesn't manage
+    public let id: String         // DBngin id, "brew:<formula>", or "pid:<n>" for one started by hand
+    public var source: ServiceSource = .dbngin
+    public var formula: String?   // the Homebrew formula, for brew services
     public let name: String, type: String, version: String
     public let port: UInt16
     public var running: Bool
@@ -181,9 +186,74 @@ public struct ProjectDB: Sendable, Equatable {
         return out
     }
 
-    /// Projects in a folder (one level down) and the databases their .env files use.
+    /// Projects in a folder (one level down) and the databases their .env files use. Apps often keep theirs in a
+    /// subfolder (backend/, api/, apps/web/), so .env and .env.local are read up to three folders into each project,
+    /// skipping dependencies and hidden folders. Each counts for the top-level project.
     public static func scan(_ dir: String) -> [ProjectDB] {
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []
-        return names.filter { !$0.hasPrefix(".") }.flatMap { read(dir + "/" + $0) }
+        let fm = FileManager.default
+        let names = (try? fm.contentsOfDirectory(atPath: dir)) ?? []
+        let skip: Set<String> = ["node_modules", "vendor", "Pods", "build", "dist", "target", "storage", "public", "tmp"]
+        var out: [ProjectDB] = []
+        for name in names where !name.hasPrefix(".") {
+            var folders = [dir + "/" + name]
+            for _ in 0..<3 {
+                var next: [String] = []
+                for f in folders {
+                    for file in [".env", ".env.local"] {
+                        if let text = try? String(contentsOfFile: f + "/" + file, encoding: .utf8) { out += parse(text, project: name) }
+                    }
+                    for sub in (try? fm.contentsOfDirectory(atPath: f)) ?? [] where !sub.hasPrefix(".") && !skip.contains(sub) {
+                        var isDir: ObjCBool = false
+                        if fm.fileExists(atPath: f + "/" + sub, isDirectory: &isDir), isDir.boolValue { next.append(f + "/" + sub) }
+                    }
+                }
+                folders = next
+                if folders.count > 400 { break } // a huge tree: what was read is enough
+            }
+        }
+        // The same setting read from .env and .env.local counts once.
+        var seen = Set<String>()
+        return out.filter { seen.insert("\($0.project)|\($0.engine)|\($0.port.map(String.init) ?? "")|\($0.database ?? "")").inserted }
+    }
+}
+
+/// Every database server, however it was set up: DBngin's, Homebrew's (from `brew services`) and any started by
+/// hand, each once. Homebrew services that aren't databases (nginx, dnsmasq, php…) are returned apart.
+public enum ServiceCatalog {
+    /// Formulas that are database servers: the type and the port it listens on by default.
+    static let databaseFormulas: [(prefix: String, type: String, port: UInt16)] = [
+        ("postgresql", "PostgreSQL", 5432), ("postgis", "PostgreSQL", 5432), ("mysql", "MySQL", 3306), ("percona-server", "MySQL", 3306),
+        ("mariadb", "MariaDB", 3306), ("redis", "Redis", 6379), ("valkey", "Redis", 6379), ("mongodb-community", "MongoDB", 27017),
+    ]
+    static let processNames = ["postgres": "PostgreSQL", "mysqld": "MySQL", "mariadbd": "MariaDB", "redis-server": "Redis", "valkey-server": "Redis", "mongod": "MongoDB"]
+
+    public static func merge(dbngin: [DBServer], brew: [BrewService], procs: [Proc], brewPrefix: String = Brew.prefix) -> (databases: [DBServer], other: [BrewService]) {
+        var list = dbngin
+        var other: [BrewService] = []
+        var claimed = Set<Int32>() // processes already credited to a server
+        for b in brew {
+            guard let f = databaseFormulas.first(where: { b.name == $0.prefix || b.name.hasPrefix($0.prefix + "@") }) else { other.append(b); continue }
+            let proc = b.pid.flatMap { pid in procs.first { $0.pid == pid } }
+            if let proc { claimed.insert(proc.pid) }
+            let version = b.name.contains("@") ? String(b.name.split(separator: "@").last ?? "") : ""
+            var s = DBServer(id: "brew:" + b.name, name: b.name, type: f.type, version: version, port: proc?.listeners.map(\.port).min() ?? f.port,
+                             running: b.running, managed: !b.asRoot, binaries: brewPrefix + "/opt/" + b.name)
+            s.source = .homebrew; s.formula = b.name
+            list.append(s)
+        }
+        // Running database processes: credited to the DBngin server on their port when DBngin's binaries run them,
+        // otherwise listed as started by hand.
+        for p in procs where processNames[p.name] != nil && !p.listeners.isEmpty && !claimed.contains(p.pid) {
+            let port = p.listeners.map(\.port).min()!
+            if list.contains(where: { $0.port == port && $0.running && $0.source != .dbngin }) { continue }
+            if let i = list.firstIndex(where: { $0.port == port && $0.source == .dbngin }), p.path.contains("DBngin") || p.path.contains("com.tinyapp") {
+                list[i].running = true; continue
+            }
+            let bin = ((p.path as NSString).deletingLastPathComponent as NSString).deletingLastPathComponent
+            var s = DBServer(id: "pid:\(p.pid)", name: processNames[p.name]!, type: processNames[p.name]!, version: "", port: port, running: true, managed: false, binaries: bin)
+            s.source = .manual
+            list.append(s)
+        }
+        return (list.sorted { ($0.running ? 0 : 1, $0.port, $0.source.rawValue) < ($1.running ? 0 : 1, $1.port, $1.source.rawValue) }, other)
     }
 }

@@ -18,15 +18,22 @@ enum Demo {
     /// Set while Diagnose runs in demo mode: Spotlight and a test watcher get busy, so the check has something to explain.
     nonisolated(unsafe) static var busy = false
     static let on: Bool = ProcessInfo.processInfo.environment["DEVTOP_DEMO"] != nil || UserDefaults.standard.bool(forKey: "demo")
+        || ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1" // Xcode previews only ever show demo data
     static let home = "/Users/demo", dev = "/Users/demo/dev"
-    static let folder = NSTemporaryDirectory() + "devtop-demo"
+    /// Each demo copy gets its own folder, so two running at once never delete each other's files.
+    static let folder = NSTemporaryDirectory() + "devtop-demo-\(getpid())"
     static var ports: String { folder + "/PORTS.md" }
 
     /// Call before the model is created.
     static func setUp() {
         guard on else { return }
         let fm = FileManager.default
-        try? fm.removeItem(atPath: folder)
+        // Clear folders left by demo copies that have quit; a folder whose copy is still running is left alone.
+        let tmp = NSTemporaryDirectory()
+        for name in (try? fm.contentsOfDirectory(atPath: tmp)) ?? [] where name.hasPrefix("devtop-demo") {
+            if let pid = Int32(name.dropFirst("devtop-demo-".count)), pid != getpid(), kill(pid, 0) == 0 { continue }
+            try? fm.removeItem(atPath: tmp + name)
+        }
         try? fm.createDirectory(atPath: folder + "/logs", withIntermediateDirectories: true)
         Paths.support = folder; Paths.logs = folder + "/logs"
         StackFile.path = folder + "/stacks.json"; StackRunner.logs = folder + "/logs"
@@ -34,6 +41,12 @@ enum Demo {
         var args = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
         args["welcomed"] = true; args["portsRegistry"] = ports; args["watched"] = "port:4000\nport:8100"; args["interval"] = 2.0
         for m in Module.allCases { args["module." + m.rawValue] = true }
+        // The look and layout start from Devtop's defaults, not what this Mac's user saved, so demos and recordings are
+        // the same everywhere. Anything passed at launch (such as -appearance light) still wins.
+        let look: [String: Any] = [GlassStyle.frostKey: GlassStyle.defaultFrost, GlassStyle.backdropKey: GlassStyle.defaultBackdrop,
+                                   GlassStyle.glowKey: GlassStyle.defaultGlow, GlassStyle.glowDarkKey: GlassStyle.defaultGlowDark, "agentsTimelineMinutes": 360, "sidebarFolded": "",
+                                   "dismissed": "", "appearance": "system"]
+        for (k, v) in look where args[k] == nil { args[k] = v }
         UserDefaults.standard.setVolatileDomain(args, forName: UserDefaults.argumentDomain)
         try? registry.write(toFile: ports, atomically: true, encoding: .utf8)
         StackFile.save(stacks)
@@ -48,6 +61,7 @@ enum Demo {
     static let now = Date()
     static func start(_ minutes: Double) -> UInt64 { UInt64((now.timeIntervalSince1970 - minutes * 60) * 1e6) }
     static let shop = dev + "/shop-web", api = dev + "/shop-api", blog = dev + "/blog", billing = dev + "/billing"
+    static let mobile = dev + "/mobile", admin = dev + "/admin", ml = dev + "/ml-api", edge = dev + "/edge"
     static let procs: [P] = [
         P(pid: 1, ppid: 0, name: "launchd", label: "launchd", command: "/sbin/launchd", path: "/sbin/launchd", cwd: "/", root: nil, ports: [], address: "", cpu: 0.2, mem: 12, minutes: 9000),
         P(pid: 310, ppid: 1, name: "WindowServer", label: "WindowServer", command: "WindowServer -daemon", path: "/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer", cwd: "/", root: nil, ports: [], address: "", cpu: 9, mem: 410, minutes: 9000),
@@ -70,16 +84,23 @@ enum Demo {
         // blog: Astro, reachable from the network
         P(pid: 2201, ppid: 1300, name: "node", label: "astro dev", command: "node \(blog)/node_modules/.bin/astro dev --host", path: "/opt/homebrew/bin/node", cwd: blog, root: blog, ports: [4001], address: "*", cpu: 1.4, mem: 230, minutes: 52),
         // billing: Go service
-        P(pid: 2301, ppid: 1300, name: "billing", label: "billing", command: "\(billing)/bin/billing serve --addr :8101", path: "\(billing)/bin/billing", cwd: billing, root: billing, ports: [8101], address: "127.0.0.1", cpu: 0.3, mem: 38, minutes: 300),
+        P(pid: 2301, ppid: 1300, name: "go", label: "go run", command: "go run ./cmd/billing serve --addr :8101", path: "/opt/homebrew/bin/go", cwd: billing, root: billing, ports: [8101], address: "127.0.0.1", cpu: 0.3, mem: 38, minutes: 300),
+        // mobile: Expo, open to the network so a phone can load it
+        P(pid: 2401, ppid: 1300, name: "zsh", label: "zsh", command: "-zsh", path: "/bin/zsh", cwd: mobile, root: mobile, ports: [], address: "", cpu: 0, mem: 3, minutes: 80),
+        P(pid: 2402, ppid: 2401, name: "node", label: "expo start", command: "node \(mobile)/node_modules/.bin/expo start --port 4002", path: "/opt/homebrew/bin/node", cwd: mobile, root: mobile, ports: [4002], address: "*", cpu: 2.1, mem: 420, minutes: 78),
+        // ml-api: FastAPI with a Celery worker
+        P(pid: 2601, ppid: 1300, name: "python3", label: "uvicorn", command: "python3 -m uvicorn app.main:app --reload --port 8103", path: "\(ml)/.venv/bin/python3", cwd: ml, root: ml, ports: [8103], address: "127.0.0.1", cpu: 1.1, mem: 210, minutes: 160),
+        P(pid: 2602, ppid: 1300, name: "python3", label: "celery worker", command: "\(ml)/.venv/bin/celery -A app.worker worker --loglevel=info", path: "\(ml)/.venv/bin/python3", cwd: ml, root: ml, ports: [], address: "", cpu: 0.4, mem: 190, minutes: 158),
         // Databases and Docker
         P(pid: 3001, ppid: 1, name: "postgres", label: "postgres", command: "/Users/Shared/DBngin/postgresql/17.0/bin/postgres -D data -p 5432", path: "/Users/Shared/DBngin/postgresql/17.0/bin/postgres", cwd: "/", root: nil, ports: [5432], address: "127.0.0.1", cpu: 0.4, mem: 64, minutes: 2000),
         P(pid: 3002, ppid: 1, name: "redis-server", label: "redis-server", command: "redis-server *:6379", path: "/Users/Shared/DBngin/redis/7.4.0/bin/redis-server", cwd: "/", root: nil, ports: [6379], address: "127.0.0.1", cpu: 0.2, mem: 14, minutes: 2000),
         P(pid: 3003, ppid: 1, name: "mysqld", label: "mysqld", command: "/Users/Shared/DBngin/mysql/8.4/bin/mysqld --port=3306", path: "/Users/Shared/DBngin/mysql/8.4/bin/mysqld", cwd: "/", root: nil, ports: [3306], address: "127.0.0.1", cpu: 0.5, mem: 410, minutes: 2000),
-        P(pid: 3100, ppid: 1, name: "com.docker.backend", label: "Docker", command: "/Applications/Docker.app/Contents/MacOS/com.docker.backend", path: "/Applications/Docker.app/Contents/MacOS/com.docker.backend", cwd: "/", root: nil, ports: [1025, 8025], address: "*", cpu: 2.2, mem: 180, minutes: 2000),
+        P(pid: 3100, ppid: 1, name: "com.docker.backend", label: "Docker", command: "/Applications/Docker.app/Contents/MacOS/com.docker.backend", path: "/Applications/Docker.app/Contents/MacOS/com.docker.backend", cwd: "/", root: nil, ports: [1025, 8025, 6333], address: "*", cpu: 2.2, mem: 180, minutes: 2000),
         // Coding agents and what they started
         P(pid: 4001, ppid: 1300, name: "codex", label: "codex", command: "codex", path: "/opt/homebrew/bin/codex", cwd: shop, root: shop, ports: [], address: "", cpu: 6, mem: 210, minutes: 44),
         P(pid: 4002, ppid: 4001, name: "node", label: "vitest", command: "node \(shop)/node_modules/.bin/vitest --watch", path: "/opt/homebrew/bin/node", cwd: shop, root: shop, ports: [], address: "", cpu: 4, mem: 310, minutes: 30),
         P(pid: 4003, ppid: 4001, name: "zsh", label: "zsh", command: "/bin/zsh -c npm run lint", path: "/bin/zsh", cwd: shop, root: shop, ports: [], address: "", cpu: 0, mem: 2, minutes: 2),
+        P(pid: 4301, ppid: 1300, name: "aider", label: "aider", command: "aider --model ollama_chat/qwen2.5-coder", path: "\(home)/.local/bin/aider", cwd: ml, root: ml, ports: [], address: "", cpu: 4.5, mem: 120, minutes: 12),
         P(pid: 4101, ppid: 1300, name: "gemini", label: "gemini", command: "gemini", path: "/opt/homebrew/bin/gemini", cwd: blog, root: blog, ports: [], address: "", cpu: 0.3, mem: 160, minutes: 95),
         // Homebrew services and a local model server
         P(pid: 3201, ppid: 1, name: "nginx", label: "nginx", command: "/opt/homebrew/opt/nginx/bin/nginx -g daemon off;", path: "/opt/homebrew/Cellar/nginx/1.27.3/bin/nginx", cwd: "/", root: nil, ports: [8080], address: "127.0.0.1", cpu: 0, mem: 9, minutes: 2000),
@@ -87,6 +108,7 @@ enum Demo {
         P(pid: 3301, ppid: 1, name: "ollama", label: "ollama serve", command: "/Applications/Ollama.app/Contents/Resources/ollama serve", path: "/Applications/Ollama.app/Contents/Resources/ollama", cwd: "/", root: nil, ports: [11434], address: "127.0.0.1", cpu: 0.1, mem: 60, minutes: 900),
         P(pid: 3302, ppid: 3301, name: "ollama", label: "ollama runner", command: "/Applications/Ollama.app/Contents/Resources/ollama runner --model qwen2.5-coder --port 52817", path: "/Applications/Ollama.app/Contents/Resources/ollama", cwd: "/", root: nil, ports: [52817], address: "127.0.0.1", cpu: 0.2, mem: 4900, minutes: 20),
         P(pid: 3303, ppid: 3301, name: "ollama", label: "ollama runner", command: "/Applications/Ollama.app/Contents/Resources/ollama runner --model llama3.2 --port 53104", path: "/Applications/Ollama.app/Contents/Resources/ollama", cwd: "/", root: nil, ports: [53104], address: "127.0.0.1", cpu: 0, mem: 2300, minutes: 6),
+        P(pid: 3304, ppid: 3301, name: "ollama", label: "ollama runner", command: "/Applications/Ollama.app/Contents/Resources/ollama runner --model nomic-embed-text --port 53390", path: "/Applications/Ollama.app/Contents/Resources/ollama", cwd: "/", root: nil, ports: [53390], address: "127.0.0.1", cpu: 0.1, mem: 300, minutes: 3),
         // A preview server an agent session left behind
         P(pid: 4201, ppid: 1, name: "Python", label: "http.server", command: "python3 -m http.server 8102", path: "/usr/bin/python3", cwd: "/private/tmp/codex-501/session/scratchpad/preview", root: nil, ports: [8102], address: "127.0.0.1", cpu: 0, mem: 18, minutes: 210),
     ]
@@ -96,6 +118,8 @@ enum Demo {
                   published: [1025: 1025, 8025: 8025], labels: ["caddy": "http://mail.local", "caddy.reverse_proxy": "{{upstreams 8025}}"], cpu: 0.1, memory: 38 << 20),
         Container(id: "c2", name: "shop-search", image: "meilisearch:v1.9", state: "running", status: "Up 3 hours", compose: "shop", folder: shop, ports: [7700], cpu: 0.6, memory: 140 << 20),
         Container(id: "c3", name: "shop-minio", image: "minio/minio", state: "running", status: "Up 3 hours", compose: "shop", folder: shop, ports: [9000], cpu: 0.2, memory: 96 << 20),
+        Container(id: "c5", name: "ml-qdrant", image: "qdrant/qdrant:v1.12", state: "running", status: "Up 2 hours", compose: "ml-api", folder: ml, ports: [6333], cpu: 0.9, memory: 210 << 20),
+        Container(id: "c7", name: "admin-mailcatcher", image: "sj26/mailcatcher", state: "exited", status: "Exited (137) 2 hours ago", compose: "admin", folder: admin, ports: []),
         Container(id: "c4", name: "old-cache", image: "redis:7", state: "exited", status: "Exited (0) 4 days ago", compose: nil, folder: nil, ports: []),
     ]
     static let brew = [
@@ -106,6 +130,7 @@ enum Demo {
     ]
     static let models = [
         LoadedModel(name: "qwen2.5-coder:7b", bytes: 4_900 << 20, gpuBytes: 4_900 << 20, parameters: "7.6B", quantization: "Q4_K_M", context: 4096, unloads: now.addingTimeInterval(4 * 60)),
+        LoadedModel(name: "nomic-embed-text", bytes: 300 << 20, gpuBytes: 300 << 20, parameters: "137M", quantization: "F16", context: 8192, unloads: now.addingTimeInterval(2 * 60)),
         LoadedModel(name: "llama3.2:3b", bytes: 2_300 << 20, gpuBytes: 2_300 << 20, parameters: "3.2B", quantization: "Q4_K_M", context: 4096, unloads: nil),
     ]
     static let git: [String: GitInfo] = [
@@ -113,6 +138,10 @@ enum Demo {
         api: GitInfo(branch: "main", changed: 1),
         blog: GitInfo(branch: "main"),
         billing: GitInfo(branch: "fix/invoice-rounding", changed: 2, behind: 1),
+        mobile: GitInfo(branch: "release/2.4", ahead: 1),
+        admin: GitInfo(branch: "feature/audit-log", changed: 7, untracked: 2),
+        ml: GitInfo(branch: "main", behind: 3),
+        edge: GitInfo(branch: "perf/zero-copy", changed: 3, ahead: 4),
     ]
     static let sites = [
         HerdSite(name: "shop-api", path: api, tld: "test", linked: true, secure: true, php: nil),
@@ -120,19 +149,28 @@ enum Demo {
     ]
     static let databases: [(DBServer, DBInfo)] = [
         (DBServer(id: "pg", name: "dev-postgres", type: "PostgreSQL", version: "17.0", port: 5432, running: true, managed: true),
-         DBInfo(databases: [.init(name: "shop", bytes: 412 << 20), .init(name: "billing", bytes: 96 << 20), .init(name: "postgres", bytes: 8 << 20)], connections: 7)),
+         DBInfo(databases: [.init(name: "ml", bytes: 1_340 << 20), .init(name: "shop", bytes: 412 << 20), .init(name: "billing", bytes: 96 << 20), .init(name: "admin_development", bytes: 54 << 20), .init(name: "postgres", bytes: 8 << 20)], connections: 14)),
         (DBServer(id: "my", name: "dev-mysql", type: "MySQL", version: "8.4", port: 3306, running: true, managed: true),
          DBInfo(databases: [.init(name: "blog", bytes: 64 << 20), .init(name: "wordpress_old", bytes: 220 << 20)], connections: 2)),
         (DBServer(id: "rd", name: "dev-redis", type: "Redis", version: "7.4.0", port: 6379, running: true, managed: true),
-         DBInfo(databases: [.init(name: "db0 · 1840 keys", bytes: nil)], connections: 3, memory: 12 << 20)),
+         DBInfo(databases: [.init(name: "db0 · 1840 keys", bytes: nil), .init(name: "db1 · 312 keys", bytes: nil)], connections: 6, memory: 18 << 20)),
     ]
     static let projectDBs = [ProjectDB(project: "shop-api", engine: "postgresql", port: 5432, database: "shop"), ProjectDB(project: "billing", engine: "postgresql", port: 5432, database: "billing"),
-                             ProjectDB(project: "blog", engine: "mysql", port: 3306, database: "blog"), ProjectDB(project: "shop-api", engine: "redis", port: 6379, database: nil)]
+                             ProjectDB(project: "blog", engine: "mysql", port: 3306, database: "blog"), ProjectDB(project: "shop-api", engine: "redis", port: 6379, database: nil),
+                             ProjectDB(project: "ml-api", engine: "postgresql", port: 5432, database: "ml"), ProjectDB(project: "ml-api", engine: "redis", port: 6379, database: nil),
+                             ProjectDB(project: "admin", engine: "postgresql", port: 5432, database: "admin_development"), ProjectDB(project: "admin", engine: "redis", port: 6379, database: nil)]
     static let storage = [
         StorageItem(name: "Xcode derived data", path: home + "/Library/Developer/Xcode/DerivedData", bytes: 18_400_000_000, kind: "Cache", hint: "Xcode › Settings › Locations"),
         StorageItem(name: "npm cache", path: home + "/.npm", bytes: 4_100_000_000, kind: "Cache", hint: "npm cache clean --force"),
         StorageItem(name: "Homebrew cache", path: home + "/Library/Caches/Homebrew", bytes: 2_300_000_000, kind: "Cache", hint: "brew cleanup -s"),
         StorageItem(name: "Docker Desktop", path: home + "/Library/Containers/com.docker.docker", bytes: 21_000_000_000, kind: "Cache", hint: "docker system prune"),
+        StorageItem(name: "Gradle caches", path: home + "/.gradle/caches", bytes: 5_400_000_000, kind: "Cache", hint: "rm -rf ~/.gradle/caches"),
+        StorageItem(name: "Cargo registry", path: home + "/.cargo/registry", bytes: 3_200_000_000, kind: "Cache", hint: "cargo cache --autoclean"),
+        StorageItem(name: "pip cache", path: home + "/Library/Caches/pip", bytes: 1_600_000_000, kind: "Cache", hint: "pip cache purge"),
+        StorageItem(name: "CocoaPods cache", path: home + "/Library/Caches/CocoaPods", bytes: 1_100_000_000, kind: "Cache", hint: "pod cache clean --all"),
+        StorageItem(name: "edge › target", path: edge + "/target", bytes: 2_700_000_000, kind: "Project", hint: ""),
+        StorageItem(name: "ml-api › .venv", path: ml + "/.venv", bytes: 1_900_000_000, kind: "Project", hint: ""),
+        StorageItem(name: "mobile › node_modules", path: mobile + "/node_modules", bytes: 890_000_000, kind: "Project", hint: ""),
         StorageItem(name: "shop-web › node_modules", path: shop + "/node_modules", bytes: 1_200_000_000, kind: "Project", hint: ""),
         StorageItem(name: "shop-api › vendor", path: api + "/vendor", bytes: 310_000_000, kind: "Project", hint: ""),
         StorageItem(name: "blog › node_modules", path: blog + "/node_modules", bytes: 640_000_000, kind: "Project", hint: ""),
@@ -140,21 +178,28 @@ enum Demo {
     static let cleanup = [
         CleanupItem(title: "old-landing › node_modules", detail: "Project untouched for 214 days. It can be rebuilt from the lock file.", bytes: 880_000_000, action: .trash(dev + "/old-landing/node_modules")),
         CleanupItem(title: "Device support 17.2", detail: "Debug symbols for an older iOS version. Xcode downloads them again if a device needs them.", bytes: 3_900_000_000, action: .trash("")),
+        CleanupItem(title: "3 unavailable simulators", detail: "Simulators for iOS 16 and 17, whose runtimes are no longer installed.", bytes: 8_600_000_000, action: .trash("")),
         CleanupItem(title: "Container old-cache", detail: "redis:7 · Exited (0) 4 days ago", bytes: nil, action: .container("c4")),
     ]
     static let stacks = [
         Stack(root: shop, parts: [StackPart(name: "web", command: "npm run dev -- -p 4000", port: 4000), StackPart(name: "search", command: "docker compose up meilisearch")]),
         Stack(root: api, parts: [StackPart(name: "app", command: "php artisan serve --port=8100", port: 8100), StackPart(name: "queue", command: "php artisan queue:work"), StackPart(name: "vite", command: "npm run dev")]),
         Stack(root: billing, parts: [StackPart(name: "api", command: "go run ./cmd/billing serve --addr :8101", port: 8101)]),
+        Stack(root: ml, parts: [StackPart(name: "api", command: "uvicorn app.main:app --reload --port 8103", port: 8103), StackPart(name: "worker", command: "celery -A app.worker worker"), StackPart(name: "vectors", command: "docker compose up qdrant")]),
+        // Saved but not running, so Projects shows a stack ready to start.
+        Stack(root: admin, parts: [StackPart(name: "web", command: "bin/rails server -p 4003", port: 4003), StackPart(name: "jobs", command: "bundle exec sidekiq"), StackPart(name: "mail", command: "docker compose up mailcatcher")]),
     ]
     static let suggestions = [
         Stack(root: blog, parts: [StackPart(name: "web", command: "npm run dev -- --port 4001", port: 4001)]),
-        Stack(root: dev + "/docs", parts: [StackPart(name: "site", command: "npm run dev -- --port 4003 --strictPort", port: 4003)]),
+        Stack(root: mobile, parts: [StackPart(name: "metro", command: "npx expo start --port 4002", port: 4002)]),
+        Stack(root: edge, parts: [StackPart(name: "service", command: "cargo run --bin edge -- --port 8104", port: 8104)]),
+        Stack(root: dev + "/docs", parts: [StackPart(name: "site", command: "npm run dev -- --port 4004 --strictPort", port: 4004)]),
+        Stack(root: dev + "/design-system", parts: [StackPart(name: "storybook", command: "npm run storybook -- -p 6006", port: 6006)]),
     ]
     static let registry = """
     # Local dev ports — `~/dev`
 
-    Next free: Web **4002** · API **8103**.
+    Next free: Web **4005** · API **8105**.
 
     ## Ranges
 
@@ -185,6 +230,12 @@ enum Demo {
     |---|---|---|
     | 4001 | blog | Astro |
     | 8101 | billing | API |
+    | 4002 | mobile | Expo (Metro) |
+    | 4003 | admin | Rails |
+    | 4004 | docs | Site |
+    | 8103 | ml-api | FastAPI |
+    | 8104 | edge | Rust service |
+    | 6333 | ml-api | Qdrant (docker) |
     | 7700 | shop-web | Meilisearch (docker) |
     | 9000 | shop-web | MinIO (docker) |
     """
@@ -193,10 +244,13 @@ enum Demo {
 
     private static func seedHistory() {
         guard let h = History(path: folder + "/history.sqlite") else { return }
-        let projects: [(String, Double, Double)] = [(shop, 9, 1.4e9), (api, 2, 3.2e8), (blog, 1.5, 2.3e8), (billing, 0.4, 4e7)]
+        let projects: [(String, Double, Double)] = [(shop, 9, 1.4e9), (api, 2, 3.2e8), (blog, 1.5, 2.3e8), (billing, 0.4, 4e7),
+                                                    (mobile, 2.5, 4.3e8), (admin, 0.9, 3.3e8), (ml, 1.6, 4.1e8), (edge, 0.5, 2.6e7)]
         for m in stride(from: 24 * 60, to: 0, by: -1) {
-            let t = now.addingTimeInterval(-Double(m) * 60), hour = Double(m) / 60
-            let busy = (hour.truncatingRemainder(dividingBy: 24) < 9) ? 1.0 : 0.35 // a working day, then quieter
+            let t = now.addingTimeInterval(-Double(m) * 60)
+            // A working day: quiet overnight, rising from 8:00, busiest early afternoon, easing off into the evening.
+            let c = Calendar.current.dateComponents([.hour, .minute], from: t), hod = Double(c.hour ?? 0) + Double(c.minute ?? 0) / 60
+            let busy = 0.3 + 0.7 * max(0, sin(Double.pi * (hod - 8) / 13))
             var v: [String: (Double, Double)] = [:]
             for (root, cpu, mem) in projects { v[root] = (cpu * busy * (0.7 + 0.6 * wave(m, root.count)), mem * (0.85 + 0.15 * wave(m / 7, root.count))) }
             v[History.system] = (18 * busy + 10 * wave(m, 3), 2.1e10 + 1.5e9 * wave(m / 9, 5))
@@ -204,7 +258,9 @@ enum Demo {
         }
         h.flush()
         let builds: [(String, String, [Double])] = [(shop, "npm run build", [48, 51, 47, 55, 72, 69]), (api, "composer install", [21, 19, 22]),
-                                                    (shop, "npm run test", [31, 29, 33, 30]), (billing, "go test", [6, 6.5, 5.8])]
+                                                    (shop, "npm run test", [31, 29, 33, 30]), (billing, "go test", [6, 6.5, 5.8]),
+                                                    (ml, "pytest", [14, 15, 13, 22]), (edge, "cargo build --release", [96, 91, 88, 140]),
+                                                    (admin, "bin/rails test", [27, 26, 29]), (mobile, "npx expo export", [41, 39, 44])]
         for (root, cmd, secs) in builds {
             for (i, s) in secs.enumerated() { h.addBuild(BuildRun(project: root, command: cmd, started: now.addingTimeInterval(-Double(secs.count - i) * 5400), seconds: s)) }
         }
@@ -216,10 +272,30 @@ enum Demo {
     }
     private static func seedAgents() {
         func ref(_ minutesAgo: Double) -> Double { now.addingTimeInterval(-minutesAgo * 60).timeIntervalSinceReferenceDate }
-        func spans(_ from: Double, _ to: Double) -> [[String: Any]] {
-            stride(from: from, to: to, by: -12).map { m in ["from": ref(m), "to": ref(max(to, m - 12)), "working": Int(m) % 36 < 20] }
+        // Minutes ago, working or not: bursts of work with pauses between, the way a coding session goes.
+        func spans(_ from: Double, _ to: Double, step: Double = 12, busy: Int = 20, of cycle: Int = 36) -> [[String: Any]] {
+            stride(from: from, to: to, by: -step).map { m in ["from": ref(m), "to": ref(max(to, m - step)), "working": Int(m) % cycle < busy] }
         }
+        func day(_ d: Double, _ h: Double) -> Double { d * 1440 + h * 60 } // d days ago, h hours before that
         let records: [[String: Any]] = [
+            // The two sessions still running (their processes are in the sample machine): Codex has been at it in shop-web
+            // all along, in short steps right up to now; Gemini CLI worked on the blog early on and has sat idle since.
+            ["pid": 4001, "start": Double(start(44)), "tool": "Codex", "project": "shop-web", "folder": shop,
+             "spans": spans(44, 0.2, step: 1.5, busy: 3, of: 5), "ports": [],
+             "children": [["pid": 4002, "start": Double(start(30)), "label": "vitest", "ports": []], ["pid": 4003, "start": Double(start(2)), "label": "zsh", "ports": []]]],
+            ["pid": 4101, "start": Double(start(95)), "tool": "Gemini CLI", "project": "blog", "folder": blog,
+             "spans": spans(95, 70, step: 5, busy: 15, of: 20) + [["from": ref(70), "to": ref(0.2), "working": false]], "ports": [], "children": []],
+            ["pid": 4301, "start": Double(start(12)), "tool": "Aider", "project": "ml-api", "folder": ml,
+             "spans": spans(12, 0.2, step: 1, busy: 2, of: 4), "ports": [], "children": [["pid": 4302, "start": Double(start(6)), "label": "pytest", "ports": []]]],
+            // Earlier this week, so the longer ranges have something to show.
+            ["pid": 3801, "start": Double(start(day(1, 3))), "tool": "Codex", "project": "shop-api", "folder": api, "ended": ref(day(1, 1)),
+             "spans": spans(day(1, 3), day(1, 1)), "ports": [8100], "children": [["pid": 3802, "start": Double(start(day(1, 2.8))), "label": "php artisan test", "ports": []]]],
+            ["pid": 3601, "start": Double(start(day(2, 5))), "tool": "Aider", "project": "blog", "folder": blog, "ended": ref(day(2, 4)),
+             "spans": spans(day(2, 5), day(2, 4)), "ports": [], "children": []],
+            ["pid": 3401, "start": Double(start(day(3, 6))), "tool": "Gemini CLI", "project": "shop-web", "folder": shop, "ended": ref(day(3, 3.5)),
+             "spans": spans(day(3, 6), day(3, 3.5)), "ports": [4000], "children": [["pid": 3402, "start": Double(start(day(3, 5.5))), "label": "next dev", "ports": [4000]]]],
+            ["pid": 3201, "start": Double(start(day(5, 2))), "tool": "Codex", "project": "billing", "folder": billing, "ended": ref(day(5, 0.5)),
+             "spans": spans(day(5, 2), day(5, 0.5)), "ports": [], "children": [["pid": 3202, "start": Double(start(day(5, 1.8))), "label": "go test", "ports": []]]],
             ["pid": 5001, "start": Double(start(600)), "tool": "Codex", "project": "billing", "folder": billing, "ended": ref(420),
              "spans": spans(600, 420), "ports": [8101], "children": [["pid": 5002, "start": Double(start(590)), "label": "go test", "ports": []]]],
             ["pid": 5101, "start": Double(start(320)), "tool": "Codex", "project": NSNull(), "folder": "/private/tmp/codex-501/session/scratchpad", "ended": ref(200),
@@ -231,6 +307,12 @@ enum Demo {
 }
 
 extension Demo {
+    /// What each sample project's processes have open, in that project's own language.
+    static let files: [String: [String]] = [
+        shop: ["package.json", ".next/trace"], api: ["composer.json", "storage/logs/laravel.log"], blog: ["package.json", "astro.config.mjs"],
+        billing: ["go.mod", "cmd/billing/main.go"], mobile: ["package.json", "app.json"], admin: ["Gemfile", "log/development.log"],
+        ml: ["pyproject.toml", "app/main.py"], edge: ["Cargo.toml", "target/debug/edge"],
+    ]
     /// Local names for the sample servers: a Caddy route, a Docker label route, a Herd proxy and a hosts-file name Devtop added.
     static let domains: [LocalDomain] = [
         LocalDomain(name: "shop.local", via: .caddy, port: 4000, proxyPort: 80, ours: true),
@@ -261,7 +343,15 @@ extension Demo {
         Task { @MainActor in
             func wait(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
             func done() { print("TOUR-DONE"); fflush(stdout) }
+            /// Brings the demo window to the front and makes it key, so recordings never show it inactive.
+            func front() {
+                NSApp.activate(ignoringOtherApps: true)
+                NSApp.windows.filter { $0.isVisible && $0.frame.width > 600 }.max { $0.frame.width < $1.frame.width }?.makeKeyAndOrderFront(nil)
+            }
             print("TOUR-START"); fflush(stdout)
+            // Recordings show an active window throughout: if anything else takes focus, Devtop comes back to the front.
+            // (Activation only: the key window, such as the command panel, stays as the tour left it.)
+            Task { @MainActor in while true { if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }; try? await Task.sleep(for: .milliseconds(300)) } }
             func key(_ pid: Int32) -> ProcKey? { Demo.procs.first { $0.pid == pid }.map { ProcKey(pid: pid, start: Demo.start($0.minutes)) } }
             // Short scenes for the website's feature clips: DEVTOP_TOUR=<scene>.
             switch ProcessInfo.processInfo.environment["DEVTOP_TOUR"] {
@@ -278,7 +368,7 @@ extension Demo {
                 await wait(3.0)
                 return done()
             case "diagnose": // the 10-second "why is my Mac slow?" check (3 seconds in demo mode)
-                model.section = .overview; await wait(1.2)
+                model.section = .overview; await wait(2.5)
                 model.diagnoseSheet = true; await wait(7.5)
                 model.diagnoseSheet = false; await wait(0.8)
                 return done()
@@ -288,7 +378,7 @@ extension Demo {
                 await wait(3.5)
                 return done()
             case "homebrew": // brew services with their state, memory and ports
-                model.section = .brew; await wait(5.5)
+                model.section = .databases; await wait(5.5)
                 return done()
             case "models": // what a local model server has loaded
                 model.section = .overview; await wait(5.5)
@@ -310,15 +400,37 @@ extension Demo {
                 model.paletteSeed = "4000"; model.palette = true; await wait(2.2)
                 model.palette = false; await wait(0.5)
                 return done()
+            case "show": // just opens the window on demo data (scripts/demo.sh)
+                model.section = .overview
+                return done()
+            case "resize": // open small, then grow the window, one still into DEVTOP_SHOTS (checks backgrounds follow a resize)
+                let dir = ProcessInfo.processInfo.environment["DEVTOP_SHOTS"] ?? NSTemporaryDirectory()
+                model.section = .overview
+                if let w = NSApp.windows.first(where: { $0.identifier?.rawValue.hasPrefix("main") == true }), let v = w.screen?.visibleFrame {
+                    w.setFrame(NSRect(x: v.minX + 40, y: v.maxY - 820, width: 1240, height: 780), display: true); await wait(2)
+                    w.setFrame(NSRect(x: v.minX, y: v.minY, width: v.width, height: v.height), display: true); await wait(3)
+                }
+                await TourShot.save("resized", dir)
+                return done()
+            case "fullscreen": // the window in full screen, one still into DEVTOP_SHOTS
+                let dir = ProcessInfo.processInfo.environment["DEVTOP_SHOTS"] ?? NSTemporaryDirectory()
+                model.section = .overview
+                NSApp.windows.first { $0.identifier?.rawValue.hasPrefix("main") == true }?.toggleFullScreen(nil)
+                await wait(8); await TourShot.save("fullscreen", dir)
+                NSApp.windows.first { $0.identifier?.rawValue.hasPrefix("main") == true }?.toggleFullScreen(nil)
+                await wait(3)
+                return done()
             case "surfaces": // every sheet, panel and window, one still each into DEVTOP_SHOTS
                 let dir = ProcessInfo.processInfo.environment["DEVTOP_SHOTS"] ?? NSTemporaryDirectory()
                 func post(_ s: String) { NotificationCenter.default.post(name: Tour.open, object: s) }
                 func snap(_ name: String, _ settle: Double = 1.6) async { await wait(settle); await TourShot.save(name, dir) }
                 model.section = .overview; await snap("overview", 2.5)
                 let web = Demo.procs.first { $0.pid == 2002 }.flatMap { key($0.pid) }
-                model.show(.ports); if let web { model.select(web) }; model.inspector = true; await snap("ports-inspector")
+                model.show(.ports); await snap("servers")
                 if let web { model.inspect(web) }; await snap("processes-inspector")
                 model.inspector = false; model.show(.projects); await snap("projects")
+                model.show(.history); await snap("history")
+                model.show(.tree); await snap("process-tree")
                 model.section = .overview; model.paletteSeed = "4000"; model.palette = true; await snap("palette")
                 model.palette = false
                 model.domainTarget = model.digests.digest.servers.first { $0.port == 4000 }; await snap("sheet-domains")
@@ -327,9 +439,9 @@ extension Demo {
                 model.diagnoseSheet = false; await wait(0.8)
                 if let p = model.live.snapshot?.procs.first(where: { $0.pid == 2002 }) { model.showLogs("shop-web :4000", proc: p, root: p.projectRoot) }; await snap("sheet-logs")
                 model.logs = nil; await wait(0.8)
-                model.section = .stacks; await wait(1.2); post("stack"); await snap("sheet-stack-editor")
+                model.section = .projects; await wait(2.5); post("stack"); await snap("sheet-stack-editor")
                 post("close"); await wait(0.8)
-                model.section = .docker; await wait(1.2); post("dockerLogs"); await snap("sheet-docker-logs")
+                model.section = .ports; await wait(2.5); post("dockerLogs"); await snap("sheet-docker-logs")
                 post("close"); await wait(0.8)
                 model.section = .overview; post("welcome"); await snap("sheet-welcome")
                 post("close"); await wait(0.8)
@@ -337,9 +449,39 @@ extension Demo {
                 Delegate.current?.status.toggle(); await wait(0.8)
                 Delegate.current?.hotKey.toggle(); await snap("quick-panel")
                 Delegate.current?.hotKey.toggle(); await wait(0.8)
+                AboutView.show(); await snap("window-about")
+                GlassWindow.close("about"); await wait(0.6)
+                // The update window's steps, with demo text (Sparkle itself never runs in demo mode).
+                let flow = Updates.shared.flow
+                flow.notes = "Projects and Stacks are one tab, with real numbers for each project.\nServers: Ports, Services, Sites and Docker in one place.\nCalm, consistent motion."
+                flow.step = .found(version: "1.1.0", critical: false, downloaded: false); flow.show(); await snap("window-update-found")
+                flow.step = .downloading(0.42); await snap("window-update-downloading", 1.0)
+                flow.notes = nil; flow.step = .upToDate; await snap("window-update-uptodate", 1.0)
+                flow.close(); await wait(0.6)
+                NSApp.activate(ignoringOtherApps: true) // the quick panel no longer activates Devtop; Settings opens in front
                 post("settings"); await wait(1.5)
                 for t in ["general", "modules", "integrations", "data"] { post("settings-" + t); await snap("settings-" + t, 1.2) }
                 NSApp.windows.first { $0.identifier?.rawValue.contains("Settings") == true || $0.title.contains("Settings") || $0.title == "General" }?.close()
+                return done()
+            case "stills": // one still per sidebar screen into DEVTOP_SHOTS, named after it (the README and website images)
+                let dir = ProcessInfo.processInfo.environment["DEVTOP_SHOTS"] ?? NSTemporaryDirectory()
+                model.inspector = false
+                // DEVTOP_STILLS=processes,agents captures only those screens.
+                let only = ProcessInfo.processInfo.environment["DEVTOP_STILLS"].map { Set($0.lowercased().split(separator: ",").map(String.init)) }
+                await wait(3.0) // the recorder finds the window first
+                for sec in Section.sidebar where only?.contains(sec.rawValue.lowercased()) ?? true {
+                    model.section = sec
+                    if sec == .processes, let k = key(2002) { model.inspector = true; model.select(k) } // the list with one process inspected
+                    await wait(sec == .storage ? 6.0 : 3.0)
+                    // STILL lets a recorder with screen-capture permission take the picture when this build has none.
+                    front() // every still shows an active window
+                    print("STILL \(sec.rawValue.lowercased())"); fflush(stdout); await wait(2.5)
+                    await TourShot.save(sec.rawValue.lowercased(), dir)
+                    if sec == .processes { // and with the inspector closed: the toolbar keeps a full search field
+                        model.inspector = false; await wait(2.0)
+                        front(); print("STILL processes-closed"); fflush(stdout); await wait(2.5)
+                    }
+                }
                 return done()
             case "history": // switching the time range
                 model.section = .history; await wait(2.0)
@@ -348,8 +490,8 @@ extension Demo {
             default: break
             }
             model.section = .overview; await wait(4.0)
-            for (s, t) in [(Section.stacks, 3.0), (.agents, 3.0), (.services, 2.8), (.history, 2.8)] { model.section = s; await wait(t) }
-            model.section = .overview; await wait(1.2)
+            for (s, t) in [(Section.projects, 3.0), (.agents, 3.0), (.ports, 2.8), (.history, 2.8)] { model.section = s; await wait(t) }
+            model.section = .overview; await wait(2.5)
             model.paletteSeed = "4000"; model.palette = true; await wait(3.6)
             model.palette = false; await wait(1.0)
             done()
@@ -384,7 +526,8 @@ final class DemoSource: ProcessSource, @unchecked Sendable { // only touched on 
         s.efficiencyCores = 2
         s.memoryTotal = 32 << 30; s.memoryUsed = UInt64(Double(21 << 30) + 1.2e9 * w)
         s.app = UInt64(Double(s.memoryUsed) * 0.74); s.wired = 3 << 30; s.compressed = 1_300_000_000; s.cached = 6 << 30; s.swapUsed = 0
-        s.down = 180_000 + 900_000 * Demo.wave(tick * 5, 1); s.up = 22_000 + 60_000 * Demo.wave(tick * 4, 2)
+        // At least what the apps on the Network screen move between them, so the totals and the rows agree.
+        s.down = 560_000 + 380_000 * Demo.wave(tick * 5, 1); s.up = 160_000 + 60_000 * Demo.wave(tick * 4, 2)
         s.received = UInt64(310_000_000 + tick * 400_000); s.sent = UInt64(42_000_000 + tick * 50_000)
         s.diskTotal = 994_000_000_000; s.diskFree = 412_000_000_000
         return s
@@ -392,7 +535,7 @@ final class DemoSource: ProcessSource, @unchecked Sendable { // only touched on 
     func detail(_ key: ProcKey) -> Detail? {
         guard let p = Demo.procs.first(where: { $0.pid == key.pid }) else { return nil }
         let ring = cpuRing[p.pid] ?? []
-        return Detail(key: key, threads: Int(p.pid % 23) + 4, files: ["3  \(p.cwd)/package.json", "4  \(p.cwd)/storage/logs/laravel.log"].filter { _ in p.root != nil },
+        return Detail(key: key, threads: Int(p.pid % 23) + 4, files: p.root.map { Demo.files[$0] ?? ["package.json"] }?.enumerated().map { "\($0.offset + 3)  \(p.cwd)/\($0.element)" } ?? [],
                       sockets: p.ports.map { "5  TCP \(p.address):\($0) listening" } + (p.root != nil ? ["6  TCP 127.0.0.1:52811 → 127.0.0.1:5432"] : []),
                       cpuHistory: ring, memoryHistory: ring.map { _ in Float(p.mem) })
     }
@@ -403,10 +546,11 @@ final class DemoSource: ProcessSource, @unchecked Sendable { // only touched on 
 @MainActor enum TourShot {
     static func save(_ name: String, _ dir: String) async {
         guard let c = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true) else { return }
-        // The status item's button (status level) is left out; it is a strip at the top of the screen.
-        let status = Int(CGWindowLevelForKey(.statusWindow)), pid = getpid()
+        // The status item's button is a strip at the top of the screen, too small to pass the size check; its panel,
+        // at the same window level, is kept.
+        let pid = getpid()
         let own: [SCWindow] = c.windows.filter { $0.owningApplication?.processID == pid }
-        let mine: [SCWindow] = own.filter { w in w.windowLayer != status && w.frame.width > 40 && w.frame.height > 40 }
+        let mine: [SCWindow] = own.filter { w in w.frame.width > 40 && w.frame.height > 40 }
         // One image per display that shows any of them, cropped to the area they cover there.
         for (i, d) in c.displays.filter({ d in mine.contains { $0.frame.intersects(d.frame) } }).enumerated() {
             let here = mine.filter { $0.frame.intersects(d.frame) }

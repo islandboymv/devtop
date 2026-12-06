@@ -20,22 +20,52 @@ struct AgentsScreen: View {
     @ObservedObject var store: DigestStore
     @ObservedObject var git: GitStore
     @ObservedObject var extras: ExtrasStore
+    @ObservedObject var live: Live
+    @AppStorage("agentsTimelineMinutes") private var minutes = 360
     var body: some View {
         let a = store.digest.agents.filter { Query(model.query).matches($0.proc) }
-        let recent = extras.records.filter { ($0.ended ?? Date()) > Date().addingTimeInterval(-86400) }.sorted { $0.start > $1.start }
-        if a.isEmpty && recent.isEmpty && extras.leftovers.isEmpty { Empty(title: "No coding agents running", icon: "sparkles", text: "Terminal coding agents such as Codex, Gemini CLI and Aider appear here while they run.") }
+        let now = Date(), window = now.addingTimeInterval(-Double(minutes) * 60)
+        let recent = extras.records.filter { ($0.ended ?? now) > window }.sorted { $0.start > $1.start }
+        if a.isEmpty && extras.records.isEmpty && extras.leftovers.isEmpty { Empty(title: "No coding agents running", icon: "sparkles", text: "Terminal coding agents such as Claude Code, Codex, Gemini CLI and Aider appear here while they run, with what each one started and how long it worked.") }
         else {
             Screen {
+                AgentSummary(running: a, records: extras.records)
                 if !a.isEmpty {
-                    ScreenNote("\(a.count) running · \(a.filter(\.working).count) working · \(Format.memory(a.reduce(0) { $0 + $1.memory })) in total")
-                    CardGrid(count: a.count, minimum: 340) {
-                        ForEach(a) { AgentCard(session: $0, model: model, git: $0.projectRoot.flatMap { git.info[$0] }) }
+                    Block(title: "Running", count: a.count) {
+                        CardGrid(count: a.count, minimum: 400, maximum: 640) { // three across on a wide window
+                            ForEach(a) { s in
+                                AgentCard(session: s, model: model, git: s.projectRoot.flatMap { git.info[$0] },
+                                          record: extras.records.first { $0.pid == s.proc.pid && $0.start == s.proc.key.start },
+                                          cores: max(1, live.stats.cores.count), ram: live.stats.memoryTotal)
+                            }
+                        }
                     }
                 }
                 if !extras.leftovers.isEmpty { LeftoversView(model: model, leftovers: extras.leftovers) }
-                if !recent.isEmpty { AgentTimeline(records: Array(recent.prefix(24))) }
+                AgentTimeline(records: Array(recent.prefix(24)), minutes: $minutes)
             }
         }
+    }
+}
+
+/// Today at a glance, like Overview's figures: who is running and working, how long they worked, what they started.
+struct AgentSummary: View {
+    let running: [AgentSession], records: [AgentRecord]
+    var body: some View {
+        let now = Date(), today = Calendar.current.startOfDay(for: now)
+        let todays = records.filter { ($0.ended ?? now) > today }
+        // Working time inside today only, so a session from yesterday counts just its share.
+        let worked = todays.reduce(0.0) { t, r in t + r.spans.filter(\.working).reduce(0) { $0 + max(0, $1.to.timeIntervalSince(max($1.from, today))) } }
+        let started = todays.reduce(0) { $0 + $1.children.filter { Double($0.start) / 1e6 >= today.timeIntervalSince1970 }.count }
+        let ports = Set(todays.flatMap(\.ports)).count
+        HStack(spacing: 0) {
+            SummaryFigure(icon: "sparkles", title: "Running", value: "\(running.count)", "\(running.filter(\.working).count) working now", Theme.disk)
+            SummaryFigure(icon: "timer", title: "Worked today", value: AgentAnalysis.span(worked), "across \(todays.count) \(todays.count == 1 ? "session" : "sessions")", Theme.cpu)
+            SummaryFigure(icon: "square.stack.3d.up", title: "Started today", value: "\(started)", started == 1 ? "process" : "processes", Theme.cpu2)
+            SummaryFigure(icon: "network", title: "Ports opened", value: "\(ports)", "today", Theme.network)
+            SummaryFigure(icon: "memorychip", title: "Memory", value: Format.memory(running.reduce(0) { $0 + $1.memory }), "used by agents now", Theme.memory)
+        }
+        .card()
     }
 }
 
@@ -58,7 +88,7 @@ struct LeftoversView: View {
                         }
                         HStack {
                             Button("Inspect") { model.inspect(l.proc.key) }.secondaryAction()
-                            Button("Stop…") { model.stopTree(l.proc) }.secondaryAction()
+                            Button("Stop…") { model.stopTree(l.proc) }.destructiveAction()
                         }.controlSize(.small)
                     }
                 }
@@ -69,10 +99,25 @@ struct LeftoversView: View {
 
 struct AgentTimeline: View {
     let records: [AgentRecord]
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Binding var minutes: Int
+    /// The ranges on offer, in minutes: the last minute up to the last week.
+    static let ranges = [1, 15, 60, 360, 1440, 10080]
+    static func label(_ m: Int) -> String { m < 60 ? "\(m) min" : m <= 1440 ? "\(m / 60) h" : "\(m / 1440) d" }
+    static func phrase(_ m: Int) -> String { m == 1 ? "minute" : m < 60 ? "\(m) minutes" : m == 60 ? "hour" : m < 1440 ? "\(m / 60) hours" : m == 1440 ? "24 hours" : "week" }
     var body: some View {
-        // The axis covers what the title says, so a session running for days starts at the left edge instead of stretching it.
-        let now = Date(), from = max(now.addingTimeInterval(-86400), min(records.map(\.began).min() ?? now, now.addingTimeInterval(-3600)))
-        Block(title: "Sessions, last 24 hours", count: records.count) {
+        // The axis covers what the range says, so a session running for days starts at the left edge instead of stretching it.
+        let now = Date(), from = now.addingTimeInterval(-Double(minutes) * 60)
+        VStack(alignment: .leading, spacing: Metrics.inner) {
+            HStack {
+                Heading(title: "Sessions", count: records.count)
+                Spacer()
+                GlassSegments(Self.ranges, selection: Binding(get: { minutes }, set: { m in withAnimation(reduceMotion ? nil : Motion.zoom) { minutes = m } }), width: 58) { Self.label($0) }
+            }
+            // A new range zooms: the axis and every lane glide to the new start time (they're Animatable), rows fade in and out.
+            Group {
+            if records.isEmpty { Text("No sessions in the last \(Self.phrase(minutes)).").foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).card() }
+            else {
             VStack(spacing: 0) {
                 row { Text("Session") } lane: { TimeAxis(from: from, to: now) } values: { ("Working", "Length", "Processes", "Ports") }
                     .font(.caption).foregroundStyle(.secondary).padding(.bottom, 8)
@@ -81,7 +126,7 @@ struct AgentTimeline: View {
                     row {
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 6) {
-                                Circle().fill(r.ended == nil ? Color(nsColor: Theme.disk) : Color.secondary.opacity(0.35)).frame(width: 7, height: 7)
+                                Circle().fill(r.ended == nil ? Color(nsColor: Tone.good.color) : Color.secondary.opacity(0.35)).frame(width: 7, height: 7)
                                     .help(r.ended == nil ? "Running" : "Ended")
                                 Text(r.name ?? "No project").fontWeight(.medium).lineLimit(1)
                             }
@@ -94,6 +139,8 @@ struct AgentTimeline: View {
                     .opacity(r.ended == nil ? 1 : 0.7)
                 }
             }.card()
+            }
+            }
         }
     }
     /// One line of the chart: the session, its lane (the only part that stretches), then fixed columns so every row lines up.
@@ -119,30 +166,41 @@ struct AgentTimeline: View {
     private func span(_ s: Double) -> String { s < 60 ? "\(Int(s))s" : s < 3600 ? "\(Int(s / 60))m" : "\(Int(s / 3600))h \(Int(s) % 3600 / 60)m" }
 }
 
-/// Whole hours to mark on a session axis: every 1, 2, 3 or 6 hours depending on how much it covers.
+/// Times to mark on a session axis: round seconds, minutes, hours or days, about four to eight across whatever it covers.
 enum TimeTicks {
+    static let steps: [TimeInterval] = [15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400]
+    static func step(_ from: Date, _ to: Date) -> TimeInterval {
+        let span = to.timeIntervalSince(from)
+        return steps.first { span / $0 <= 8 } ?? 86400
+    }
     static func make(_ from: Date, _ to: Date) -> [Date] {
-        let hours = to.timeIntervalSince(from) / 3600
-        let step = hours <= 3 ? 1 : hours <= 8 ? 2 : hours <= 14 ? 3 : 6
-        let cal = Calendar.current
-        guard var t = cal.dateInterval(of: .hour, for: from)?.end else { return [] }
-        while cal.component(.hour, from: t) % step != 0 { t = t.addingTimeInterval(3600) }
+        let step = step(from, to)
+        // Lined up with the local clock, so marks fall on 18:00, 18:15 or midnight rather than at odd times.
+        let offset = TimeInterval(TimeZone.current.secondsFromGMT(for: from))
+        var t = ((from.timeIntervalSince1970 + offset) / step).rounded(.up) * step - offset
         var out: [Date] = []
-        while t < to { out.append(t); t = t.addingTimeInterval(Double(step) * 3600) }
+        while t < to.timeIntervalSince1970 { out.append(Date(timeIntervalSince1970: t)); t += step }
         return out
+    }
+    /// "18:00", "18:04:30" for steps under a minute, "Wed 3" for days.
+    static func label(_ d: Date, step: TimeInterval) -> String {
+        step < 60 ? d.formatted(.dateTime.hour().minute().second()) : step >= 86400 ? d.formatted(.dateTime.weekday(.abbreviated).day()) : d.formatted(date: .omitted, time: .shortened)
     }
 }
 
 /// Clock times above the session lanes, ending in "now".
-struct TimeAxis: View {
-    let from: Date, to: Date
+struct TimeAxis: View, Animatable {
+    var from: Date
+    let to: Date
+    var animatableData: Double { get { from.timeIntervalSinceReferenceDate } set { from = Date(timeIntervalSinceReferenceDate: newValue) } }
     var body: some View {
         GeometryReader { g in
             let w = g.size.width, total = to.timeIntervalSince(from)
             ZStack(alignment: .topLeading) {
+                let step = TimeTicks.step(from, to)
                 ForEach(TimeTicks.make(from, to), id: \.self) { t in
                     let x = w * t.timeIntervalSince(from) / total
-                    if x > 18, x < w - 44 { Text(t.formatted(date: .omitted, time: .shortened)).fixedSize().position(x: x, y: 7) }
+                    if x > 30, x < w - 50 { Text(TimeTicks.label(t, step: step)).fixedSize().position(x: x, y: 7) }
                 }
                 Text("now").fixedSize().position(x: w - 12, y: 7)
             }
@@ -151,10 +209,13 @@ struct TimeAxis: View {
 }
 
 /// One session across the axis: a quiet track while it ran, green where it was working.
-struct SessionLane: View {
-    let record: AgentRecord, from: Date, to: Date
+struct SessionLane: View, Animatable {
+    let record: AgentRecord
+    var from: Date
+    let to: Date
+    var animatableData: Double { get { from.timeIntervalSinceReferenceDate } set { from = Date(timeIntervalSinceReferenceDate: newValue) } }
     var body: some View {
-        let green = Color(nsColor: Theme.disk), ticks = TimeTicks.make(from, to)
+        let green = Color(nsColor: Tone.good.color), ticks = TimeTicks.make(from, to)
         Canvas { ctx, size in
             let total = to.timeIntervalSince(from), h: CGFloat = 6, y = (size.height - h) / 2
             func x(_ d: Date) -> CGFloat { min(size.width, max(0, size.width * d.timeIntervalSince(from) / total)) }
@@ -173,110 +234,118 @@ struct SessionLane: View {
 
 struct AgentCard: View {
     let session: AgentSession, model: Model, git: GitInfo?
+    var record: AgentRecord? = nil
+    var cores = 1
+    var ram: UInt64 = 0
+    private var folder: String { session.projectRoot ?? session.proc.cwd }
     var body: some View {
-        VStack(alignment: .leading, spacing: Metrics.inner) {
-            CardHeader(title: session.project ?? "No project", icon: Icons.icon(session.proc)) {
+        let share = ram > 0 ? Double(session.memory) / Double(ram) : 0
+        let notes = AgentAnalysis.notes(session: session, record: record, git: git)
+        VStack(alignment: .leading, spacing: 14) {
+            // Who and where: the tool, the project it works in, and whether it is working right now.
+            HStack(alignment: .top, spacing: 8) {
+                Image(nsImage: Icons.icon(session.proc, side: 32, framework: false)).resizable().interpolation(.high).frame(width: 32, height: 32)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(session.project ?? "No project").fontWeight(.semibold).lineLimit(1)
+                    Text("\(session.tool) · since \(since)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                if let git {
+                    Label(git.summary, systemImage: "arrow.triangle.branch").font(.caption).lineLimit(1)
+                        .foregroundStyle(git.dirty ? Color(nsColor: Tone.warning.color) : .secondary)
+                }
                 Pill(session.working ? "Working" : "Idle", session.working ? .good : .neutral)
             }
-            Text("\(session.tool) · PID \(String(session.proc.pid)) · up \(Format.uptime(session.proc.key))").font(.caption).foregroundStyle(.secondary)
-            if let git { Label(git.summary, systemImage: "arrow.triangle.branch").font(.caption).foregroundStyle(git.dirty ? Color(nsColor: Theme.memory) : .secondary).lineLimit(1) }
-            HStack(spacing: 18) {
-                KeyValue("CPU", Format.cpu(session.cpu)); KeyValue("Memory", Format.memory(session.memory)); KeyValue("Started", session.children.count == 1 ? "1 process" : "\(session.children.count) processes")
-            }
-            if !session.children.isEmpty {
-                Divider()
-                ForEach(session.children.sorted { ($0.cpu ?? 0, $0.memory ?? 0) > ($1.cpu ?? 0, $1.memory ?? 0) }.prefix(6), id: \.key) { p in
-                    Button { model.inspect(p.key) } label: {
-                        ProcessLine(proc: p, detail: p.command, value: "\(Format.cpu(p.cpu))  \(Format.memory(p.memory))")
-                    }.buttonStyle(.plain)
+            .frame(height: 34, alignment: .top)
+            HStack(alignment: .center, spacing: 14) {
+                GaugeBlock(value: min(1, session.cpu / Double(100 * cores)), text: Format.cpu(session.cpu), caption: "CPU", from: Theme.cpu, to: Theme.cpu2, size: 80)
+                    .help("\(Format.cpu(session.cpu)) of one core, with everything it started; the ring is its share of all \(cores) cores")
+                GaugeBlock(value: min(1, share), text: Format.memory(session.memory), caption: "\(Int((share * 100).rounded()))% of RAM", from: Theme.memory, to: Theme.memory2, size: 80)
+                VStack(spacing: 6) {
+                    Stat(name: "Started", value: session.children.count == 1 ? "1 process" : "\(session.children.count) processes")
+                    Stat(name: "Ports", value: session.ports.isEmpty ? "none" : session.ports.map { ":\($0)" }.joined(separator: " "))
+                    Stat(name: "Open for", value: Format.uptime(session.proc.key))
+                    Stat(name: "Worked", value: record.map { AgentAnalysis.span($0.workingSeconds) } ?? "–")
                 }
-                if session.children.count > 6 { Text("and \(session.children.count - 6) more").font(.caption).foregroundStyle(.secondary) }
             }
+            activity
+            started
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Worth knowing").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                ForEach(notes.prefix(3)) { n in
+                    Label { Text(n.text).font(.caption).lineLimit(2).fixedSize(horizontal: false, vertical: true) } icon: {
+                        Image(systemName: n.icon).foregroundStyle(Color(nsColor: n.tone.color))
+                    }
+                }
+            }
+            Spacer(minLength: 0)
             CardActions {
-                FolderButtons(folder: session.projectRoot ?? session.proc.cwd)
+                FolderButtons(folder: folder)
+                Menu {
+                    if session.projectRoot != nil { Button("Show Project") { model.show(.projects, query: session.project ?? "") } }
+                    Button("Show Its Processes") { model.show(.processes, query: "pid:\(session.proc.pid)") }
+                    Divider()
+                    Button("Copy PID") { Format.copy(String(session.proc.pid)) }
+                    Button("Copy Folder Path") { Format.copy(folder) }
+                } label: { Image(systemName: "ellipsis.circle").foregroundStyle(.secondary) }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("More actions").accessibilityLabel("More actions")
             } trailing: {
                 Button("Inspect") { model.inspect(session.proc.key) }.secondaryAction()
-                Button("Stop…") { model.stopTree(session.proc) }.secondaryAction()
+                Button("Stop…") { model.stopTree(session.proc) }.destructiveAction()
             }
-        }.card(session.working ? Theme.disk : nil, fill: true)
+        }
+        .card(fill: true)
+        .help(folder)
+    }
+
+    /// "19:17" today, "3 Dec 19:17" before.
+    private var since: String {
+        let d = Date(timeIntervalSince1970: Double(session.proc.key.start) / 1e6)
+        return Calendar.current.isDateInToday(d) ? d.formatted(date: .omitted, time: .shortened) : d.formatted(.dateTime.day().month().hour().minute())
+    }
+
+    /// When it worked during this session (green), over at most the last 24 hours.
+    private var activity: some View {
+        let now = Date()
+        let from = max(now.addingTimeInterval(-86400), Date(timeIntervalSince1970: Double(session.proc.key.start) / 1e6))
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(now.timeIntervalSince(from) >= 86000 ? "Activity · last 24 hours" : "Activity · this session").font(.caption.weight(.semibold)).foregroundStyle(Color(nsColor: Tone.good.color))
+                Spacer()
+                if let r = record {
+                    let length = now.timeIntervalSince(r.began)
+                    Text("worked \(AgentAnalysis.span(r.workingSeconds)) of \(AgentAnalysis.span(length))").font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                }
+            }
+            Group {
+                if let r = record { SessionLane(record: r, from: from, to: now) }
+                else { Text("Activity shows once Devtop has watched it for a minute.").font(.caption).foregroundStyle(.tertiary) }
+            }.frame(height: 18)
+        }
+    }
+
+    /// The busiest things it started (the agent's own helpers included), at most three.
+    private var started: some View {
+        let top = session.children.sorted { ($0.cpu ?? 0, $0.memory ?? 0) > ($1.cpu ?? 0, $1.memory ?? 0) }.prefix(3)
+        return VStack(alignment: .leading, spacing: 6) {
+            Text("What it started").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            if top.isEmpty { Text("Nothing running").font(.caption).foregroundStyle(.tertiary) }
+            ForEach(Array(top), id: \.key) { p in
+                Button { model.inspect(p.key) } label: {
+                    HStack(spacing: 8) {
+                        Image(nsImage: Icons.icon(p)).frame(width: 18, height: 18)
+                        Text(p.label).font(.caption).lineLimit(1)
+                        if !p.listeners.isEmpty { Text(Set(p.listeners.map(\.port)).sorted().map { ":\($0)" }.joined(separator: " ")).font(.caption).foregroundStyle(Color(nsColor: Tone.info.color)) }
+                        Spacer(minLength: 8)
+                        Text("\(Format.cpu(p.cpu))  \(Format.memory(p.memory))").font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                    }.contentShape(Rectangle())
+                }.buttonStyle(.plain).help(p.command.isEmpty ? p.label : p.command)
+            }
+        }
     }
 }
 
 // MARK: Docker
-
-struct DockerScreen: View {
-    let model: Model
-    @ObservedObject var store: DockerStore
-    @State private var logs: Container?
-    var body: some View {
-        let q = model.query.lowercased()
-        let list = store.containers.filter { q.isEmpty || $0.name.lowercased().contains(q) || $0.image.lowercased().contains(q) || ($0.compose ?? "").lowercased().contains(q) || $0.ports.contains { String($0) == q } }
-        Group {
-            if store.available == nil { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
-            else if store.available == false {
-                VStack(spacing: Metrics.gap) {
-                    Empty(title: "Docker isn't running", icon: "shippingbox", text: "Start Docker Desktop, OrbStack or Colima to see your containers.").frame(maxHeight: 220)
-                    ForEach(Integrations.others.filter { ["Docker", "OrbStack"].contains($0.name) }) { a in Button("Open \(a.name)") { Integrations.launch(a) }.primaryAction() }
-                }.frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if list.isEmpty { Empty(title: q.isEmpty ? "No containers" : "No matches", icon: "shippingbox", text: q.isEmpty ? "Containers appear here once you create them." : "No container matches this search.") }
-            else {
-                Screen {
-                    if let e = store.error { Notice(symbol: "exclamationmark.triangle", tone: .critical, title: "Docker reported a problem", text: e).card(Theme.critical) }
-                    ScreenNote("\(list.filter(\.running).count) running · \(Format.memory(list.reduce(0) { $0 + ($1.memory ?? 0) })) in total")
-                    // One grid for every container so single-container projects share rows; each card names its project.
-                    CardGrid(count: list.count, minimum: 330, maximum: 620) {
-                        ForEach(ordered(list)) { c in ContainerCard(container: c, busy: store.busy.contains(c.id), model: model) { logs = c } }
-                    }
-                }
-            }
-        }
-        .onAppear { store.refresh(every: 0, force: true) }
-        .sheet(item: $logs) { LogSheet(container: $0, store: store) }
-        .onReceive(NotificationCenter.default.publisher(for: Tour.open)) { n in if n.object as? String == "dockerLogs" { logs = store.containers.first } else if n.object as? String == "close" { logs = nil } }
-    }
-    /// Running first, then by compose project (standalone last), then name, so a project's containers sit together.
-    private func ordered(_ l: [Container]) -> [Container] {
-        l.sorted { a, b in
-            if a.running != b.running { return a.running }
-            let pa = a.compose ?? "~", pb = b.compose ?? "~"
-            return pa != pb ? pa < pb : a.name < b.name
-        }
-    }
-}
-
-struct ContainerCard: View {
-    let container: Container, busy: Bool, model: Model
-    let showLogs: () -> Void
-    var body: some View {
-        VStack(alignment: .leading, spacing: Metrics.inner) {
-            CardHeader(title: container.name) { Pill(container.state.capitalized, container.running ? .good : .neutral) }
-            HStack(spacing: 6) {
-                Label(container.compose ?? "Standalone", systemImage: container.compose == nil ? "shippingbox" : "square.stack.3d.up")
-                    .foregroundStyle(Color(nsColor: Theme.cpu)).lineLimit(1).layoutPriority(1)
-                Text("·").foregroundStyle(.tertiary)
-                Text(container.image).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-            }.font(.caption)
-            HStack(spacing: 14) {
-                Text(container.status).foregroundStyle(.secondary).lineLimit(1)
-                Spacer()
-                if container.running { Text(Format.cpu(container.cpu)); Text(Format.memory(container.memory)) }
-            }.font(.caption).monospacedDigit()
-            CardActions {
-                ForEach(container.ports, id: \.self) { p in Link(destination: URL(string: "http://localhost:\(p)")!) { Text(verbatim: ":\(p)").monospacedDigit() } }
-            } trailing: {
-                if busy { ProgressView().controlSize(.small) }
-                else {
-                    if let f = container.folder { IconButton("chevron.left.forwardslash.chevron.right", "Open compose folder") { Integrations.open(f, in: Integrations.editor) } }
-                    IconButton("text.alignleft", "Logs") { showLogs() }
-                    if container.running {
-                        IconButton("arrow.clockwise", "Restart") { model.confirm(.restart, container) }
-                        IconButton("stop.circle", "Stop") { model.confirm(.stop, container) }
-                    } else { IconButton("play.circle", "Start") { model.docker.perform(.start, container) } }
-                }
-            }
-        }.card(container.running ? Theme.disk : nil, fill: true)
-    }
-}
 
 struct LogSheet: View {
     let container: Container, store: DockerStore
@@ -318,13 +387,20 @@ struct HistoryScreen: View {
                         $0 == History.system ? "This Mac" : ($0 as NSString).lastPathComponent
                     }.frame(maxWidth: 300, alignment: .leading)
                 } trailing: {
-                    Picker("Range", selection: $range) { ForEach(Range.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
-                        .pickerStyle(.segmented).labelsHidden().fixedSize() // the system control, glass on macOS 26
-                    Button { export() } label: { Label("Export CSV", systemImage: "square.and.arrow.up") }.secondaryAction().disabled(points.isEmpty)
+                    GlassSegments(Range.allCases, selection: $range, width: 52) { $0.rawValue }
+                    Button { export() } label: { Label("Export CSV", systemImage: "square.and.arrow.up") }.secondaryAction().controlSize(.large).disabled(points.isEmpty) // as tall as the range control beside it
                 }
                 if model.history == nil { Empty(title: "History is unavailable", icon: "chart.xyaxis.line", text: "The history file could not be opened.") }
                 else if points.count < 2 { Empty(title: "Collecting history", icon: "chart.xyaxis.line", text: "One point is saved each minute while the app runs. Come back in a few minutes.").frame(height: 220) }
                 else {
+                    summary
+                    Block(title: "Worth knowing") {
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach(HistoryAnalysis.notes(points: points, totals: totals, builds: builds.filter { $0.started >= Date().addingTimeInterval(-max(shown.seconds, 7 * 86400)) }, scope: selected)) { n in
+                                Label { Text(n.text) } icon: { Image(systemName: n.icon).foregroundStyle(Color(nsColor: n.tone.color)) }
+                            }
+                        }.card()
+                    }
                     CardGrid(count: 2, minimum: 460) {
                         chart("CPU", "%", Theme.cpu) { $0.cpu }
                         chart("Memory", " GB", Theme.memory) { $0.memory / 1_073_741_824 }
@@ -348,9 +424,27 @@ struct HistoryScreen: View {
                 }
         }
         .onReceive(NotificationCenter.default.publisher(for: Tour.historyRange)) { n in
-            if let r = (n.object as? String).flatMap(Range.init(rawValue:)) { withAnimation(.snappy(duration: 0.3)) { range = r } }
+            if let r = (n.object as? String).flatMap(Range.init(rawValue:)) { withAnimation(Motion.content) { range = r } }
         }
         .task(id: "\(range.rawValue)|\(selected)|\(target)|\(model.extras.builds)") { while !Task.isCancelled { await load(); try? await Task.sleep(for: .seconds(60)) } }
+    }
+
+    /// The chosen period at a glance, like Overview's figures.
+    private var summary: some View {
+        let cpu = points.map(\.cpu), mem = points.map(\.memory)
+        let peakCPU = points.max { $0.cpu < $1.cpu }, peakMem = points.max { $0.memory < $1.memory }
+        let ran = builds.filter { $0.started >= Date().addingTimeInterval(-shown.seconds) }
+        let busiest = totals.max { $0.averageCPU * Double($0.minutes) < $1.averageCPU * Double($1.minutes) }
+        return HStack(spacing: 0) {
+            SummaryFigure(icon: "cpu", title: "Average CPU", value: Format.cpu(cpu.reduce(0, +) / Double(max(1, cpu.count))), "over \(shown.rawValue)", Theme.cpu)
+            SummaryFigure(icon: "flame", title: "Peak CPU", value: Format.cpu(peakCPU?.cpu ?? 0), peakCPU.map { HistoryAnalysis.when($0.time) } ?? "", Theme.cpu2)
+            SummaryFigure(icon: "memorychip", title: "Average memory", value: Format.memory(UInt64(mem.reduce(0, +) / Double(max(1, mem.count)))), "over \(shown.rawValue)", Theme.memory)
+            SummaryFigure(icon: "arrow.up.to.line", title: "Peak memory", value: Format.memory(UInt64(peakMem?.memory ?? 0)), peakMem.map { HistoryAnalysis.when($0.time) } ?? "", Theme.memory2)
+            SummaryFigure(icon: "hammer", title: "Builds and tests", value: "\(ran.count)", ran.isEmpty ? "none in this period" : "\(AgentAnalysis.span(ran.reduce(0) { $0 + $1.seconds })) in total", Theme.disk)
+            if selected == History.system {
+                SummaryFigure(icon: "folder", title: "Busiest project", value: busiest.map { ($0.project as NSString).lastPathComponent } ?? "–", busiest.map { "\(Format.cpu($0.averageCPU)) on average" } ?? "", Theme.network)
+            }
+        }.card()
     }
 
     @ViewBuilder private var responses: some View {
@@ -432,9 +526,9 @@ struct BuildTimes: View {
                             if let base, base > 0 {
                                 let change = (last - base) / base
                                 Text(abs(change) < 0.1 ? "–" : String(format: "%+.0f%%", change * 100))
-                                    .foregroundStyle(change > 0.25 ? Color(nsColor: Theme.critical) : change < -0.1 ? Color(nsColor: Theme.disk) : .secondary)
+                                    .foregroundStyle(change > 0.25 ? Color(nsColor: Tone.critical.color) : change < -0.1 ? Color(nsColor: Tone.good.color) : .secondary)
                             } else { Text("–").foregroundStyle(.secondary) }
-                            Sparkline(values: secs.suffix(20).map(Float.init), color: Color(nsColor: Theme.cpu)).frame(width: 110, height: 18)
+                            Sparkline(values: secs.suffix(20).map(Float.init), color: Color(nsColor: Theme.cpu)).frame(minWidth: 110, maxWidth: .infinity).frame(height: 18) // the rest of the row
                         }.monospacedDigit().font(.callout)
                     }
                 }
@@ -457,127 +551,127 @@ struct BuildTimes: View {
 
 // MARK: Storage
 
+/// What developer tools keep on disk and what can go: it scans by itself once per launch, puts what is safe to clean
+/// first, then caches and project folders, each listed once.
 struct StorageScreen: View {
     let model: Model
     @ObservedObject var store: StorageStore
+    @ObservedObject var live: Live
+    @State private var allCaches = false
+    @State private var allFolders = false
     var body: some View {
-        let q = model.query.lowercased(), items = store.items.filter { q.isEmpty || $0.name.lowercased().contains(q) }
-        Group {
-            if items.isEmpty && !store.scanning {
-                VStack(spacing: Metrics.section) {
-                    Empty(title: store.scanned ? "Nothing large found" : "See what developer tools are storing", icon: "externaldrive",
-                          text: "Scans caches and rebuildable project folders such as node_modules. Nothing is deleted.").frame(maxHeight: 220)
-                    Button("Scan") { scan() }.primaryAction()
-                    cleanup.frame(maxWidth: 820)
-                }.padding(Metrics.page).frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                Screen {
-                    ScreenBar {
-                        ScreenNote("\(Format.bytes(items.reduce(0) { $0 + $1.bytes })) in \(items.count) places")
-                        if store.scanning { ProgressView().controlSize(.small) }
-                    } trailing: {
-                        if store.scanning { Button("Cancel") { store.cancel() }.secondaryAction() } else { Button("Scan Again") { scan() }.secondaryAction() }
+        let q = model.query.lowercased(), items = store.items.filter { q.isEmpty || $0.name.lowercased().contains(q) || $0.path.lowercased().contains(q) }
+        let inCleanup = StorageAnalysis.cleanupPaths(store.cleanup)
+        let caches = items.filter { $0.kind == "Cache" }, folders = items.filter { $0.kind == "Project" && !inCleanup.contains($0.path) }
+        Screen {
+            summary(items)
+            Block(title: "Worth knowing") {
+                VStack(alignment: .leading, spacing: 8) {
+                    if store.scanning || store.finding { Label("Scanning developer caches and project folders…", systemImage: "magnifyingglass").foregroundStyle(.secondary) }
+                    ForEach(StorageAnalysis.notes(items: store.items, cleanup: store.cleanup, diskTotal: live.stats.diskTotal, diskFree: live.stats.diskFree)) { n in
+                        Label { Text(n.text) } icon: { Image(systemName: n.icon).foregroundStyle(Color(nsColor: n.tone.color)) }
                     }
-                    CardGrid(count: Set(items.map(\.kind)).count, minimum: 480) {
-                        list("Caches", items.filter { $0.kind == "Cache" }, Theme.network)
-                        list("Project folders", items.filter { $0.kind == "Project" }, Theme.disk)
-                    }
-                    cleanup
+                    Text("Nothing is deleted without asking, and folders go to the Bin.").font(.caption).foregroundStyle(.tertiary)
+                }.card()
+            }
+            cleanup
+            if !caches.isEmpty || !folders.isEmpty {
+                HStack(alignment: .top, spacing: Metrics.gap) {
+                    if !caches.isEmpty { list("Caches", caches, Theme.network, all: $allCaches) }
+                    if !folders.isEmpty { list("Project folders", folders, Theme.disk, all: $allFolders) }
                 }
             }
         }
+        .onAppear { if !store.scanned && !store.scanning { scan() } } // once per launch, on first visit
     }
+
+    /// The disk at a glance, like Overview's figures.
+    private func summary(_ items: [StorageItem]) -> some View {
+        let s = live.stats
+        let caches = items.filter { $0.kind == "Cache" }.reduce(0) { $0 + $1.bytes }, folders = items.filter { $0.kind == "Project" }.reduce(0) { $0 + $1.bytes }
+        let safe = store.cleanup?.compactMap(\.bytes).reduce(0, +)
+        let biggest = items.max { $0.bytes < $1.bytes }
+        return HStack(spacing: 0) {
+            SummaryFigure(icon: "internaldrive", title: "Free", value: s.diskTotal > 0 ? Format.bytes(s.diskFree) : "–", s.diskTotal > 0 ? "of \(Format.bytes(s.diskTotal))" : "", Theme.disk)
+            SummaryFigure(icon: "archivebox", title: "Caches", value: store.scanned || caches > 0 ? Format.bytes(caches) : "…", "developer tools", Theme.network)
+            SummaryFigure(icon: "folder", title: "Project folders", value: store.scanned || folders > 0 ? Format.bytes(folders) : "…", "rebuildable", Theme.cpu)
+            SummaryFigure(icon: "sparkles", title: "Safe to clean", value: safe.map { Format.bytes($0) } ?? "…", store.cleanup.map { "\($0.count) \($0.count == 1 ? "item" : "items")" } ?? "looking", Theme.memory)
+            SummaryFigure(icon: "arrow.up.right.square", title: "Largest", value: biggest.map { Format.bytes($0.bytes) } ?? "…", biggest?.name ?? "", Theme.cpu2)
+        }.card()
+    }
+
     @ViewBuilder private var cleanup: some View {
-        VStack(alignment: .leading, spacing: Metrics.inner) {
-            CardHeader(title: "Safe to clean", detail: store.cleanup.map { "\($0.count) · \(Format.bytes($0.compactMap(\.bytes).reduce(0, +)))" }) {
-                if store.finding { ProgressView().controlSize(.small) }
-                Button(store.cleanup == nil ? "Find" : "Look Again") { store.findCleanup(projects: projects, docker: model.docker.available == true ? model.docker.client : nil) }
-                    .controlSize(.small).secondaryAction().disabled(store.finding)
-            }
-            Text("Build folders in projects untouched for 90 days, old device support files, unavailable simulators, stopped containers and untagged images. Folders go to the Bin.")
-                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            if let note = store.cleanupNote { Text(note).font(.caption).foregroundStyle(.secondary) }
-            if let c = store.cleanup {
-                if c.isEmpty { InfoRow(tone: .good, symbol: "checkmark.circle", title: "Nothing to clean up.") }
-                VStack(spacing: Metrics.inner) {
+        if let c = store.cleanup, !c.isEmpty {
+            VStack(alignment: .leading, spacing: Metrics.inner) {
+                HStack {
+                    Heading(title: "Safe to clean", count: c.count)
+                    Text("build folders in projects untouched for 90 days, old device support files, unavailable simulators, stopped containers and untagged images")
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
+                    Spacer()
+                    if let note = store.cleanupNote { Text(note).font(.caption).foregroundStyle(.secondary) }
+                }
+                VStack(spacing: 0) {
                     ForEach(c) { i in
                         HStack(spacing: 10) {
-                            VStack(alignment: .leading, spacing: 2) { Text(i.title).lineLimit(1).truncationMode(.middle); Text(i.detail).font(.caption).foregroundStyle(.secondary).lineLimit(2) }
+                            VStack(alignment: .leading, spacing: 2) { Text(i.title).lineLimit(1).truncationMode(.middle); Text(i.detail).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
                             Spacer()
-                            if let b = i.bytes { Text(Format.bytes(b)).monospacedDigit() }
+                            if let b = i.bytes { Text(Format.bytes(b)).monospacedDigit().foregroundStyle(.secondary) }
                             if store.removing.contains(i.id) { ProgressView().controlSize(.small) }
-                            else { Button("Remove…") { store.remove(i, docker: model.docker.client, ask: model.ask) }.controlSize(.small).secondaryAction() }
-                        }
+                            else { Button("Remove…") { store.remove(i, docker: model.docker.client, ask: model.ask) }.controlSize(.small).destructiveAction() }
+                        }.padding(.vertical, 8)
+                        if i.id != c.last?.id { Divider() }
                     }
+                }.card()
+            }
+        }
+    }
+
+    private var projects: String? { model.registry?.scope ?? [NSHomeDirectory() + "/dev", NSHomeDirectory() + "/Developer", NSHomeDirectory() + "/Projects"].first { FileManager.default.fileExists(atPath: $0) } }
+    /// One action for everything: the size scan and the cleanup search together.
+    private func scan() {
+        model.storage.scan(projects)
+        model.storage.findCleanup(projects: projects, docker: model.docker.available == true ? model.docker.client : nil)
+    }
+
+    private func list(_ t: String, _ items: [StorageItem], _ c: NSColor, all: Binding<Bool>) -> some View {
+        let shown = all.wrappedValue ? items : Array(items.prefix(10))
+        let top = Double(max(1, items.first?.bytes ?? 1))
+        return VStack(alignment: .leading, spacing: Metrics.inner) {
+            HStack {
+                Heading(title: t, count: items.count)
+                Spacer()
+                Text(Format.bytes(items.reduce(0) { $0 + $1.bytes })).foregroundStyle(.secondary).monospacedDigit()
+                if t == "Caches" {
+                    if store.scanning || store.finding { ProgressView().controlSize(.small) }
+                    Button("Scan Again") { scan() }.controlSize(.small).secondaryAction().disabled(store.scanning || store.finding)
                 }
             }
-        }.card(Theme.memory)
-    }
-    private var projects: String? { model.registry?.scope ?? [NSHomeDirectory() + "/dev", NSHomeDirectory() + "/Developer", NSHomeDirectory() + "/Projects"].first { FileManager.default.fileExists(atPath: $0) } }
-    private func scan() { model.storage.scan(model.registry?.scope ?? [NSHomeDirectory() + "/dev", NSHomeDirectory() + "/Developer", NSHomeDirectory() + "/Projects"].first { FileManager.default.fileExists(atPath: $0) }) }
-    @ViewBuilder private func list(_ t: String, _ items: [StorageItem], _ c: NSColor) -> some View {
-        if !items.isEmpty {
-            VStack(alignment: .leading, spacing: Metrics.inner) {
-                CardHeader(title: t) { Text(Format.bytes(items.reduce(0) { $0 + $1.bytes })).foregroundStyle(.secondary).monospacedDigit() }
-                ForEach(items.prefix(40)) { i in
+            VStack(spacing: 0) {
+                ForEach(shown) { i in
                     HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(i.name).lineLimit(1).truncationMode(.middle).help(i.path)
-                            GeometryReader { g in
-                                Capsule().fill(Color(nsColor: c).opacity(0.14))
-                                Capsule().fill(Color(nsColor: c)).frame(width: max(3, g.size.width * CGFloat(Double(i.bytes) / Double(max(1, items.first?.bytes ?? 1)))))
-                            }.frame(height: 5)
+                            FillBar(fraction: Double(i.bytes) / top, color: c) // across the row, so sizes compare at a glance
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.trailing, 16)
                         Text(Format.bytes(i.bytes)).monospacedDigit().frame(width: 72, alignment: .trailing)
                         IconButton("doc.on.doc", i.hint.isEmpty ? "" : "Copy: \(i.hint)") { Format.copy(i.hint) }.opacity(i.hint.isEmpty ? 0 : 1).disabled(i.hint.isEmpty)
                         IconButton("magnifyingglass", "Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: i.path)]) }
-                    }.buttonStyle(.borderless)
+                    }.padding(.vertical, 7)
+                    if i.id != shown.last?.id { Divider() }
                 }
-            }.card(c)
+                if items.count > 10 {
+                    Divider()
+                    Button(all.wrappedValue ? "Show Fewer" : "Show All \(items.count)") { withAnimation(Motion.content) { all.wrappedValue.toggle() } }.buttonStyle(.link).padding(.top, 8).frame(maxWidth: .infinity)
+                }
+            }.card()
         }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 }
 
 // MARK: Project inspector
-
-struct ProjectInspector: View {
-    let root: String, model: Model
-    @ObservedObject var live: Live
-    @ObservedObject var git: GitStore
-    @State private var points: [HistoryPoint] = []
-    var body: some View {
-        let procs = model.procs(in: root), u = ProjectUsage(root: root, procs: procs), g = git.info[root]
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                InspectorHeader(symbol: "folder.fill", title: u.name, subtitle: root)
-                if let g { Label(g.summary, systemImage: "arrow.triangle.branch").font(.callout).foregroundStyle(g.dirty ? Color(nsColor: Theme.memory) : .secondary) }
-                FolderButtons(folder: root)
-                InspectorSection(title: "Open") {
-                    if let e = Integrations.editor { Button("Open in \(e.name)") { Integrations.open(root, in: e) } }
-                    if let t = Integrations.terminal { Button("Open in \(t.name)") { Integrations.open(root, in: t) } }
-                    ForEach(Integrations.gitClients) { c in Button("Open in \(c.name)") { Integrations.open(root, in: c) } }
-                    if let r = g?.remote { Button("Open Repository") { NSWorkspace.shared.open(r) }; Button("Open Pull Requests") { NSWorkspace.shared.open(r.appendingPathComponent(r.host == "gitlab.com" ? "-/merge_requests" : "pulls")) } }
-                    if let h = Integrations.herdSite(root) { Button("Open \(h.host ?? "site")") { NSWorkspace.shared.open(h) } }
-                    Button("Copy Report") { Format.copy(Integrations.report(u.name, procs, git: g)) }
-                }.buttonStyle(.link)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                HStack { Stat(name: "CPU", value: Format.cpu(u.cpu), color: Theme.cpu); Stat(name: "Memory", value: Format.memory(u.memory), color: Theme.memory) }
-                if points.count > 2 {
-                    InspectorSection(title: "Memory, last 24 hours") {
-                        Sparkline(values: points.map { Float($0.memory) }, color: Color(nsColor: Theme.memory)).frame(height: 48)
-                    }
-                }
-                InspectorSection(title: "Processes") {
-                    ForEach(procs.sorted { ($0.memory ?? 0) > ($1.memory ?? 0) }.prefix(20), id: \.key) { p in
-                        Button { model.inspect(p.key) } label: { ProcessLine(proc: p, value: Format.memory(p.memory)) }.buttonStyle(.plain)
-                    }
-                }
-                Button("Stop Project Processes…") { model.stopProject(u) }.controlSize(.small).secondaryAction()
-            }.padding(Metrics.page).frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .task(id: root) { if let h = model.history { let r = root; points = await Task.detached { h.points(r, since: Date().addingTimeInterval(-86400), buckets: 96) }.value } }
-    }
-}
 
 // MARK: Command palette
 
@@ -611,13 +705,14 @@ struct Palette: View {
                             let on = items.indices.contains(index) && items[index].id == i.id
                             Button { perform(i) } label: {
                                 HStack(spacing: 10) {
-                                    Image(systemName: i.icon).frame(width: 20).foregroundStyle(on ? .white : .secondary)
-                                    Text(i.title).lineLimit(1)
+                                    Image(systemName: i.icon).frame(width: 20).foregroundStyle(on ? Color.accentColor : .secondary)
+                                    Text(i.title).fontWeight(on ? .semibold : .regular).lineLimit(1)
                                     Spacer()
-                                    Text(i.detail).foregroundStyle(on ? .white.opacity(0.8) : .secondary).lineLimit(1)
+                                    Text(i.detail).foregroundStyle(.secondary).lineLimit(1)
                                 }
-                                .foregroundStyle(on ? .white : .primary).padding(.horizontal, 10).padding(.vertical, 7)
-                                .background(on ? Color.accentColor : .clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous)).contentShape(Rectangle())
+                                .padding(.horizontal, 10).padding(.vertical, 7)
+                                .background { if on { SelectionGlass() } } // the same glass as the sidebar's current item
+                                .contentShape(Rectangle())
                             }.buttonStyle(.plain).id(i.id)
                         }
                     }.padding(8)
@@ -628,6 +723,8 @@ struct Palette: View {
         .frame(width: 620).glassSurface(cornerRadius: 20).shadow(color: .black.opacity(0.18), radius: 24, y: 10)
         .onAppear {
             focused = true
+            // In the quick panel the window becomes key just after this; ask again so typing lands in the field.
+            DispatchQueue.main.async { focused = true }
             // The demo tour types into the palette, one key at a time.
             if let seed = model.paletteSeed {
                 model.paletteSeed = nil
@@ -647,7 +744,8 @@ struct Palette: View {
 
     static func items(_ m: Model, _ text: String) -> [PaletteItem] {
         var out: [PaletteItem] = [], procs = m.live.snapshot?.procs ?? []
-        for s in Section.allCases where s.shown { out.append(.init(id: "s" + s.rawValue, title: s.rawValue, detail: "Go to", icon: s.icon) { m.show(s) }) }
+        // Screens in the sidebar's order; the process tree, a view of Processes, after them.
+        for s in Section.sidebar + [.tree] where s.shown { out.append(.init(id: "s" + s.rawValue, title: s.rawValue, detail: "Go to", icon: s.icon) { m.show(s) }) }
         for s in Server.all(procs) where DevServer.matches(s.proc) {
             let n = m.docker.container(s)?.name ?? s.proc.project ?? s.proc.label
             if !DevServer.isService(s.proc), let u = s.url { out.append(.init(id: "o" + s.id, title: "Open \(n) :\(s.port)", detail: s.proc.label, icon: "safari") { NSWorkspace.shared.open(u) }) }

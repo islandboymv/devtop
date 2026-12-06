@@ -6,7 +6,10 @@ import SwiftUI
 /// The feed (`SUFeedURL`) lists only published GitHub releases.
 @MainActor final class Updates: ObservableObject {
     static let shared = Updates()
-    private let controller: SPUStandardUpdaterController?
+    /// Sparkle's updater, shown through Devtop's own windows (UpdateDriver) instead of Sparkle's standard ones.
+    private let updater: SPUUpdater?
+    private let driver: UpdateDriver?
+    let flow = UpdateFlow()
     @Published var canCheck = false
 
     private init() {
@@ -14,31 +17,34 @@ import SwiftUI
         let env = ProcessInfo.processInfo.environment
         let bundled = Bundle.main.bundleURL.pathExtension == "app" && Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") != nil
         if bundled, env["DEVTOP_E2E"] == nil, env["DEVTOP_SNAPSHOT"] == nil, !Demo.on {
-            controller = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
-            controller?.updater.publisher(for: \.canCheckForUpdates).receive(on: DispatchQueue.main).assign(to: &$canCheck)
+            let d = UpdateDriver(flow: flow)
+            let u = SPUUpdater(hostBundle: .main, applicationBundle: .main, userDriver: d, delegate: nil)
+            do { try u.start(); updater = u; driver = d } catch { updater = nil; driver = nil }
+            updater?.publisher(for: \.canCheckForUpdates).receive(on: DispatchQueue.main).assign(to: &$canCheck)
         } else {
-            controller = nil
+            updater = nil; driver = nil
         }
     }
 
-    var available: Bool { controller != nil }
-    func check() { controller?.checkForUpdates(nil) }
+    var available: Bool { updater != nil }
+    func check() { updater?.checkForUpdates() }
     var automatic: Bool {
-        get { controller?.updater.automaticallyChecksForUpdates ?? false }
-        set { controller?.updater.automaticallyChecksForUpdates = newValue; objectWillChange.send() }
+        get { updater?.automaticallyChecksForUpdates ?? false }
+        set { updater?.automaticallyChecksForUpdates = newValue; objectWillChange.send() }
     }
     var automaticDownload: Bool {
-        get { controller?.updater.automaticallyDownloadsUpdates ?? false }
-        set { controller?.updater.automaticallyDownloadsUpdates = newValue; objectWillChange.send() }
+        get { updater?.automaticallyDownloadsUpdates ?? false }
+        set { updater?.automaticallyDownloadsUpdates = newValue; objectWillChange.send() }
     }
-    var lastChecked: Date? { controller?.updater.lastUpdateCheckDate }
+    var lastChecked: Date? { updater?.lastUpdateCheckDate }
 }
 
 /// "Check for Updates…" in the app menu.
 struct UpdateCommands: Commands {
     @ObservedObject var updates = Updates.shared
     var body: some Commands {
-        CommandGroup(after: .appInfo) {
+        CommandGroup(replacing: .appInfo) {
+            Button("About Devtop") { AboutView.show() } // Devtop's own window, not the plain system panel
             Button("Check for Updates…") { updates.check() }.disabled(!updates.canCheck)
         }
         CommandGroup(replacing: .help) {
@@ -128,11 +134,11 @@ struct UpdatedNote: View {
                     Link("What's New", destination: Project.release(Self.current)).controlSize(.small)
                     Link(destination: Project.repo) { Label("Star on GitHub", systemImage: "star") }.controlSize(.small)
                     IconButton("xmark", "Dismiss") {
-                        withAnimation(.snappy) { if Self.demoShow { demoDismissed = true } else { last = Self.current } }
+                        withAnimation(Motion.content) { if Self.demoShow { demoDismissed = true } else { last = Self.current } }
                     }
                 }
                 .card()
-                .transition(.opacity.combined(with: .move(edge: .top)))
+                .transition(.opacity)
             }
         }
     }

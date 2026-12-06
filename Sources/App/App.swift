@@ -2,9 +2,16 @@ import AppKit
 import Engine
 import SwiftUI
 
-@main struct AMPApp: App {
+/// Starts the app. Called from the DevtopApp program (Sources/Main), which is only this one call, so the rest of the
+/// app can be a library that Xcode previews.
+public enum DevtopLauncher {
+    @MainActor public static func run() { AMPApp.main() }
+}
+
+struct AMPApp: App {
     @AppStorage("menuBar") private var menuBar = true
     @AppStorage("interval") private var interval = 2.0
+    @AppStorage("appearance") private var appearance = "system"
     @NSApplicationDelegateAdaptor(Delegate.self) var delegate
     var body: some Scene {
         Window("Devtop", id: "main") { RootView(model: delegate.model) }
@@ -12,8 +19,10 @@ import SwiftUI
             .windowToolbarStyle(.unified)
             .commands { UpdateCommands() }
             .commands { CommandGroup(after: .sidebar) { Toggle("Show in Menu Bar", isOn: $menuBar)
-                Picker("Refresh Every", selection: $interval) { Text("1 Second").tag(1.0); Text("2 Seconds").tag(2.0); Text("5 Seconds").tag(5.0) } } }
+                Picker("Refresh Every", selection: $interval) { Text("1 Second").tag(1.0); Text("2 Seconds").tag(2.0); Text("5 Seconds").tag(5.0) }
+                Picker("Appearance", selection: $appearance) { ForEach(Appearance.options, id: \.self) { Text(Appearance.title($0)).tag($0) } } } }
             .onChange(of: interval) { delegate.model.schedule() }
+            .onChange(of: appearance) { Appearance.apply() }
             .onChange(of: menuBar) { delegate.status.refresh() }
         Settings { SettingsView(model: delegate.model) }
     }
@@ -28,6 +37,7 @@ import SwiftUI
     func applicationDidFinishLaunching(_ n: Notification) {
         Self.current = self
         NSApp.setActivationPolicy(.regular)
+        FullScreenToolbar.keepClear()
         if UserDefaults.standard.bool(forKey: "alwaysVisible") { model.alwaysVisible = true } // for measuring with the display off
         status.refresh()
         hotKey.refresh()
@@ -37,6 +47,7 @@ import SwiftUI
             MainActor.assumeIsolated { self?.hotKey.refresh() }
         }
         Appearance.apply()
+        WidgetFeed.watchSpaces()
         // No occlusion change is sent when the app starts already hidden, for example at login or while locked.
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [model] in
             model.setVisible(NSApp.windows.contains { $0.identifier?.rawValue.hasPrefix("main") == true && $0.occlusionState.contains(.visible) })
@@ -131,7 +142,20 @@ import SwiftUI
         popover = p
         model.setMenuOpen(true)
         p.show(relativeTo: b.bounds, of: b, preferredEdge: .minY)
-        p.contentViewController?.view.window?.makeKey()
+        if let w = p.contentViewController?.view.window {
+            Self.showOnCurrentSpace(w)
+            w.makeKey()
+        }
+    }
+    func popoverWillShow(_ n: Notification) {
+        if let w = (n.object as? NSPopover)?.contentViewController?.view.window { Self.showOnCurrentSpace(w) }
+    }
+    /// The panel opens where you are looking: over another app's full-screen space too, and not on whichever Space
+    /// Devtop's own window happens to be (which also left it unseen when that window was full screen elsewhere).
+    static func showOnCurrentSpace(_ w: NSWindow) {
+        w.collectionBehavior.insert([.fullScreenAuxiliary, .moveToActiveSpace])
+        w.collectionBehavior.remove(.canJoinAllSpaces)
+        w.orderFrontRegardless()
     }
     func popoverDidClose(_ n: Notification) { popover = nil; model.setMenuOpen(false) }
     private func openWindow() {

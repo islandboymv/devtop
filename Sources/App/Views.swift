@@ -5,34 +5,55 @@ import SwiftUI
 struct Sparkline: NSViewRepresentable {
     let values: [Float]
     var top: Float? = nil
+    /// The value at the chart's bottom edge (0 by default), so a steady value high on its scale still shows its ups and downs.
+    var bottom: Float = 0
     var color: Color = .accentColor
     func makeNSView(context: Context) -> SparkView { SparkView() }
-    func updateNSView(_ v: SparkView, context: Context) { v.set(values, top, NSColor(color)) }
+    func updateNSView(_ v: SparkView, context: Context) { v.set(values, top, bottom, NSColor(color)) }
 }
 
 final class SparkView: NSView {
     private let line = CAShapeLayer(), area = CAShapeLayer()
-    private var values: [Float] = [], top: Float?, color = NSColor.controlAccentColor
+    private var values: [Float] = [], top: Float?, bottom: Float = 0, color = NSColor.controlAccentColor
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
         line.fillColor = nil; line.lineWidth = 1.5; line.lineJoin = .round
         layer?.addSublayer(area); layer?.addSublayer(line)
+        layer?.masksToBounds = true // the line slides in from the right edge
         setAccessibilityElement(false)
     }
     required init?(coder: NSCoder) { nil }
-    func set(_ v: [Float], _ t: Float?, _ c: NSColor) {
-        guard v != values || t != top || c != color else { return }
-        values = v; top = t; color = c; redraw()
+    func set(_ v: [Float], _ t: Float?, _ b: Float, _ c: NSColor) {
+        guard v != values || t != top || b != bottom || c != color else { return }
+        let old = values
+        values = v; top = t; bottom = b; color = c; redraw()
+        guard window != nil, !Motion.reduced, old.count > 1, v.count == old.count, bounds.width > 0 else { return }
+        // A new sample pushes the line left: start the new line one step to the right, where the old points were, and
+        // slide it into place. Anything else (a new scale, a different series) eases from the old shape to the new.
+        if v.count > 2, Array(v.dropLast()) == Array(old.dropFirst()), t == top {
+            let step = bounds.width / CGFloat(v.count - 1)
+            for l in [line, area] {
+                let a = CABasicAnimation(keyPath: "transform.translation.x")
+                a.fromValue = step; a.toValue = 0; a.duration = 0.6; a.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                l.add(a, forKey: "scroll")
+            }
+        } else {
+            for l in [line, area] {
+                let a = CABasicAnimation(keyPath: "path")
+                a.fromValue = l.presentation()?.path ?? l.path; a.duration = 0.35; a.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                l.add(a, forKey: "morph")
+            }
+        }
     }
     override func layout() { super.layout(); redraw() }
     override func viewDidChangeEffectiveAppearance() { redraw() }
     private func redraw() {
         CATransaction.begin(); CATransaction.setDisableActions(true); defer { CATransaction.commit() }
         guard values.count > 1, bounds.width > 0 else { line.path = nil; area.path = nil; return }
-        let hi = max(top ?? (values.max() ?? 1) * 1.15, 0.001), step = bounds.width / CGFloat(values.count - 1)
+        let hi = max(top ?? (values.max() ?? 1) * 1.15, bottom + 0.001), span = hi - bottom, step = bounds.width / CGFloat(values.count - 1)
         let p = CGMutablePath()
-        p.addLines(between: values.enumerated().map { CGPoint(x: CGFloat($0.offset) * step, y: 1 + CGFloat(min($0.element / hi, 1)) * (bounds.height - 2)) })
+        p.addLines(between: values.enumerated().map { CGPoint(x: CGFloat($0.offset) * step, y: 1 + CGFloat(min(max(($0.element - bottom) / span, 0), 1)) * (bounds.height - 2)) })
         let f = p.mutableCopy()!
         f.addLine(to: CGPoint(x: bounds.width, y: 0)); f.addLine(to: .zero); f.closeSubpath()
         effectiveAppearance.performAsCurrentDrawingAppearance {
@@ -46,17 +67,61 @@ final class SparkView: NSView {
 struct RootView: View {
     @ObservedObject var model: Model
     @FocusState private var searching: Bool
+    @AppStorage("sidebarFolded") var folded = ""
+    @StateObject var sidebar = SidebarTracker()
+    @FocusState var sidebarFocused: Bool
     @State private var welcome = !UserDefaults.standard.bool(forKey: "welcomed") && ProcessInfo.processInfo.environment["DEVTOP_E2E"] == nil && ProcessInfo.processInfo.environment["DEVTOP_SNAPSHOT"] == nil && !Demo.on
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openSettings) private var openSettings
     var body: some View {
         NavigationSplitView {
-            // The system sidebar: Liquid Glass on macOS 26, the translucent sidebar before that.
-            List(selection: Binding(get: { model.section }, set: { if let s = $0 { model.section = s } })) {
-                SwiftUI.Section("Develop") { ForEach(Section.develop) { Label($0.rawValue, systemImage: $0.icon).tag($0) } }
-                SwiftUI.Section("System") { ForEach([Section.processes, .tree]) { Label($0.rawValue, systemImage: $0.icon).tag($0) } }
+            // The sidebar, drawn here rather than as a List: a List swaps folded rows in and out at once, while these slide
+            // and fade under their heading. Each row is a button and the current one sits on tinted Liquid Glass (no List
+            // selection, which macOS fills solid). The arrow keys still move through the visible items.
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    row(.overview)
+                    ForEach(SidebarGroup.allCases.filter { !$0.items.isEmpty }) { g in
+                        // Each group remembers being folded; the chevron shows on hover, as in a system sidebar.
+                        VStack(alignment: .leading, spacing: 0) {
+                            SidebarHeading(title: g.rawValue, open: expanded(g))
+                            if expanded(g).wrappedValue {
+                                VStack(spacing: 0) { ForEach(g.items) { row($0) } }
+                                    .transition(.move(edge: .top).combined(with: .opacity))
+                            }
+                        }
+                        .clipped() // folding rows slide up under the heading, not over the group above
+                    }
+                }
+                .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 8)
+            }
+            .scrollIndicators(.never)
+            .focusable()
+            .focused($sidebarFocused)
+            .focusEffectDisabled()
+            .onMoveCommand { direction in
+                let visible = [Section.overview] + SidebarGroup.allCases.filter { expanded($0).wrappedValue }.flatMap(\.items)
+                guard let i = visible.firstIndex(of: model.section) else { model.section = visible.first ?? .overview; return }
+                switch direction {
+                case .up: model.section = visible[max(i - 1, 0)]
+                case .down: model.section = visible[min(i + 1, visible.count - 1)]
+                default: break
+                }
             }
             .safeAreaInset(edge: .bottom) { if model.section != .overview { SidebarStats(live: model.live) } } // Overview shows these, larger
+            // One window, not a glass sidebar beside a content pane: the sidebar draws its piece of the same backdrop as
+            // the content, lined up to the window, so the background runs straight across. SwiftUI has no sidebar
+            // background on macOS (containerBackground's .navigationSplitView is iOS only) and AppKit's sidebar item
+            // always draws its material, so the backdrop is drawn over it.
+            .scrollContentBackground(.hidden)
+            .background {
+                ZStack(alignment: .topLeading) {
+                    WindowAlignedBackdrop()
+                    SidebarIndicator(tracker: sidebar, selected: model.section.sidebarItem) // the glass behind the current item
+                }
+            }
+            .onAppear { sidebar.trackDrags { model.section = $0; sidebarFocused = true } }
             .navigationSplitViewColumnWidth(min: 180, ideal: 200, max: 260)
         } detail: {
             VStack(spacing: 0) {
@@ -66,57 +131,92 @@ struct RootView: View {
                     Group {
                         switch model.section {
                         case .overview: Overview(model: model)
-                        case .agents: AgentsScreen(model: model, store: model.digests, git: model.git, extras: model.extras)
-                        case .docker: DockerScreen(model: model, store: model.docker)
+                        case .ports, .services, .sites, .docker: PortsScreen(model: model, store: model.digests, live: model.live, docker: model.docker, domains: model.domains, events: model.events)
+                        case .projects, .stacks: ProjectsScreen(model: model, store: model.digests, git: model.git, stacks: model.stacks, live: model.live)
+                        case .agents: AgentsScreen(model: model, store: model.digests, git: model.git, extras: model.extras, live: model.live)
                         case .history: HistoryScreen(model: model)
-                        case .storage: StorageScreen(model: model, store: model.storage)
-                        case .stacks: StacksScreen(model: model, store: model.stacks, live: model.live)
-                        case .services: ServicesScreen(model: model, live: model.live, checks: model.checks)
-                        case .databases: DatabasesScreen(model: model)
-                        case .brew: BrewScreen(model: model, live: model.live)
-                        case .sites: SitesScreen(model: model)
-                        case .network: NetworkScreen(model: model, store: model.net)
-                        default: ProcessTable(model: model, section: model.section, query: model.query)
+                        case .storage: StorageScreen(model: model, store: model.storage, live: model.live)
+                        case .databases, .brew: DatabasesScreen(model: model, live: model.live)
+                        case .network: NetworkScreen(model: model, store: model.net, live: model.live)
+                        default:
+                            // Processes as a flat list or as the tree of who started what: one screen, two views.
+                            // Like every screen: a summary strip, then the list under a heading, with List and Tree beside it.
+                            VStack(spacing: 0) {
+                                ProcessSummary(live: model.live, store: model.digests)
+                                    .padding(.horizontal, Metrics.page).padding(.top, Metrics.page)
+                                HStack(alignment: .center) {
+                                    Heading(title: model.section == .tree ? "Who started what" : "All processes")
+                                    Spacer()
+                                    FilterMenu(model: model).glassMenu()
+                                    GlassSegments(options: [Section.processes, .tree], selection: Binding(get: { model.section }, set: { model.section = $0 }), width: 76) { s, on in
+                                        Label(s == .tree ? "Tree" : "List", systemImage: s.icon).font(.callout.weight(on ? .semibold : .regular))
+                                            .foregroundStyle(on ? Color.primary : .secondary)
+                                    }
+                                }
+                                .padding(.horizontal, Metrics.page).padding(.top, Metrics.section).padding(.bottom, 6)
+                                ProcessTable(model: model, section: model.section, query: model.query)
+                            }
                         }
-                    }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                }.frame(minWidth: 640, minHeight: 440)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    // Changing screens crossfades briefly instead of cutting: each screen is its own view, so the
+                    // old one fades out as the new one fades in.
+                    .id(model.section)
+                    .transition(.opacity)
+                }
+                .animation(Motion.screen, value: model.section)
+                .frame(minWidth: 640, minHeight: 440)
             }
-            .inspector(isPresented: Binding(get: { model.inspector && model.section.isTable }, set: { model.inspector = $0 })) {
-                Group {
-                    if let r = model.projectRoot, model.section == .projects { ProjectInspector(root: r, model: model, live: model.live, git: model.git) }
-                    else { Inspector(model: model, store: model.details) }
-                }.inspectorColumnWidth(min: 260, ideal: 300, max: 420)
-            }
-            .toolbarBackground(.hidden, for: .windowToolbar) // the backdrop runs up behind the glass toolbar
-            .navigationTitle(model.section.rawValue)
-            // Native toolbar search field, Liquid Glass on macOS 26.
-            .searchable(text: $model.query, placement: .toolbar, prompt: "Search  port:3000  project:name  cpu>20")
-            .searchFocus($searching)
-            .onSubmit(of: .search) { if [.overview, .history].contains(model.section), !model.query.isEmpty { model.section = .processes } }
+            // The same window-aligned backdrop, running up behind the glass toolbar. No background extension effect here:
+            // on macOS 26 and later it left a lighter copy over the top-left quarter of the screen, and the inspector
+            // draws its own piece of the backdrop anyway.
+            .background { WindowAlignedBackdrop() }
+            .toolbarInFullScreen()
+            .navigationTitle(model.section.sidebarItem.rawValue)
+            .screenTitle(model.section.sidebarItem.rawValue)
             .toolbar {
+                toolbarGap(.flexible) // the title on the left, everything else on the right
+                // Only what works on every screen; the process filter lives with the Processes table.
                 ToolbarItemGroup(placement: .primaryAction) {
-                    FilterMenu(model: model)
                     Button { model.palette = true } label: { Label("Commands", systemImage: "command") }
                         .help("Commands (⌘K)")
-                }
-                ToolbarItemGroup(placement: .primaryAction) {
                     Button { model.diagnoseSheet = true } label: { Label("Diagnose", systemImage: "stethoscope") }
                         .help("Why is my Mac slow? (⇧⌘D)").keyboardShortcut("d", modifiers: [.command, .shift])
                     Button { model.paused.toggle(); if !model.paused { model.tick() } } label: {
                         Label(model.paused ? "Resume" : "Pause", systemImage: model.paused ? "play.fill" : "pause.fill")
                     }.help(model.paused ? "Resume updates (⌘.)" : "Pause updates (⌘.)").keyboardShortcut(".", modifiers: .command)
-                    Button { model.inspector.toggle() } label: { Label("Inspector", systemImage: "sidebar.right") }
-                        .help("Show or hide the inspector (⌥⌘I)").keyboardShortcut("i", modifiers: [.command, .option])
-                        .disabled(!model.section.isTable)
                 }
+                // Search is a toolbar item of its own rather than `.searchable`, which always sits at the toolbar's
+                // trailing end: over the inspector while it's open. Here it stays with the other actions on every screen.
+                toolbarGap(.fixed) // search on its own glass, apart from the buttons
+                ToolbarItem(placement: .primaryAction) {
+                    ToolbarSearch(text: Binding(get: { model.query }, set: { model.query = $0 }), focus: $searching) {
+                        if [.overview, .history].contains(model.section), !model.query.isEmpty { model.section = .processes }
+                    }
+                }
+
             }
+        }
+        // The inspector belongs to the whole split view, as a full-height trailing column: the window toolbar then splits
+        // at its edge (title and actions over the content; the inspector button and search over the inspector) and stays
+        // clear glass. Attached to the detail column instead, macOS draws a solid band across the toolbar while it's open.
+        .inspector(isPresented: Binding(get: { model.inspector && model.section.isTable }, set: { model.inspector = $0 })) {
+            Inspector(model: model, store: model.details)
+            .inspectorColumnWidth(min: 260, ideal: 300, max: 420)
+            // The button belongs to the inspector's own toolbar: macOS puts it after search while the inspector is closed and
+            // over the inspector while it is open, splitting the toolbar at its edge, and animates the move both ways.
+            // (Moving it between two toolbars ourselves made search jump when the inspector closed.)
+            .toolbar { if model.section.isTable { toolbarGap(.flexible); ToolbarItem(placement: .primaryAction) { inspectorButton } } }
+            // Like the sidebar: its piece of the one window backdrop, so the inspector continues the window instead of
+            // reading as a separate grey panel.
+            .background { WindowAlignedBackdrop() }
         }
         .background {
             Group {
                 Button("") { model.palette.toggle() }.keyboardShortcut("k", modifiers: .command)
                 Button("") { searching = true }.keyboardShortcut("f", modifiers: .command)
                 // ⌘1–⌘9 for the first nine sidebar items.
-                ForEach(Array((Section.develop + [.processes, .tree]).prefix(9).enumerated()), id: \.element) { i, s in
+                ForEach(Array(Section.sidebar.prefix(9).enumerated()), id: \.element) { i, s in
                     Button("") { model.section = s }.keyboardShortcut(KeyEquivalent(Character(String(i + 1))), modifiers: .command)
                 }
             }.opacity(0).accessibilityHidden(true)
@@ -130,7 +230,9 @@ struct RootView: View {
             }
         }
         .frame(minWidth: 860, minHeight: 520)
-        .background { Backdrop() } // behind the whole window, so the sidebar floats as glass over it
+        .onOpenURL { model.open($0) } // links from the widgets
+        .measuresWindow()
+        .windowBackdrop() // behind the whole window, title bar and full screen included
         .sheet(item: $model.logs) { LogViewer(request: $0) }
         .sheet(isPresented: $model.diagnoseSheet) { DiagnoseSheet(model: model) }
         .sheet(item: $model.domainTarget) { DomainSheet(server: $0, model: model, store: model.domains) }
@@ -139,12 +241,41 @@ struct RootView: View {
             if n.object as? String == "welcome" { welcome = true } else if n.object as? String == "close" { welcome = false }
             if n.object as? String == "settings" { openSettings() }
         }
-        .onAppear { model.openMain = { openWindow(id: "main") } }
+        .onAppear {
+            model.openMain = { openWindow(id: "main") }
+            // A bare debug build (run from Xcode) gets a window macOS won't take full screen; the packaged app already allows it.
+            DispatchQueue.main.async {
+                for w in NSApp.windows where w.identifier?.rawValue.hasPrefix("main") == true {
+                    w.collectionBehavior.remove(.fullScreenNone); w.collectionBehavior.insert(.fullScreenPrimary)
+                }
+            }
+        }
     }
 
 }
 
-/// Quick filters, as a native toolbar menu. Each one adds or removes a search term.
+extension RootView {
+    func row(_ s: Section) -> some View {
+        SidebarRow(section: s, selected: model.section.sidebarItem == s, digest: model.digests, docker: model.docker, tracker: sidebar) { model.section = $0; sidebarFocused = true } // so the arrow keys carry on from here
+            .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
+    }
+    /// A group's open or folded state, kept between launches.
+    func expanded(_ g: SidebarGroup) -> Binding<Bool> {
+        Binding(get: { !folded.split(separator: ",").contains(Substring(g.rawValue)) },
+                set: { open in
+                    var set = Set(folded.split(separator: ",").map(String.init))
+                    if open { set.remove(g.rawValue) } else { set.insert(g.rawValue) }
+                    withAnimation(reduceMotion ? nil : Motion.reveal) { folded = set.sorted().joined(separator: ",") } // rows slide, not snap (unless Reduce Motion)
+                })
+    }
+
+    var inspectorButton: some View {
+        Button { model.inspector.toggle() } label: { Label("Inspector", systemImage: "sidebar.right") }
+            .help("Show or hide the inspector (⌥⌘I)").keyboardShortcut("i", modifiers: [.command, .option])
+    }
+}
+
+/// Quick filters for the Processes table, beside its List and Tree switch. Each one adds or removes a search term.
 struct FilterMenu: View {
     @ObservedObject var model: Model
     private static let filters = [("Servers", "is:server", "network"), ("Busy (over 20% CPU)", "cpu>20", "flame"), ("Over 500 MB", "mem>500", "memorychip")]
@@ -160,17 +291,174 @@ struct FilterMenu: View {
             }
             if active > 0 { Divider(); Button("Clear Filters") { model.query = terms.filter { t in !Self.filters.contains { $0.1 == t } }.joined(separator: " ") } }
         } label: {
-            Label("Filter", systemImage: active > 0 ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+            Label(active > 0 ? "Filter · \(active)" : "Filter", systemImage: "line.3.horizontal.decrease")
         }
         .help(active > 0 ? "\(active) filter\(active == 1 ? "" : "s") on" : "Filter processes")
     }
 }
 
-extension View {
-    /// ⌘F focuses the toolbar search field (macOS 15+; older systems use the field directly).
-    @ViewBuilder func searchFocus(_ f: FocusState<Bool>.Binding) -> some View {
-        if #available(macOS 15, *) { searchFocused(f) } else { self }
+
+/// A sidebar item with a live count where one helps: things worth a look, running projects, agents, containers.
+/// A sidebar group's heading: click to fold or unfold it, with the chevron showing on hover.
+struct SidebarHeading: View {
+    let title: String
+    @Binding var open: Bool
+    @State private var hovering = false
+    var body: some View {
+        Button { open.toggle() } label: {
+            HStack {
+                Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                Spacer()
+                Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary)
+                    .rotationEffect(.degrees(open ? 90 : 0)).opacity(hovering ? 1 : 0)
+            }
+            .padding(.horizontal, 8).padding(.top, 14).padding(.bottom, 4).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).onHover { h in withAnimation(Motion.content) { hovering = h } }
+        .accessibilityLabel(title).accessibilityValue(open ? "Expanded" : "Collapsed").accessibilityAddTraits(.isHeader)
     }
+}
+
+struct SidebarRow: View {
+    let section: Section
+    let selected: Bool
+    @ObservedObject var digest: DigestStore
+    @ObservedObject var docker: DockerStore
+    let tracker: SidebarTracker // written to, not watched: only the indicator redraws when rows move
+    let select: (Section) -> Void
+    @State private var token = UUID()
+    var body: some View {
+        HStack(spacing: 8) {
+            // A Label, so the sidebar sizes its icon and text exactly as it does its own rows.
+            // Sized like a system sidebar row: a 15-point symbol in a fixed column, then the title.
+            HStack(spacing: 8) {
+                Image(systemName: section.icon).font(.system(size: 15)).foregroundStyle(Color.accentColor).frame(width: 22)
+                Text(section.rawValue).font(.body).fontWeight(selected ? .semibold : .regular)
+            }
+            Spacer(minLength: 4)
+            if count > 0 { Text("\(count)").font(.callout).monospacedDigit().foregroundStyle(.secondary) }
+        }
+        .padding(.horizontal, 8).frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+        .contentShape(Rectangle())
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { tracker.frames[section] = $0; tracker.owners[section] = token }
+        // A folded group's rows. Folding and unfolding reuses rows, and an old row can go after its replacement has
+        // already said where it is; clearing that left the selected item without its glass. Only clear your own.
+        .onDisappear { if tracker.owners[section] == token { tracker.frames[section] = nil; tracker.owners[section] = nil } }
+        .onTapGesture { select(section) }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction { select(section) }
+    }
+    private var count: Int {
+        let d = digest.digest
+        switch section {
+        case .overview: return d.insights.count
+        case .projects: return d.projects.count
+        case .agents: return d.agents.count
+        case .ports: return Module.docker.isOn ? docker.containers.filter(\.running).count : 0
+        default: return 0
+        }
+    }
+}
+
+/// Where each sidebar row is, and the pointer while the selection is being dragged.
+@MainActor final class SidebarTracker: ObservableObject {
+    @Published var frames: [Section: CGRect] = [:]
+    @Published var dragY: CGFloat?
+    /// Which row view last reported each item's frame (see `SidebarRow`).
+    var owners: [Section: UUID] = [:]
+    /// The row nearest a point, so letting go between rows or past the ends still lands on one.
+    func row(at y: CGFloat) -> Section? { frames.min { abs($0.value.midY - y) < abs($1.value.midY - y) }?.key }
+
+    /// Press on an item and drag: the glass follows the pointer and lands on the item it is let go over. The list's
+    /// table view keeps the mouse to itself once a drag starts, so this watches the window's mouse events (and passes
+    /// every one on unchanged) instead of using a SwiftUI gesture.
+    func trackDrags(select: @escaping (Section) -> Void) {
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .keyDown]) { [weak self] e in
+            nonisolated(unsafe) let event = e // local monitors run on the main thread
+            return MainActor.assumeIsolated { (self?.handle(event, select) ?? false) } ? nil : e
+        }
+    }
+    private var monitor: Any?
+    private var pressed: CGPoint?
+    /// The last click or drag was on a sidebar item, so ↑ and ↓ move through the items (the list's table view
+    /// otherwise swallows the first presses).
+    private var active = false
+    /// True when the event was used up here.
+    private func handle(_ e: NSEvent, _ select: (Section) -> Void) -> Bool {
+        if e.type == .keyDown {
+            guard active, e.modifierFlags.intersection([.command, .option, .control]).isEmpty, [125, 126].contains(e.keyCode),
+                  !(e.window?.firstResponder is NSTextView) else { return false }
+            let rows = frames.sorted { $0.value.minY < $1.value.minY }.map(\.key) // what is visible, top to bottom
+            guard let i = rows.firstIndex(where: { $0 == current }) else { return false }
+            select(rows[e.keyCode == 125 ? min(i + 1, rows.count - 1) : max(i - 1, 0)])
+            return true
+        }
+        guard let content = e.window?.contentView else { return false }
+        // Window coordinates (origin bottom left) to SwiftUI's global ones (origin top left).
+        let p = CGPoint(x: e.locationInWindow.x, y: content.bounds.height - e.locationInWindow.y)
+        switch e.type {
+        case .leftMouseDown:
+            pressed = frames.values.contains { $0.contains(p) } ? p : nil
+            active = pressed != nil
+        case .leftMouseDragged:
+            if let start = pressed, dragY != nil || abs(p.y - start.y) > 3 { dragY = p.y }
+        case .leftMouseUp:
+            if dragY != nil, let s = row(at: p.y) { select(s) }
+            dragY = nil; pressed = nil
+        default: break
+        }
+        return false
+    }
+    /// The selected item, kept current by the indicator.
+    var current: Section?
+}
+
+/// The glass behind a selected item, anywhere: tinted Liquid Glass (macOS 26), an accent wash before that.
+struct SelectionGlass: View {
+    var lifted = false
+    private let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+    var body: some View {
+        #if compiler(>=6.2)
+        if #available(macOS 26, *) {
+            Color.clear.glassEffect(.regular.tint(Color.accentColor.opacity(lifted ? 0.45 : 0.35)).interactive(), in: shape)
+                .shadow(color: .black.opacity(lifted ? 0.25 : 0), radius: 8, y: 3)
+        } else { fallback }
+        #else
+        fallback
+        #endif
+    }
+    private var fallback: some View { shape.fill(Color.accentColor.opacity(0.22)) }
+}
+
+/// One piece of Liquid Glass, tinted with the accent colour, behind the current item. It glides to a newly chosen
+/// item and can be dragged from item to item. Before macOS 26, an accent wash.
+struct SidebarIndicator: View {
+    @ObservedObject var tracker: SidebarTracker
+    let selected: Section
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var body: some View {
+        GeometryReader { p in
+            let origin = p.frame(in: .global).origin
+            if let r = tracker.frames[selected] {
+                let dragging = tracker.dragY != nil
+                // While dragging, the glass sits on the row under the pointer, so it never covers a group heading.
+                let y = tracker.dragY.flatMap { tracker.row(at: $0) }.flatMap { tracker.frames[$0]?.minY } ?? r.minY
+                glass(lifted: dragging)
+                    .frame(width: r.width, height: r.height)
+                    .scaleEffect(dragging ? 1.04 : 1)
+                    .offset(x: r.minX - origin.x, y: y - origin.y)
+                    .animation(Motion.follow(reduced: reduceMotion), value: selected)
+                    .animation(Motion.follow(reduced: reduceMotion), value: y)
+                    .animation(Motion.follow(reduced: reduceMotion), value: dragging)
+            }
+        }
+        .accessibilityHidden(true)
+        .onAppear { tracker.current = selected }
+        .onChange(of: selected) { tracker.current = selected }
+    }
+    private func glass(lifted: Bool) -> some View { SelectionGlass(lifted: lifted) }
 }
 
 struct SidebarStats: View {
@@ -180,7 +468,10 @@ struct SidebarStats: View {
         VStack(alignment: .leading, spacing: 10) {
             row("CPU", String(format: "%.0f%%", s.cpu), live.cpu, Color(nsColor: Theme.cpu))
             row("Memory", Format.memory(s.memoryUsed), live.memory, Color(nsColor: s.pressure >= 4 ? Theme.critical : Theme.memory))
-        }.padding(14)
+        }
+        .padding(12)
+        .glassSurface(cornerRadius: 14) // a small glass card, like the rest of Devtop
+        .padding(.horizontal, 10).padding(.bottom, 10)
     }
     private func row(_ t: String, _ v: String, _ h: [Float], _ c: Color) -> some View {
         VStack(spacing: 4) {
@@ -227,7 +518,7 @@ struct OverviewMain: View {
         let d = store.digest
         VStack(alignment: .leading, spacing: Metrics.section) {
             UpdatedNote()
-            Block(title: "Running servers", count: d.servers.count, link: "All ports", go: { model.show(.ports) }) {
+            Block(title: "Running servers", count: d.servers.count, link: "All servers", go: { model.show(.ports) }) {
                 if d.servers.isEmpty { Text("No project is listening on a port. Start a dev server and it will appear here.").foregroundStyle(.secondary).card() }
                 else {
                     FillGrid(count: d.servers.count, minimum: 240, maximum: 520) {
@@ -258,10 +549,12 @@ struct OverviewSide: View {
     @ObservedObject var docker: DockerStore
     @ObservedObject var events: EventStore
     var insightsOnly = false, skipInsights = false
+    /// Only these kinds of insight (Ports shows port problems only); nil for all.
+    var kinds: Set<Insight.Kind>? = nil
     @AppStorage("dismissed") private var dismissed = ""
     var body: some View {
         let d = store.digest, gone = Set(dismissed.split(separator: "\n").map(String.init))
-        let insights = d.insights.filter { !gone.contains($0.id) }
+        let insights = d.insights.filter { !gone.contains($0.id) && (kinds?.contains($0.kind) ?? true) }
         VStack(alignment: .leading, spacing: Metrics.section) {
             if !skipInsights {
                 if !insights.isEmpty {
@@ -287,10 +580,13 @@ struct OverviewSide: View {
                     }
                 }
                 if Module.models.isOn, let s = d.servers.first(where: { Ollama.isServer($0.proc) }) { LoadedModelsBlock(port: s.port) }
-                if docker.available == true, !docker.containers.isEmpty {
-                    Block(title: "Containers", count: docker.containers.filter(\.running).count, link: "Docker", go: { model.show(.docker) }) {
+                // Containers not already a server card on this dashboard (those with no published port), so each shows once.
+                let carded = Set(d.servers.compactMap { docker.container($0)?.id })
+                let rest = docker.containers.filter { $0.running && !carded.contains($0.id) }
+                if docker.available == true, !rest.isEmpty {
+                    Block(title: "Other containers", count: rest.count, link: "Servers", go: { model.show(.ports) }) {
                         VStack(spacing: Metrics.inner) {
-                            ForEach(docker.containers.filter(\.running).prefix(6)) { c in
+                            ForEach(rest.prefix(6)) { c in
                                 InfoRow(tone: .info, title: c.name, value: [c.ports.first.map { ":\($0)" }, c.memory.map { Format.memory($0) }].compactMap { $0 }.joined(separator: " · "))
                             }
                         }.card()
@@ -314,7 +610,7 @@ struct OverviewSide: View {
             Notice(symbol: i.kind.symbol, tone: i.kind.tone, title: i.title, text: i.text) {
                 HStack {
                     Button("Inspect") { model.inspect(i.key) }
-                    Button("Stop…") { if let p = model.live.snapshot?.procs.first(where: { $0.key == i.key }) { model.stopTree(p) } }
+                    Button("Stop…") { if let p = model.live.snapshot?.procs.first(where: { $0.key == i.key }) { model.stopTree(p) } }.destructiveAction()
                 }
             }
             IconButton("xmark", "Dismiss") { dismissed = (dismissed.split(separator: "\n").suffix(60).map(String.init) + [i.id]).joined(separator: "\n") }
@@ -331,70 +627,98 @@ struct OverviewMetrics: View {
         }
     }
 
+    // Every card has the same rows, so they line up across the row: a gauge beside four figures, two headline
+    // numbers, then the live chart filling the bottom (with a breakdown bar under it for CPU and Memory).
+
+    private var procs: [Proc] { live.snapshot?.procs ?? [] }
+
     private func cpu(_ s: SystemStats) -> some View {
-        MetricCard(title: "CPU", icon: "cpu", tint: Theme.cpu) {
+        let busiest = procs.max { ($0.cpu ?? 0) < ($1.cpu ?? 0) }
+        return MetricCard(title: "CPU", icon: "cpu", tint: Theme.cpu) {
             HStack(spacing: 14) {
-                GaugeBlock(value: s.cpu / 100, text: "\(Int(s.cpu.rounded()))%", caption: "CPU", from: Theme.cpu, to: Theme.cpu2, size: 80)
+                GaugeBlock(value: s.cpu / 100, text: "\(Int(s.cpu.rounded()))%", caption: "Busy", from: Theme.cpu, to: Theme.cpu2, size: 80)
                 VStack(spacing: 6) {
                     Stat(name: "User", value: "\(Int(s.user.rounded()))%")
                     Stat(name: "System", value: "\(Int(s.kernel.rounded()))%")
                     if s.efficiencyCores > 0 {
                         Stat(name: "Performance", value: s.average(s.efficiencyCores..<max(s.efficiencyCores, s.cores.count)).map { "\(Int($0.rounded()))%" } ?? "–", color: Theme.cpu)
                         Stat(name: "Efficiency", value: s.average(0..<s.efficiencyCores).map { "\(Int($0.rounded()))%" } ?? "–", color: Theme.cpu2)
+                    } else {
+                        Stat(name: "Idle", value: "\(Int(max(0, 100 - s.cpu).rounded()))%")
+                        Stat(name: "Cores", value: "\(s.cores.count)")
                     }
                 }
             }
-            Sparkline(values: live.cpu, top: 100, color: Color(nsColor: Theme.cpu)).frame(maxHeight: .infinity)
-            CoreBars(values: s.cores.map { ($0 / 5).rounded() * 5 }, efficiency: s.efficiencyCores).frame(height: 34)
+            HStack(spacing: 14) {
+                headline("flame", busiest?.label ?? "–", "Busiest · \(Format.cpu(busiest?.cpu))", Theme.cpu)
+                headline("square.stack.3d.up", "\(procs.count)", "Processes", Theme.cpu2)
+            }
+            // Scaled to recent load (at least 0–25%), so a steady 20% isn't a flat line at the bottom of a 0–100% chart.
+            Sparkline(values: live.cpu, top: max(25, (live.cpu.max() ?? 0) * 1.25), color: Color(nsColor: Theme.cpu)).frame(maxHeight: .infinity)
+            CoreBars(values: s.cores.map { ($0 / 5).rounded() * 5 }, efficiency: s.efficiencyCores).frame(height: 24)
         }
     }
 
     private func memory(_ s: SystemStats) -> some View {
         let used = Double(s.memoryUsed) / Double(max(1, s.memoryTotal))
         let tint = s.pressure >= 4 ? Theme.critical : Theme.memory
+        let pressure: (String, Tone) = s.pressure >= 4 ? ("Critical", .critical) : s.pressure >= 2 ? ("High", .warning) : ("Normal", .good)
+        let largest = procs.max { ($0.memory ?? 0) < ($1.memory ?? 0) }
         return MetricCard(title: "Memory", icon: "memorychip", tint: tint) {
-            HStack(spacing: 10) {
-                GaugeBlock(value: used, text: "\(Int((used * 100).rounded()))%", caption: s.pressure >= 4 ? "Critical" : s.pressure >= 2 ? "High" : "Normal", from: tint, to: Theme.memory2, size: 80)
+            HStack(spacing: 14) {
+                GaugeBlock(value: used, text: "\(Int((used * 100).rounded()))%", caption: "Used", from: tint, to: Theme.memory2, size: 80)
                 VStack(spacing: 6) {
                     Stat(name: "App", value: Format.memory(s.app), color: Theme.memory)
                     Stat(name: "Wired", value: Format.memory(s.wired), color: Theme.critical)
-                    Stat(name: "Compr.", value: Format.memory(s.compressed), color: Theme.memory2)
+                    Stat(name: "Compressed", value: Format.memory(s.compressed), color: Theme.memory2)
                     Stat(name: "Swap", value: Format.memory(s.swapUsed))
                 }
             }
+            HStack(spacing: 14) {
+                headline("gauge.with.dots.needle.33percent", pressure.0, "Pressure", pressure.1.color)
+                headline("memorychip", largest?.label ?? "–", "Largest · \(Format.memory(largest?.memory ?? 0))", Theme.memory)
+            }
+            // Scaled to the recent range, so the changes show instead of a flat band high on a 0–100% chart.
+            Sparkline(values: live.memory, top: min(100, (live.memory.max() ?? 100) + 4), bottom: max(0, (live.memory.min() ?? 0) - 8),
+                      color: Color(nsColor: Theme.memory)).frame(maxHeight: .infinity)
             MemoryBar(parts: [("App", s.app, Theme.memory), ("Wired", s.wired, Theme.critical), ("Compressed", s.compressed, Theme.memory2),
                               ("Cached", s.cached, Theme.cpu), ("Free", s.free, NSColor.quaternaryLabelColor)])
-            Sparkline(values: live.memory, top: 100, color: Color(nsColor: Theme.memory)).frame(maxHeight: .infinity)
         }
     }
 
     private func network(_ s: SystemStats) -> some View {
         let top = max((live.down.max() ?? 0), (live.up.max() ?? 0), 50_000) * 1.1
+        // A network has no fixed capacity, so the gauge shows how busy it is now against its busiest moment since Devtop opened.
+        let totals = zip(live.down, live.up).map { Double($0 + $1) }
+        let peak = totals.max() ?? 0, average = totals.isEmpty ? 0 : totals.reduce(0, +) / Double(totals.count)
+        let share = peak > 0 ? min(1, (s.down + s.up) / peak) : 0
         return MetricCard(title: "Network", icon: "arrow.up.arrow.down", tint: Theme.network) {
             HStack(spacing: 14) {
-                rate("arrow.down", Format.rate(s.down), "Download", Theme.network)
-                rate("arrow.up", Format.rate(s.up), "Upload", Theme.network2)
+                GaugeBlock(value: share, text: "\(Int((share * 100).rounded()))%", caption: "of peak", from: Theme.network, to: Theme.network2, size: 80)
+                VStack(spacing: 6) {
+                    Stat(name: "Received", value: Format.traffic(s.received), color: Theme.network)
+                    Stat(name: "Sent", value: Format.traffic(s.sent), color: Theme.network2)
+                    Stat(name: "Peak", value: Format.rate(peak))
+                    Stat(name: "Average", value: Format.rate(average))
+                }
+            }
+            HStack(spacing: 14) {
+                headline("arrow.down", Format.rate(s.down), "Download", Theme.network)
+                headline("arrow.up", Format.rate(s.up), "Upload", Theme.network2)
             }
             ZStack {
                 Sparkline(values: live.down, top: top, color: Color(nsColor: Theme.network))
                 Sparkline(values: live.up, top: top, color: Color(nsColor: Theme.network2))
             }.frame(maxHeight: .infinity)
-            Stat(name: "Received since opening", value: Format.traffic(s.received))
-            Stat(name: "Sent since opening", value: Format.traffic(s.sent))
         }
-    }
-    private func rate(_ icon: String, _ v: String, _ t: String, _ c: NSColor) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Label(t, systemImage: icon).font(.caption).foregroundStyle(Color(nsColor: c))
-            Text(v).font(.system(size: 17, weight: .semibold, design: .rounded)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
-        }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func disk(_ s: SystemStats) -> some View {
         let used = s.diskTotal > s.diskFree ? s.diskTotal - s.diskFree : 0, f = Double(used) / Double(max(1, s.diskTotal))
         let tint = f > 0.92 ? Theme.critical : Theme.disk
         let top = max(live.diskRead.max() ?? 0, live.diskWrite.max() ?? 0, 1_000_000) * 1.1
-        // Same layout as CPU and Memory: the gauge beside its figures, then live activity like Network.
+        let busiest = procs.max { ($0.diskRead ?? 0) + ($0.diskWrite ?? 0) < ($1.diskRead ?? 0) + ($1.diskWrite ?? 0) }
+        let busy = busiest.map { ($0.diskRead ?? 0) + ($0.diskWrite ?? 0) } ?? 0
         return MetricCard(title: "Disk", icon: "internaldrive", tint: tint) {
             HStack(spacing: 14) {
                 GaugeBlock(value: f, text: "\(Int((f * 100).rounded()))%", caption: "Used", from: tint, to: Theme.disk2, size: 80)
@@ -402,17 +726,26 @@ struct OverviewMetrics: View {
                     Stat(name: "Used", value: Format.bytes(used), color: tint)
                     Stat(name: "Free", value: Format.bytes(s.diskFree), color: Theme.disk2)
                     Stat(name: "Total", value: Format.bytes(s.diskTotal))
+                    Stat(name: "Busiest", value: busy > 0 ? busiest?.label ?? "–" : "–")
                 }
+            }
+            HStack(spacing: 14) {
+                headline("arrow.down.doc", Format.rate(live.readRate), "Read", Theme.disk)
+                headline("arrow.up.doc", Format.rate(live.writeRate), "Write", Theme.disk2)
             }
             ZStack {
                 Sparkline(values: live.diskRead, top: Float(top), color: Color(nsColor: Theme.disk))
                 Sparkline(values: live.diskWrite, top: Float(top), color: Color(nsColor: Theme.disk2))
             }.frame(maxHeight: .infinity)
-            HStack(spacing: 14) {
-                rate("arrow.down.doc", Format.rate(live.readRate), "Read", Theme.disk)
-                rate("arrow.up.doc", Format.rate(live.writeRate), "Write", Theme.disk2)
-            }
         }
+    }
+
+    /// A headline number with its label above it: the second row of every card.
+    private func headline(_ icon: String, _ v: String, _ t: String, _ c: NSColor) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Label(t, systemImage: icon).font(.caption).foregroundStyle(Color(nsColor: c)).lineLimit(1)
+            Text(v).font(.system(size: 17, weight: .semibold, design: .rounded)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7).truncationMode(.tail)
+        }.frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -427,33 +760,49 @@ struct ServerCard: View, Equatable {
     @State private var checking = false
     init(server: Server, model: Model, container: Container? = nil, tunnel: Tunnel? = nil, domains: [LocalDomain] = []) {
         self.server = server; self.model = model; self.container = container; self.tunnel = tunnel; self.domains = domains
-        stats = container.map { "\(Format.cpu($0.cpu)) · \(Format.memory($0.memory)) · \($0.status)" } ?? server.stats
+        stats = container.map { "\(Format.cpu($0.cpu)) CPU · \(Format.memory($0.memory)) · \($0.status)" } ?? server.stats
     }
     static func == (a: Self, b: Self) -> Bool {
         a.server.id == b.server.id && a.stats == b.stats && a.container?.id == b.container?.id && a.server.exposed == b.server.exposed && a.server.proc.label == b.server.proc.label && a.tunnel == b.tunnel && a.domains == b.domains
     }
+    /// The framework or service ("Laravel", "Expo · iOS", "Caddy · Docker") rather than the runtime under it; the raw
+    /// process is in the card's tooltip and the inspector.
+    private var subtitle: String {
+        let f = Frameworks.of(server.proc, container: container)
+        if let container { return f.map { "\($0.name) · Docker" } ?? "Docker · \(container.image)" }
+        return f?.title ?? (server.proc.project == nil ? server.proc.name : server.proc.label)
+    }
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text(verbatim: ":\(server.port)").font(.system(size: 20, weight: .semibold, design: .monospaced))
-                    Spacer()
-                    if let tunnel {
-                        Label("Public", systemImage: "globe").font(.caption).foregroundStyle(Color(nsColor: Theme.memory))
-                            .help(tunnel.url.map { "\(tunnel.name) makes this port reachable from the internet at \($0)" } ?? "\(tunnel.name) makes this port reachable from the internet")
-                    } else if server.exposed {
-                        Label("Network", systemImage: "wifi").font(.caption).foregroundStyle(Color(nsColor: Theme.memory))
-                            .help("Other devices on your network may be able to reach this port")
-                    }
-                }
-                HStack(spacing: 8) {
-                    Image(nsImage: Icons.icon(server.proc)).frame(width: Metrics.icon, height: Metrics.icon)
+        VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 6) {
+                // The project leads; the port sits in the top-right corner, with a Network or Public badge above it
+                // only when the server can be reached from outside this Mac.
+                HStack(alignment: .top, spacing: 8) {
+                    // As tall as the name and the line under it.
+                    Image(nsImage: Icons.icon(server.proc, side: 32, container: container)).resizable().interpolation(.high).frame(width: 32, height: 32)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(container?.name ?? server.proc.project ?? server.proc.label).fontWeight(.medium).lineLimit(1)
-                        Text(container.map { "Docker · \($0.image)" } ?? (server.proc.project == nil ? server.proc.name : server.proc.label)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        Text(container?.name ?? server.proc.project ?? server.proc.label).fontWeight(.semibold).lineLimit(1)
+                        Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer(minLength: 8)
+                    // The port sits level with the name; a Network or Public badge goes above it only when the server can be
+                    // reached from outside this Mac.
+                    VStack(alignment: .trailing, spacing: 0) {
+                        if let tunnel {
+                            Label("Public", systemImage: "globe").font(.caption.weight(.medium)).foregroundStyle(Color(nsColor: Tone.critical.color))
+                                .help(tunnel.url.map { "\(tunnel.name) makes this port reachable from the internet at \($0)" } ?? "\(tunnel.name) makes this port reachable from the internet")
+                        } else if server.exposed {
+                            Label("Network", systemImage: "wifi").font(.caption.weight(.medium)).foregroundStyle(Color(nsColor: Tone.warning.color))
+                                .help("Other devices on your network may be able to reach this port")
+                        }
+                        Text(verbatim: ":\(server.port)").font(.system(size: 20, weight: .semibold, design: .monospaced))
                     }
                 }
+                .frame(height: 40, alignment: .top) // the same height with or without a badge, so every card lines up
+                // Always the same height (an empty line when there's nothing to show), so every card is the same size.
                 DomainLine(domains: domains, offerAdd: !DevServer.isService(server.proc) || [80, 443, 8080].contains(server.port)) { model.domainTarget = server }
+                    .frame(height: 18, alignment: .leading)
+                Spacer(minLength: 0)
                 HStack(spacing: 10) {
                     Text(health ?? stats)
                         .font(.caption).monospacedDigit().foregroundStyle(.secondary).lineLimit(1)
@@ -491,7 +840,7 @@ struct ProjectRow: View, Equatable {
             Image(systemName: "folder.fill").foregroundStyle(.secondary)
             Button(usage.name) { model.show(.processes, query: "project:\(usage.name.replacingOccurrences(of: " ", with: ""))") }
                 .buttonStyle(.plain).fontWeight(.medium).lineLimit(1).frame(minWidth: 130, alignment: .leading)
-            if let git { Text(git.summary).font(.caption).foregroundStyle(git.dirty ? Color(nsColor: Theme.memory) : .secondary).lineLimit(1).frame(minWidth: 60, maxWidth: 190, alignment: .leading) }
+            if let git { Text(git.summary).font(.caption).foregroundStyle(git.dirty ? Color(nsColor: Tone.warning.color) : .secondary).lineLimit(1).frame(minWidth: 60, maxWidth: 190, alignment: .leading) }
             GeometryReader { g in
                 Capsule().fill(Color.primary.opacity(0.06))
                 Capsule().fill(LinearGradient(colors: [Color(nsColor: Theme.memory), Color(nsColor: Theme.memory2)], startPoint: .leading, endPoint: .trailing)).frame(width: g.size.width * CGFloat(Double(usage.memory) / Double(max(1, top))))
@@ -517,8 +866,8 @@ struct Inspector: View {
                     else if p.cpu == nil && p.memory == nil { Notice(symbol: "lock", tone: .neutral, title: "Limited details", text: "Usage for other users' processes needs administrator access.") }
                     if p.cwd.count > 1 { FolderButtons(folder: p.projectRoot ?? p.cwd) }
                     HStack {
-                        Button("Stop…") { model.stop([p], what: p.label, force: false) }
-                        Button("Stop with Children…") { model.stopTree(p) }
+                        Button("Stop…") { model.stop([p], what: p.label, force: false) }.destructiveAction()
+                        Button("Stop with Children…") { model.stopTree(p) }.destructiveAction()
                         Button("Logs") { model.showLogs(p.label, proc: p, root: p.projectRoot) }
                     }.controlSize(.small).secondaryAction()
                     if let d = store.detail, d.memoryHistory.count > 1 {
@@ -585,10 +934,14 @@ struct MenuPanel: View {
     @ObservedObject var store: DigestStore
     let openMain: () -> Void
     @AppStorage("menuBar") private var shown = true
+    @AppStorage("dismissed") private var dismissed = ""
     var body: some View {
         let s = live.stats, servers = store.digest.servers
         let mem = Double(s.memoryUsed) / Double(max(1, s.memoryTotal)), disk = s.diskTotal > 0 ? 1 - Double(s.diskFree) / Double(s.diskTotal) : 0
-        let conflicts = store.digest.insights.filter { $0.kind == .conflict }
+        // The same "Worth a look" as Overview (dismissed ones stay hidden), most serious first.
+        let gone = Set(dismissed.split(separator: "\n").map(String.init))
+        let rank: (Tone) -> Int = { [.critical: 0, .warning: 1][$0] ?? 2 }
+        let worth = store.digest.insights.filter { !gone.contains($0.id) }.sorted { rank($0.kind.tone) < rank($1.kind.tone) }
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 GaugeBlock(value: s.cpu / 100, text: "\(Int(s.cpu.rounded()))%", caption: "CPU", from: Theme.cpu, to: Theme.cpu2, size: 78)
@@ -602,8 +955,17 @@ struct MenuPanel: View {
                 Spacer()
                 Label(Format.rate(s.up), systemImage: "arrow.up").foregroundStyle(Color(nsColor: Theme.network2))
             }.font(.callout.monospacedDigit())
-            ForEach(conflicts.prefix(3)) { c in
-                Notice(symbol: c.kind.symbol, tone: c.kind.tone, title: c.title, text: c.text)
+            if !worth.isEmpty {
+                Divider()
+                InspectorSection(title: "Worth a look") {
+                    ForEach(worth.prefix(2)) { i in
+                        Button { model.section = .overview; openMain() } label: {
+                            Label { Text(i.title).lineLimit(1).truncationMode(.tail) } icon: { Image(systemName: i.kind.symbol).foregroundStyle(Color(nsColor: i.kind.tone.color)) }
+                                .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                        }.buttonStyle(.plain).font(.callout).help(i.text)
+                    }
+                    if worth.count > 2 { Text("and \(worth.count - 2) more on Overview").font(.caption).foregroundStyle(.secondary) }
+                }
             }
             Divider()
             InspectorSection(title: "Servers") {
@@ -628,5 +990,48 @@ struct MenuPanel: View {
             }.controlSize(.small)
         }
         .padding(16).frame(width: 340)
+    }
+}
+
+/// Processes at a glance: how many, what they use, and how many belong to your projects or listen on a port.
+struct ProcessSummary: View {
+    @ObservedObject var live: Live
+    @ObservedObject var store: DigestStore
+    var body: some View {
+        let procs = live.snapshot?.procs ?? []
+        let busiest = procs.max { ($0.cpu ?? 0) < ($1.cpu ?? 0) }, largest = procs.max { ($0.memory ?? 0) < ($1.memory ?? 0) }
+        let mine = procs.filter { $0.projectRoot != nil }, roots = Set(mine.compactMap(\.projectRoot))
+        let servers = store.digest.servers
+        HStack(spacing: 0) {
+            SummaryFigure(icon: "list.bullet", title: "Processes", value: "\(procs.count)", "running now", Theme.disk)
+            SummaryFigure(icon: "cpu", title: "CPU", value: Format.cpu(procs.reduce(0) { $0 + ($1.cpu ?? 0) }), busiest.map { "most: \($0.name)" } ?? "–", Theme.cpu)
+            SummaryFigure(icon: "memorychip", title: "Memory", value: Format.memory(procs.reduce(0) { $0 + ($1.memory ?? 0) }), largest.map { "most: \($0.name)" } ?? "–", Theme.memory)
+            SummaryFigure(icon: "folder", title: "In your projects", value: "\(mine.count)", "across \(roots.count) \(roots.count == 1 ? "project" : "projects")", Theme.cpu2)
+            SummaryFigure(icon: "network", title: "Listening", value: "\(Set(servers.map(\.port)).count)", "ports, \(Set(servers.map(\.proc.pid)).count) processes", Theme.network)
+        }
+        .card()
+    }
+}
+
+
+/// The toolbar's search field: the system's look (a glass capsule on macOS 26), with ⌘F, Return and Esc.
+struct ToolbarSearch: View {
+    @Binding var text: String
+    var focus: FocusState<Bool>.Binding
+    var submit: () -> Void
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField("Search  port:3000  project:name  cpu>20", text: $text)
+                .textFieldStyle(.plain).focused(focus).onSubmit(submit)
+                .onExitCommand { text = ""; focus.wrappedValue = false }
+            if !text.isEmpty {
+                Button { text = "" } label: { Image(systemName: "xmark.circle.fill") }
+                    .buttonStyle(.plain).foregroundStyle(.secondary).help("Clear")
+            }
+        }
+        .padding(.horizontal, 10)
+        .frame(width: 300, height: 30)
+        .accessibilityElement(children: .contain).accessibilityLabel("Search")
     }
 }

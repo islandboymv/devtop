@@ -4,22 +4,45 @@ import Engine
 import SwiftUI
 
 enum Section: String, CaseIterable, Identifiable {
-    case overview = "Overview", stacks = "Stacks", ports = "Ports", projects = "Projects", services = "Services", databases = "Databases", brew = "Homebrew", sites = "Sites",
+    case overview = "Overview", stacks = "Stacks", ports = "Servers", projects = "Projects", services = "Port Registry", databases = "Services", brew = "Homebrew", sites = "Sites",
          agents = "Agents", docker = "Docker", network = "Network", history = "History", storage = "Storage", processes = "Processes", tree = "Process Tree"
-    static let order: [Section] = [.overview, .stacks, .ports, .projects, .services, .databases, .brew, .sites, .agents, .docker, .network, .history, .storage]
+    static let order: [Section] = [.overview, .projects, .agents, .ports, .databases, .network, .storage, .history]
+    /// Screens folded into another: Stacks into Projects; Ports, the port registry, Sites and Docker into Servers;
+    /// Databases and Homebrew into Services.
+    var mergedInto: Section? {
+        switch self {
+        case .stacks: .projects
+        case .services, .sites, .docker: .ports
+        case .brew: .databases
+        default: nil
+        }
+    }
+    /// The sidebar item that stands for this screen: the process tree is a view of Processes.
+    var sidebarItem: Section { self == .tree ? .processes : self }
+    /// A saved screen name, including ones from before screens were merged.
+    static func saved(_ name: String?) -> Section? {
+        guard let name else { return nil }
+        let s = name == "Ports" ? .ports : name == "Databases" ? .databases : Section(rawValue: name)
+        return s.map { $0.mergedInto ?? $0 }
+    }
     /// Sidebar items for the modules that are on.
     static var develop: [Section] { order.filter(\.shown) }
+    /// Every sidebar item in the order it appears (Overview, then each group), for ⌘1–⌘9.
+    static var sidebar: [Section] { [.overview] + SidebarGroup.allCases.flatMap(\.items) }
     /// The module that adds this screen; nil for screens that are always there.
     var module: Module? { Module.allCases.first { $0.sections.contains(self) } }
-    var shown: Bool { module?.isOn ?? true }
-    var isTable: Bool { [.ports, .projects, .processes, .tree].contains(self) }
+    var shown: Bool {
+        if self == .databases { return Module.databases.isOn || Module.brew.isOn } // database servers, Homebrew's services, or both
+        return mergedInto == nil && (module?.isOn ?? true)
+    }
+    var isTable: Bool { [.processes, .tree].contains(self) }
     var id: String { rawValue }
     var icon: String {
         switch self {
         case .overview: "square.grid.2x2"
         case .stacks: "play.rectangle.on.rectangle"
         case .services: "checklist"
-        case .databases: "cylinder.split.1x2"
+        case .databases: "gearshape.2"
         case .brew: "mug"
         case .sites: "globe"
         case .network: "arrow.up.arrow.down"
@@ -35,10 +58,26 @@ enum Section: String, CaseIterable, Identifiable {
     }
 }
 
+/// The sidebar's groups, by what a developer is looking for: their own work, what is running and reachable,
+/// and the Mac underneath.
+enum SidebarGroup: String, CaseIterable, Identifiable {
+    case work = "Work", running = "Running", mac = "This Mac"
+    var id: String { rawValue }
+    var sections: [Section] {
+        switch self {
+        case .work: [.projects, .agents] // Stacks are part of Projects
+        case .running: [.ports, .databases] // Servers: ports, registry, containers, Herd sites. Services: databases and background services
+        case .mac: [.network, .storage, .history, .processes] // Processes has a List and a Tree view
+        }
+    }
+    /// The items whose modules are on; a group with none is left out.
+    var items: [Section] { sections.filter(\.shown) }
+}
+
 struct Server: Identifiable {
     let proc: Proc, port: UInt16, addresses: [String]
     var id: String { "\(proc.pid):\(proc.key.start):\(port)" }
-    var stats: String { "\(Int((proc.cpu ?? 0).rounded()))% · \(Format.memory(proc.memory)) · \(Format.uptime(proc.key))" }
+    var stats: String { "\(Int((proc.cpu ?? 0).rounded()))% CPU · \(Format.memory(proc.memory)) · \(Format.uptime(proc.key))" }
     /// Reachable from other machines on the network, not only this Mac.
     var exposed: Bool { addresses.contains { !$0.hasPrefix("127.") && $0 != "::1" } }
     var url: URL? {
@@ -119,7 +158,11 @@ struct Digest {
 }
 
 @MainActor final class Model: ObservableObject {
-    @Published var section: Section = UserDefaults.standard.string(forKey: "section").flatMap(Section.init) ?? .overview { didSet { if [.overview, .agents].contains(section) { tick(full: true) }; if section == .docker { docker.refresh(every: 0, force: true) } } }
+    @Published var section: Section = Section.saved(UserDefaults.standard.string(forKey: "section")) ?? .overview { didSet {
+        if let m = section.mergedInto { section = m; return } // an old screen name opens the screen it is part of now
+        if [.overview, .agents].contains(section) { tick(full: true) }
+        if section == .ports, Module.docker.isOn { docker.refresh(every: 0, force: true) }
+    } }
     @Published var query = ""
     @Published var paused = false
     @Published var inspector = true
@@ -142,7 +185,15 @@ struct Digest {
     let history = History(path: ProcessInfo.processInfo.environment["DEVTOP_HISTORY"] ?? Paths.support + "/history.sqlite")
     weak var table: TableController?
     @Published var palette = false
-    @Published private(set) var projectRoot: String?
+    /// devtop://servers, devtop://projects?q=…: links from the widgets. The host is the screen, `q` a search.
+    func open(_ url: URL) {
+        guard url.scheme == "devtop" else { return }
+        let screens: [String: Section] = ["overview": .overview, "projects": .projects, "agents": .agents, "servers": .ports,
+                                          "services": .databases, "network": .network, "storage": .storage, "history": .history, "processes": .processes]
+        let q = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "q" }?.value
+        if let s = screens[url.host ?? ""] { show(s, query: q ?? "") }
+        NSApp.activate()
+    }
     /// Replaced in end-to-end tests; everywhere else it asks the person.
     var ask: (NSAlert) -> Bool = { $0.runModal() == .alertFirstButtonReturn }
     var tell: (NSAlert) -> Void = { $0.runModal() }
@@ -260,6 +311,7 @@ struct Digest {
         record(s.system)
         updates.send(s)
         if key == selection { setDetail(s, d) }
+        WidgetFeed.update(s, digest: digests.digest, git: git.info)
         sideTasks(s, digest)
     }
 
@@ -292,10 +344,13 @@ struct Digest {
             events.update(d.servers); Notifier.post(d.insights)
         }
         guard active else { return }
-        if Module.git.isOn, [.overview, .projects, .agents, .stacks].contains(section) || projectRoot != nil { git.refresh(projects.map(\.root)) }
+        if Module.git.isOn, [.overview, .projects, .agents].contains(section) {
+            // Projects also shows stacks that aren't running, with their branches.
+            git.refresh(projects.map(\.root) + (section == .projects && Module.stacks.isOn ? stacks.stacks.map(\.root) : []))
+        }
         if [.overview, .ports].contains(section) || domainTarget != nil { domains.refresh(s.procs, containers: Module.docker.isOn ? docker.containers : []) }
         guard Module.docker.isOn else { return }
-        if section == .docker { docker.refresh(every: 4) } else if [.overview, .ports].contains(section) || menuOpen { docker.refresh(every: 30) }
+        if section == .ports { docker.refresh(every: 4) } else if section == .overview || menuOpen { docker.refresh(every: 30) }
     }
 
     func shutdown() { history?.flush(); queue.sync { watchers.save() } }
@@ -328,7 +383,6 @@ struct Digest {
         return Diagnose.run(c)
     }
 
-    func selectProject(_ root: String?) { if projectRoot != root { projectRoot = root } }
     func procs(in root: String) -> [Proc] { (live.snapshot?.procs ?? []).filter { $0.projectRoot == root } }
 
     private func setDetail(_ s: Snapshot, _ d: Detail?) {
@@ -464,21 +518,33 @@ enum Format {
         ("postgres", "PG", .systemBlue), ("mysqld", "My", .systemOrange), ("redis", "R", .systemRed), ("docker", "Do", .systemCyan),
         ("com.docker", "Do", .systemCyan), ("cargo", "Rs", .systemOrange), ("go", "Go", .systemCyan), ("claude", "C", .systemOrange),
     ]
-    static func icon(_ p: Proc) -> NSImage {
+    /// The process's icon at `side` points (18 in lists; larger on server cards), drawn at that size so it stays sharp.
+    /// The framework's or service's logo first (Frameworks), then a lettered badge, an app's own icon, or a symbol.
+    /// Pass the container for a Docker-published port, so the image decides ("caddy" shows Caddy, not Docker).
+    /// - Parameter framework: false for the program itself (a coding agent), not what its project is built with.
+    static func icon(_ p: Proc, side: CGFloat = 18, container: Container? = nil, framework: Bool = true) -> NSImage {
         let n = p.name.lowercased()
+        if framework, let f = Frameworks.of(p, container: container) {
+            if let slug = f.logo, let tile = logoTile(slug, side: side) { return tile }
+            // MySQL's mark is too fine at this size: a database symbol in its blue instead.
+            if f.name == "MySQL" { return symbolTile("cylinder.split.1x2", side: side, color: NSColor(srgbRed: 0x44 / 255, green: 0x79 / 255, blue: 0xA1 / 255, alpha: 1)) }
+        }
+        // A container whose image has no logo of its own (Mailpit, your own images) keeps the Docker whale.
+        if container != nil, let whale = logoTile("docker", side: side) { return whale }
         for k in [n, p.label.lowercased()] {
             if let r = runtimes.first(where: { k == $0.0 || (k.hasPrefix($0.0) && (k.dropFirst($0.0.count).first.map { !$0.isLetter } ?? true)) }) {
-                return badge(r.1, r.2)
+                return badge(r.1, r.2, side: side)
             }
         }
         if let i = p.path.range(of: ".app/") {
             let app = String(p.path[..<i.lowerBound]) + ".app"
-            if let c = cache[app] { return c }
-            guard FileManager.default.fileExists(atPath: app) else { return symbol("gearshape") } // a blank page icon otherwise
+            let key = side == 18 ? app : "\(app)@\(Int(side))"
+            if let c = cache[key] { return c }
+            guard FileManager.default.fileExists(atPath: app) else { return symbolTile("gearshape", side: side) } // a blank page icon otherwise
             // Keep one small bitmap rather than every resolution of the original icon.
-            let full = NSWorkspace.shared.icon(forFile: app), size = NSSize(width: 18, height: 18)
+            let full = NSWorkspace.shared.icon(forFile: app), size = NSSize(width: side, height: side), px = Int(side * 2)
             let img = NSImage(size: size)
-            if let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 36, pixelsHigh: 36, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+            if let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: px, pixelsHigh: px, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
                                           isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) {
                 rep.size = size
                 NSGraphicsContext.saveGraphicsState()
@@ -487,10 +553,30 @@ enum Format {
                 NSGraphicsContext.restoreGraphicsState()
                 img.addRepresentation(rep)
             }
-            cache[app] = img
+            cache[key] = img
             return img
         }
-        return symbol(["zsh", "bash", "fish", "sh", "login", "tmux"].contains(n) ? "terminal" : "gearshape")
+        return symbolTile(["zsh", "bash", "fish", "sh", "login", "tmux"].contains(n) ? "terminal" : "gearshape", side: side)
+    }
+    /// A system symbol in the same tile as the logos, for processes with no logo or badge of their own.
+    private static func symbolTile(_ name: String, side: CGFloat, color: NSColor? = nil) -> NSImage {
+        let key = "symtile\(name)@\(Int(side))\(color.map { "\($0.hashValue)" } ?? "")"
+        if let i = cache[key] { return i }
+        let k = side / 18
+        let i = NSImage(size: NSSize(width: side, height: side), flipped: false) { r in
+            let dark = NSAppearance.currentDrawing().bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            let ink = color.map { dark ? $0.blended(withFraction: 0.45, of: .white) ?? $0 : $0 } ?? .secondaryLabelColor
+            (color == nil ? NSColor.labelColor.withAlphaComponent(0.12) : ink.withAlphaComponent(0.18)).setFill()
+            NSBezierPath(roundedRect: r, xRadius: 5 * k, yRadius: 5 * k).fill()
+            let config = NSImage.SymbolConfiguration(pointSize: side * 0.5, weight: .medium).applying(.init(paletteColors: [ink]))
+            if let sym = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(config) {
+                let z = sym.size
+                sym.draw(in: NSRect(x: (r.width - z.width) / 2, y: (r.height - z.height) / 2, width: z.width, height: z.height))
+            }
+            return true
+        }
+        cache[key] = i
+        return i
     }
     static func symbol(_ name: String) -> NSImage {
         if let c = cache[name] { return c }
@@ -498,17 +584,53 @@ enum Format {
         cache[name] = i
         return i
     }
-    private static func badge(_ t: String, _ c: NSColor) -> NSImage {
-        if let i = cache["badge" + t] { return i }
-        let i = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { r in
+    /// A logo in the same rounded tile as the lettered badges: a soft tint of the brand colour behind the logo,
+    /// which is drawn at one size in every tile. Colours too dark or light for the appearance are adjusted.
+    static func logoTile(_ slug: String, side: CGFloat) -> NSImage? {
+        guard let l = Logos.all[slug] else { return nil }
+        let key = "logo\(slug)@\(Int(side))"
+        if let i = cache[key] { return i }
+        let brand = NSColor(srgbRed: CGFloat((l.hex >> 16) & 255) / 255, green: CGFloat((l.hex >> 8) & 255) / 255, blue: CGFloat(l.hex & 255) / 255, alpha: 1)
+        let k = side / 18
+        let i = NSImage(size: NSSize(width: side, height: side), flipped: false) { r in
+            let dark = NSAppearance.currentDrawing().bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            let lum = 0.2126 * brand.redComponent + 0.7152 * brand.greenComponent + 0.0722 * brand.blueComponent
+            let neutral = lum < 0.06 // black marks (Next.js, Bun, Ollama…) take the text colour
+            let ink: NSColor = neutral ? (dark ? .white : .black)
+                : dark && lum < 0.5 ? brand.blended(withFraction: lum < 0.3 ? 0.55 : 0.45, of: .white) ?? brand
+                : !dark && lum > 0.7 ? brand.blended(withFraction: 0.35, of: .black) ?? brand : brand
+            (neutral ? NSColor.labelColor.withAlphaComponent(0.12) : ink.withAlphaComponent(0.18)).setFill()
+            NSBezierPath(roundedRect: r, xRadius: 5 * k, yRadius: 5 * k).fill()
+            svg(l.path, ink)?.draw(in: r.insetBy(dx: r.width * 0.2, dy: r.height * 0.2))
+            return true
+        }
+        cache[key] = i
+        return i
+    }
+    private static func svg(_ path: String, _ color: NSColor) -> NSImage? {
+        let c = color.usingColorSpace(.sRGB) ?? color
+        let hex = String(format: "%02X%02X%02X", Int(c.redComponent * 255), Int(c.greenComponent * 255), Int(c.blueComponent * 255))
+        let key = "svg\(hex)\(path.hashValue)"
+        if let i = cache[key] { return i }
+        let doc = "<svg viewBox=\"0 0 24 24\" xmlns=\"http://www.w3.org/2000/svg\"><path fill=\"#\(hex)\" d=\"\(path)\"/></svg>"
+        let i = NSImage(data: Data(doc.utf8))
+        cache[key] = i
+        return i
+    }
+
+    private static func badge(_ t: String, _ c: NSColor, side: CGFloat = 18) -> NSImage {
+        let key = "badge\(t)@\(Int(side))"
+        if let i = cache[key] { return i }
+        let k = side / 18 // everything scales from the 18-point original
+        let i = NSImage(size: NSSize(width: side, height: side), flipped: false) { r in
             c.withAlphaComponent(0.18).setFill()
-            NSBezierPath(roundedRect: r, xRadius: 5, yRadius: 5).fill()
-            let s = NSAttributedString(string: t, attributes: [.font: NSFont.systemFont(ofSize: t.count > 1 ? 9 : 11, weight: .bold), .foregroundColor: c])
+            NSBezierPath(roundedRect: r, xRadius: 5 * k, yRadius: 5 * k).fill()
+            let s = NSAttributedString(string: t, attributes: [.font: NSFont.systemFont(ofSize: (t.count > 1 ? 9 : 11) * k, weight: .bold), .foregroundColor: c])
             let z = s.size()
             s.draw(at: NSPoint(x: (r.width - z.width) / 2, y: (r.height - z.height) / 2))
             return true
         }
-        cache["badge" + t] = i
+        cache[key] = i
         return i
     }
 }

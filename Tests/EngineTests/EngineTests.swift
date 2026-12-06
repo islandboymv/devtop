@@ -14,6 +14,8 @@ final class EngineTests: XCTestCase {
         XCTAssertEqual(l("php", "artisan", "queue:work"), "artisan queue:work")
         XCTAssertEqual(l("php8.4", "artisan", "serve", "--port=8000"), "artisan serve")
         XCTAssertEqual(l("php", "-S", "localhost:4015", "router.php"), "PHP server localhost:4015")
+        // `php artisan serve` hands the port to PHP's built-in server, here Herd's versioned php84.
+        XCTAssertEqual(l("php84", "-S", "127.0.0.1:8010", "/w/api/vendor/laravel/framework/src/Illuminate/Foundation/Console/../resources/server.php"), "artisan serve")
         XCTAssertEqual(l("python3.12", "-m", "uvicorn", "app:main"), "Uvicorn app:main")
         XCTAssertEqual(l("node", "server.js"), "node server.js")
         XCTAssertEqual(l("bun", "run", "dev"), "bun run dev")
@@ -132,5 +134,56 @@ final class EngineTests: XCTestCase {
         XCTAssertGreaterThan(try XCTUnwrap(me.cpu), 60)
         XCTAssertLessThan(try XCTUnwrap(me.cpu), 200)
         XCTAssertNotNil(me.memory)
+    }
+}
+
+/// Database settings are found where apps keep them: at the project's top or a few folders in.
+final class ProjectDBScanTests: XCTestCase {
+    func testNestedEnvFilesCountForTheirProject() throws {
+        let root = NSTemporaryDirectory() + "devtop-scan-\(UUID().uuidString)"
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        func write(_ path: String, _ text: String) throws {
+            let full = root + "/" + path
+            try FileManager.default.createDirectory(atPath: (full as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+            try text.write(toFile: full, atomically: true, encoding: .utf8)
+        }
+        try write("shop/.env", "DB_CONNECTION=mysql\nDB_DATABASE=shop\n")
+        try write("portal/apps/api/.env", "DB_CONNECTION=pgsql\nDB_PORT=5433\nDB_DATABASE=portal\n")
+        try write("site/.env.local", "DATABASE_URL=postgresql://u@localhost:5432/site\n")
+        try write("site/.env", "DATABASE_URL=postgresql://u@localhost:5432/site\n") // the same setting twice counts once
+        try write("deps/node_modules/x/.env", "DB_DATABASE=nope\n")
+        try write("deep/a/b/c/d/.env", "DB_DATABASE=too_deep\n")
+        let found = ProjectDB.scan(root).map { "\($0.project):\($0.engine):\($0.port.map(String.init) ?? "-"):\($0.database ?? "-")" }.sorted()
+        XCTAssertEqual(found, ["portal:postgresql:5433:portal", "shop:mysql:3306:shop", "site:postgresql:5432:site"])
+    }
+}
+
+/// Database servers from DBngin, Homebrew and by hand, each once, and the Homebrew services that aren't databases.
+final class ServiceCatalogTests: XCTestCase {
+    private func proc(_ pid: Int32, _ name: String, port: UInt16, path: String) -> Proc {
+        Proc(key: .init(pid: pid, start: 1), ppid: 1, uid: 501, name: name, label: name, path: path, listeners: [Listener(port: port, address: "127.0.0.1")])
+    }
+    func testEachServerOnceWithItsSource() {
+        let dbngin = [DBServer(id: "d1", name: "dev-pg", type: "PostgreSQL", version: "17", port: 5432, running: false, managed: true),
+                      DBServer(id: "d2", name: "dev-mysql", type: "MySQL", version: "8", port: 3306, running: false, managed: true)]
+        let brew = [BrewService(name: "postgresql@16", status: "started", running: true, pid: 10),
+                    BrewService(name: "nginx", status: "started", running: true, pid: 11),
+                    BrewService(name: "redis", status: "none", running: false)]
+        let procs = [proc(10, "postgres", port: 5433, path: "/opt/homebrew/opt/postgresql@16/bin/postgres"),
+                     proc(12, "mysqld", port: 3306, path: "/Users/x/Library/Application Support/com.tinyapp.DBngin/Binaries/mysql/bin/mysqld"),
+                     proc(13, "mongod", port: 27017, path: "/usr/local/bin/mongod")]
+        let r = ServiceCatalog.merge(dbngin: dbngin, brew: brew, procs: procs, brewPrefix: "/opt/homebrew")
+        let d = r.databases.map { "\($0.type):\($0.port):\($0.source.rawValue):\($0.running)" }
+        XCTAssertEqual(Set(d), ["PostgreSQL:5432:DBngin:false", "MySQL:3306:DBngin:true", "PostgreSQL:5433:Homebrew:true",
+                                "Redis:6379:Homebrew:false", "MongoDB:27017:Started by hand:true"])
+        XCTAssertEqual(r.other.map(\.name), ["nginx"])
+        let brewPG = r.databases.first { $0.source == .homebrew && $0.type == "PostgreSQL" }!
+        XCTAssertEqual(brewPG.version, "16"); XCTAssertEqual(brewPG.formula, "postgresql@16"); XCTAssertEqual(brewPG.binaries, "/opt/homebrew/opt/postgresql@16")
+        XCTAssertTrue(r.databases.first!.running, "running servers come first")
+    }
+    func testAnotherPostgresOnDBnginsPortIsNotCreditedToDBngin() {
+        let dbngin = [DBServer(id: "d1", name: "dev-pg", type: "PostgreSQL", version: "17", port: 5432, running: false, managed: true)]
+        let r = ServiceCatalog.merge(dbngin: dbngin, brew: [], procs: [proc(20, "postgres", port: 5432, path: "/Applications/Postgres.app/Contents/Versions/16/bin/postgres")])
+        XCTAssertEqual(r.databases.map { "\($0.source.rawValue):\($0.running)" }.sorted(), ["DBngin:false", "Started by hand:true"])
     }
 }

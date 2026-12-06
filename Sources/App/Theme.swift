@@ -47,9 +47,16 @@ final class GaugeView: NSView {
         guard v != value || recolor else { return }
         value = v; from = f; to = t
         if recolor { paint() }
+        let from = ring.presentation()?.strokeEnd ?? ring.strokeEnd
         CATransaction.begin(); CATransaction.setDisableActions(true)
         ring.strokeEnd = v; ring.isHidden = v == 0
         CATransaction.commit()
+        // The ring sweeps to its new value rather than jumping.
+        if window != nil, !Motion.reduced, abs(from - v) > 0.004 {
+            let a = CABasicAnimation(keyPath: "strokeEnd")
+            a.fromValue = from; a.toValue = v; a.duration = 0.45; a.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            ring.add(a, forKey: "sweep")
+        }
     }
     override func layout() {
         super.layout()
@@ -84,12 +91,17 @@ final class CoreBarsView: NSView {
     required init?(coder: NSCoder) { nil }
     func set(_ v: [Double], _ e: Int) {
         guard v != values || e != efficiency else { return }
-        values = v; efficiency = e; redraw()
+        let grow = v.count == values.count && e == efficiency
+        values = v; efficiency = e; redraw(animated: grow)
     }
     override func layout() { super.layout(); redraw() }
     override func viewDidChangeEffectiveAppearance() { redraw() }
-    private func redraw() {
-        CATransaction.begin(); CATransaction.setDisableActions(true); defer { CATransaction.commit() }
+    /// New readings ease the bars to their height; a resize or a new layout snaps.
+    private func redraw(animated: Bool = false) {
+        let animate = animated && window != nil && !Motion.reduced
+        CATransaction.begin(); CATransaction.setDisableActions(!animate)
+        if animate { CATransaction.setAnimationDuration(0.4); CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeOut)) }
+        defer { CATransaction.commit() }
         while bars.count < values.count {
             let t = CALayer(), f = CALayer()
             for l in [t, f] { l.cornerRadius = 3; layer?.addSublayer(l) }
@@ -123,6 +135,7 @@ struct MemoryBar: View {
                     let share = CGFloat(Double(p.1) / total)
                     RoundedRectangle(cornerRadius: 2.5).fill(Color(nsColor: p.2))
                         .frame(width: room * share)
+                        .animation(Motion.value, value: share)
                         .help("\(p.0): \(Format.memory(p.1))")
                 }
             }
@@ -158,7 +171,7 @@ struct MetricCard<C: View>: View {
                 Text(title).fontWeight(.semibold)
             }
             content
-        }.frame(height: 226, alignment: .top).card(tint, fill: true)
+        }.frame(height: 262, alignment: .top).card(tint, fill: true)
     }
 }
 
@@ -168,10 +181,16 @@ struct GaugeBlock: View {
     var body: some View {
         Gauge(value: value, from: from, to: to).frame(width: size, height: size)
             .overlay {
+                // Kept inside the ring with a clear margin: long values ("684 MB") shrink a little instead of touching it.
+                // The inner circle is the size less two strokes (about 10.5% each); the text uses about 80% of that.
                 VStack(spacing: 0) {
                     Text(text).font(.system(size: size * 0.2, weight: .semibold, design: .rounded)).monospacedDigit()
+                        .lineLimit(1).minimumScaleFactor(0.6)
+                        .contentTransition(.numericText()).animation(Motion.value, value: text)
                     Text(caption).font(.system(size: max(9, size * 0.115))).foregroundStyle(.secondary)
+                        .lineLimit(1).minimumScaleFactor(0.75)
                 }
+                .frame(maxWidth: size * 0.62)
             }
             .accessibilityElement(children: .ignore).accessibilityLabel("\(caption) \(text)")
     }

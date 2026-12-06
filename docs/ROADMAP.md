@@ -17,12 +17,13 @@ Ideas welcome: vote or add yours in [Discussions › Ideas](https://github.com/i
 
 ## Later
 
-- [ ] Desktop widgets (WidgetKit) for servers and CPU
 - [ ] A small plug-in format so modules can live outside the main repo
 - [ ] An iPhone companion app
 
 ## Done
 
+- [x] Desktop widgets: Devtop, Servers, Projects, Agents and Worth a Look, in every size, in 1.0.0
+- [x] Screens grouped by what you're looking for (Work, Running, This Mac), each with a summary and notes worth knowing, in 1.0.0
 - [x] Homebrew services (`brew services`), in 0.5.7
 - [x] Ollama and local models: loaded models and their memory, in 0.5.7
 - [x] Tunnels (ngrok, Cloudflare Tunnel, Expose, localtunnel): what is exposed to the internet, in 0.5.4

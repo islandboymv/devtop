@@ -37,6 +37,9 @@ import SwiftUI
     private func proc(_ pid: Int32) -> Proc? { model.live.snapshot?.procs.first { $0.pid == pid } }
     private var window: NSWindow? { NSApp.windows.first { $0.identifier?.rawValue.hasPrefix("main") == true } }
     private var rows: [[String]] { model.table?.visibleRows ?? [] }
+    /// Every port the Ports page lists for the current search, in page order.
+    private var portPage: PortsPage { PortsPage.build(model.live.snapshot?.procs ?? [], query: model.query) }
+    private var portRows: [Server] { let p = portPage; return p.dev + p.services + p.apps.flatMap(\.servers) }
 
     /// Captures a window as it appears on screen, through the window server: Liquid Glass is drawn by the compositor,
     /// so a view's own drawing (cacheDisplay) leaves glass screens blank. Falls back to that drawing when capture is refused.
@@ -89,7 +92,7 @@ import SwiftUI
         let stack = Stack(root: root, parts: [part])
         model.stacks.save(stack)
         check(StackFile.load().contains { $0.root == root }, "stacks: saved to the test file")
-        model.section = .stacks; await wait(1.5)
+        model.section = .projects; await wait(1.5)
         model.stacks.start(stack, procs: model.live.snapshot?.procs ?? [])
         let started = model.stacks.runner.started(root, "web")
         check(started != nil, "stacks: part starts")
@@ -162,7 +165,7 @@ import SwiftUI
             let list = await Task.detached { Brew.services() }.value
             check(list != nil, "homebrew: brew services lists its services", "")
             model.section = .brew; await wait(3)
-            check(model.section == .brew && Section.develop.contains(.brew), "homebrew: screen opens")
+            check(model.section == .databases && Section.develop.contains(.databases), "homebrew: opens Services")
         }
         // Local model servers, against a stand-in for Ollama's API (scripts/fake-ollama.py on 8198).
         let models = await Ollama.loaded(port: 8198)
@@ -182,26 +185,28 @@ import SwiftUI
         check(!found.contains { $0.title.hasPrefix("e2e-proj") }, "cleanup: active projects are left alone")
 
         // Modules: a switched-off module leaves the sidebar, clears its data and stops its background work.
-        model.section = .docker; await wait(2)
+        model.section = .ports; await wait(2)
         model.modules.set(.docker, false); await wait(1)
-        check(!Section.develop.contains(.docker) && model.section == .overview, "modules: Docker off hides its screen", "\(model.section)")
+        check(model.section == .ports, "modules: Docker off keeps Servers open", "\(model.section)")
         await wait(5)
         check(model.docker.containers.isEmpty && model.docker.available == nil, "modules: Docker off stops polling")
         check(Palette.items(model, "docker").allSatisfy { $0.id != "sDocker" }, "modules: palette hides it")
         model.modules.set(.docker, true); await wait(1)
-        check(Section.develop.contains(.docker), "modules: Docker back on")
+        check(Module.docker.isOn, "modules: Docker back on")
         model.modules.set(.agents, false); model.section = .overview; await wait(5)
         check(model.digests.digest.agents.isEmpty && model.extras.leftovers.isEmpty, "modules: agents off stops tracking")
         model.modules.set(.agents, true)
         model.modules.set(.registry, false); await wait(1)
-        check(model.registry == nil && !Section.develop.contains(.services), "modules: registry off unloads it")
+        check(model.registry == nil, "modules: registry off unloads it")
         model.modules.set(.registry, true); await wait(1)
-        model.section = .brew; await wait(1)
+        model.section = .databases; await wait(1)
         model.modules.set(.brew, false); await wait(1)
-        check(!Section.develop.contains(.brew) && model.section != .brew, "modules: Homebrew off hides its screen", "\(model.section)")
+        check(Section.databases.shown && model.section == .databases, "modules: Homebrew off keeps Services for the databases", "\(model.section)")
         check(Palette.items(model, "homebrew").allSatisfy { $0.id != "sHomebrew" }, "modules: palette hides Homebrew")
-        model.modules.set(.brew, true); await wait(1)
-        check(Section.develop.contains(.brew), "modules: Homebrew back on")
+        model.modules.set(.databases, false); await wait(1)
+        check(!Section.databases.shown && model.section != .databases, "modules: Databases and Homebrew both off hide Services", "\(model.section)")
+        model.modules.set(.databases, true); model.modules.set(.brew, true); await wait(1)
+        check(Section.develop.contains(.databases), "modules: Services back on")
         model.modules.set(.models, false); await wait(1)
         check(!Module.models.isOn, "modules: local models off")
         model.modules.set(.models, true)
@@ -219,14 +224,15 @@ import SwiftUI
         // --- servers, ports, search
         let web = spawn(py, ["-m", "http.server", "8192", "--bind", "127.0.0.1"], cwd: proj)
         model.section = .ports
-        guard await until(15, { self.rows.contains { $0.first == ":8192" } }) else { check(false, "ports: a new server appears"); for c in children where c.isRunning { kill(c.processIdentifier, SIGKILL) }; print("RESULT aborted"); exit(1) }
+        guard await until(15, { self.portRows.contains { $0.port == 8192 } }) else { check(false, "ports: a new server appears"); for c in children where c.isRunning { kill(c.processIdentifier, SIGKILL) }; print("RESULT aborted"); exit(1) }
         check(true, "ports: a new server appears")
-        check(await until(40) { self.rows.first { $0.first == ":8192" }?.contains("e2e-proj") == true }, "ports: row names its project", "\(rows.first { $0.first == ":8192" } ?? [])")
-        let sorted = rows.compactMap { UInt16($0[0].dropFirst()) }
+        check(await until(40) { self.portPage.dev.first { $0.port == 8192 }?.proc.project == "e2e-proj" }, "ports: listed under your servers with its project", "\(portRows.first { $0.port == 8192 }.map { "\($0.proc.project ?? "-")" } ?? "")")
+        let sorted = portPage.dev.map(\.port)
         check(sorted == sorted.sorted(), "ports: sorted by port")
+        check(portPage.apps.allSatisfy { Set($0.servers.map(\.proc.key)).count == 1 }, "ports: other apps grouped by app")
         for (q, n) in [("port:8192", 1), ("project:e2e-proj", 1), ("port:1", 0), ("8192 zzz", 0), ("is:server port:8192", 1)] {
             model.query = q; await wait(0.4)
-            check(rows.count == n, "search '\(q)' gives \(n)", "\(rows.count)")
+            check(portRows.count == n, "search '\(q)' gives \(n)", "\(portRows.count)")
         }
         model.query = ""
         check(await Integrations.check(URL(string: "http://localhost:8192")!).hasPrefix("200"), "health check: a live server answers 200")
@@ -250,15 +256,12 @@ import SwiftUI
 
         // --- projects
         model.section = .projects
-        check(await until(10) { self.rows.contains { $0[0].hasPrefix("e2e-proj") } }, "projects: project listed")
-        check(await until(30) { self.rows.first { $0[0].hasPrefix("e2e-proj") }?.contains { $0.hasPrefix("e2e-branch") } == true }, "projects: branch column filled")
-        if let o = model.table?.view, let i = rows.firstIndex(where: { $0[0].hasPrefix("e2e-proj") }) {
-            o.selectRowIndexes([i], byExtendingSelection: false); await wait(0.5)
-            check(model.projectRoot?.hasSuffix("e2e-proj") == true, "projects: selecting one opens its inspector")
-            o.expandItem(o.item(atRow: i)); await wait(0.3)
-            check(o.numberOfRows > i + 1, "projects: expands to its processes")
-        }
-        check(Integrations.report("t", model.procs(in: model.projectRoot ?? ""), git: nil).contains("8192"), "projects: Markdown report includes ports")
+        var projectRoot: String { model.digests.digest.projects.first { $0.name.hasPrefix("e2e-proj") }?.root ?? "" }
+        check(await until(10) { !projectRoot.isEmpty }, "projects: project listed")
+        check(await until(30) { self.model.git.info[projectRoot]?.branch.hasPrefix("e2e-branch") == true }, "projects: branch shown")
+        check(model.digests.digest.servers.contains { $0.proc.projectRoot == projectRoot && $0.port == 8192 }, "projects: its server is on its card")
+        check(!model.section.isTable, "projects: cards, no inspector")
+        check(Integrations.report("t", model.procs(in: projectRoot), git: nil).contains("8192"), "projects: Markdown report includes ports")
 
         // --- processes
         model.section = .processes; model.query = ""; await wait(1.5)
@@ -295,10 +298,10 @@ import SwiftUI
         check(web.isRunning && alerts.count == 1, "stop: Cancel leaves it running")
         answer = true; alerts = []
         model.section = .ports
-        _ = await until { self.rows.contains { $0.first == ":8192" } }
+        _ = await until { self.portRows.contains { $0.port == 8192 } }
         model.stop([proc(web.processIdentifier)!], what: "web", force: false)
         check(await until(4) { !web.isRunning }, "stop: confirmed stop ends it")
-        check(await until(10) { !self.rows.contains { $0.first == ":8192" } }, "stop: row disappears")
+        check(await until(10) { !self.portRows.contains { $0.port == 8192 } }, "stop: its card disappears")
         await wait(5.5); check(alerts.count == 1, "stop: no force prompt after a clean exit", "\(alerts)")
 
         let stubborn = spawn(py, ["-c", "import signal,time\nsignal.signal(signal.SIGTERM,signal.SIG_IGN)\ntime.sleep(90)"], cwd: proj)
@@ -349,8 +352,15 @@ import SwiftUI
         model.history?.flush()
         check((model.history?.points(History.system, since: now.addingTimeInterval(-86400)).count ?? 0) > 15, "history: stored and read back")
 
-        // --- docker
-        model.section = .docker
+        // --- merged screens: the old names open the screen they are part of now
+        for (old, new) in [(Section.docker, Section.ports), (.services, .ports), (.sites, .ports), (.stacks, .projects), (.brew, .databases)] {
+            model.section = old
+            check(model.section == new && !old.shown, "screens: \(old.rawValue) opens \(new.rawValue)")
+        }
+        check(Section.saved("Ports") == .ports && Section.saved("Docker") == .ports && Section.saved("Databases") == .databases && Section.saved("Homebrew") == .databases, "screens: a saved old screen name opens its new screen")
+
+        // --- docker (containers are listed on Servers)
+        model.section = .ports
         check(await until(15) { self.model.docker.available != nil }, "docker: state known")
         if ProcessInfo.processInfo.environment["DEVTOP_DOCKER"] != nil {
             check(await until { self.model.docker.containers.count == 3 }, "docker: lists containers")

@@ -4,6 +4,7 @@ import Foundation
 public struct AgentSession: Identifiable, Sendable {
     public let proc: Proc, tool: String
     public let children: [Proc] // everything below it, not including itself
+    public init(proc: Proc, tool: String, children: [Proc]) { self.proc = proc; self.tool = tool; self.children = children }
     public var id: ProcKey { proc.key }
     public var cpu: Double { children.reduce(proc.cpu ?? 0) { $0 + ($1.cpu ?? 0) } }
     public var memory: UInt64 { children.reduce(proc.memory ?? 0) { $0 + ($1.memory ?? 0) } }

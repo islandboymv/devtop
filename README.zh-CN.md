@@ -19,44 +19,38 @@
 
 活动监视器只会告诉你：有个叫 `node` 的进程占了 4 GB 内存。Devtop 会告诉你：**这是你 shop 项目在 4002 端口上的 Next 开发服务器，两小时前由一个你早已忘掉的编程代理启动**，并给你一个按钮把它停掉。
 
-![Devtop 演示：概览、技术栈、编程代理、端口登记表和历史，然后用 ⌘K 查找 4000 端口上运行的程序](docs/images/demo.gif)
+![Devtop 演示：概览、项目、编程代理、服务器和历史，然后用 ⌘K 查找 4000 端口上运行的程序](docs/images/demo.gif)
 
 <table>
-<tr><td><img src="docs/images/stacks.png" alt="技术栈"><br><b>技术栈（Stacks）</b>：一键启动整个项目</td><td><img src="docs/images/agents.png" alt="编程代理"><br><b>编程代理（Agents）</b>：会话、时间线和遗留进程</td></tr>
-<tr><td><img src="docs/images/services.png" alt="端口登记表"><br><b>端口登记表</b>：把你的 PORTS.md 变成实时看板</td><td><img src="docs/images/history.png" alt="历史"><br><b>历史（History）</b>：资源占用、构建时间和响应时间</td></tr>
+<tr><td><img src="docs/images/projects.png" alt="项目"><br><b>项目（Projects）</b>：每个运行中的项目及其资源占用，还能启动技术栈</td><td><img src="docs/images/agents.png" alt="编程代理"><br><b>编程代理（Agents）</b>：每个编程代理启动了什么、留下了什么</td></tr>
+<tr><td><img src="docs/images/servers.png" alt="服务器"><br><b>服务器（Servers）</b>：端口、容器、Herd 站点和端口登记表</td><td><img src="docs/images/services.png" alt="服务"><br><b>服务（Services）</b>：数据库和 Homebrew 服务，以及谁在用它们</td></tr>
 </table>
 
 <sub>截图使用 Devtop 自带的演示数据。应用界面目前只有英文。</sub>
 
 ## 功能
 
-**始终开启**
-- **概览（Overview）**：CPU、内存、网络和磁盘一目了然；每个正在运行的开发服务器都是一张卡片；项目按内存占用排序；还会列出值得留意的情况。
-- **端口（Ports）**：所有正在监听的端口、归属的进程，以及局域网里的其他机器能否访问。隧道（ngrok、cloudflared、Expose、localtunnel）会被标出，并显示公网地址。
-- **项目（Projects）**：按运行所在的项目文件夹给进程分组，附带 git 状态，可一键停止。
-- **进程和进程树**：快速的原生表格，支持 `port:3000 project:shop cpu>20 mem>500` 这样的搜索。
-- **诊断（Diagnose，⇧⌘D）**：10 秒检查，用大白话解释你的 Mac 为什么变慢。
-- **命令面板（⌘K）**，在任何地方按 **⌃⌥Space** 也能打开。输入 `3000` 就能看到 3000 端口上是什么。
+大多数页面顶部都有一条摘要，并附有值得了解的提示。**概览（Overview）**把一切汇总在一起：CPU、内存、网络和磁盘，每个开发服务器都是一张卡片，还会列出值得留意的情况。
 
-**可以单独开关的模块**
+**工作（Work）**
+- **项目（Projects）**：每个运行中的项目，附带 CPU 和内存、端口、git 状态、编程代理，以及诸如“内存高于平时”之类的提示。保存的**技术栈（Stacks）**可以一键启动整个项目；会根据 `package.json`、Laravel、`Procfile` 和 compose 文件自动建议。
+- **编程代理（Agents）**：Codex、Gemini CLI、Aider 等终端编程代理：每个会话启动了什么、时间线，以及会话结束后仍在运行的进程。
 
-| 模块 | 作用 |
-|---|---|
-| 技术栈（Stacks） | 一键启动和停止项目需要的所有服务。根据 `package.json`、Laravel、`Procfile` 和 compose 文件自动建议。输出写入日志文件。 |
-| 端口登记表 | 读取一份记录“哪个项目占用哪个端口”的 `PORTS.md`，提示端口冲突，并显示实时看板。[格式说明](docs/port-registry.md) |
-| 编程代理 | Codex、Gemini CLI、Aider 等终端编程代理：每个会话启动了什么、时间线，以及会话结束后仍在运行的进程；连续 10 分钟没有任何 CPU 或磁盘活动的会标为“空闲”。 |
-| Docker | 按 compose 项目分组的容器，显示资源占用和日志，可启动、停止、重启。支持 Docker Desktop、OrbStack 和 Colima。 |
-| 数据库 | PostgreSQL、MySQL 和 Redis 服务、数据大小，以及哪些项目在用它们。可启动和停止 DBngin 的服务。 |
-| Homebrew 服务 | 用 `brew services` 启动的服务（PostgreSQL、Redis、nginx 等）：状态、内存、端口和日志，可启动、停止和重启。 |
-| Laravel Herd | Herd 站点、HTTPS 状态、PHP 版本和日志。 |
-| 本地模型服务 | Ollama 已加载的模型及各自占用的内存，可一键卸载。 |
-| 网络 | 每个进程的流量，以及它连接的主机。 |
-| 历史 | 每个项目 30 天的 CPU 和内存、构建和测试耗时，以及你关注的服务的响应时间。 |
-| 提醒 | CPU 长时间居高不下的进程，以及内存持续上涨的进程。 |
-| 存储 | 各种开发缓存占了多少空间，哪些可以放心清理。 |
-| Git 状态 | 每个项目的分支和改动文件。 |
+**运行中（Running）**
+- **服务器（Servers）**：所有正在监听的端口及其归属，局域网能否访问，以及公开的隧道（ngrok、cloudflared、Expose、localtunnel）。Docker 容器、Laravel Herd 站点和你的 `PORTS.md` [端口登记表](docs/port-registry.md)也在这里。
+- **服务（Services）**：来自 DBngin、Homebrew 或手动启动的数据库服务、数据大小以及哪些项目在用它们；还有其他 `brew services` 服务，可启动、停止、重启和查看日志。
 
-关闭的模块没有界面，也**不做任何后台工作**。首次启动时选择你需要的模块，之后随时可以在 **Settings › Modules** 里修改。详见 [docs/modules.md](docs/modules.md)（英文）。
+**这台 Mac（This Mac）**
+- **网络（Network）**：每个进程的流量，你的项目和编程代理排在前面，以及各自连接的主机。
+- **存储（Storage）**：开发缓存和项目文件夹，以及哪些可以放心清理。
+- **历史（History）**：每个项目 30 天的 CPU 和内存、构建和测试耗时，以及你关注的服务的响应时间。
+- **进程（Processes）**：快速的列表或树状视图，支持 `port:3000 project:shop cpu>20 mem>500` 这样的搜索。
+
+**诊断（Diagnose，⇧⌘D）**用大白话解释你的 Mac 为什么变慢。**命令面板**（⌘K，或在任何地方按 **⌃⌥Space**）什么都能找：输入 `3000` 就能看到 3000 端口上是什么。
+
+**模块。**概览、项目、服务器、进程和诊断始终开启。其余都是模块：技术栈、编程代理、Git 状态、端口登记表、Docker、Laravel Herd、数据库、Homebrew 服务、本地模型服务（Ollama）、网络、历史、存储和提醒。关闭的模块没有界面，也**不做任何后台工作**。首次启动时选择，之后可在 **Settings › Modules** 里修改。详见 [docs/modules.md](docs/modules.md)（英文）。
+
+**桌面小组件**：把服务器、项目、编程代理、CPU 和内存，以及值得留意的情况放到桌面上，提供各种尺寸；点一下即可在 Devtop 中打开对应页面。
 
 **命令行工具**
 

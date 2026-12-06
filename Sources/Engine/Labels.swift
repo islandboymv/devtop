@@ -75,7 +75,11 @@ public enum RuntimeLabel {
         if base.hasPrefix("python"), rest.first == "-m" { rest.removeFirst() }
         while let f = rest.first, f.hasPrefix("-") { rest.removeFirst() }
         guard let script = rest.first else { return name }
-        if name == "php", script.contains(":"), args.contains("-S") { return "PHP server \(script)" }
+        if base.hasPrefix("php"), args.contains("-S") {
+            // `php artisan serve` hands the port to PHP's built-in server running Laravel's server.php.
+            if args.contains(where: { $0.contains("laravel/framework") }) { return "artisan serve" }
+            if script.contains(":") { return "PHP server \(script)" }
+        }
         if name == "deno" || name == "bun", verbs.contains(script) {
             return ([name, script] + rest.dropFirst().prefix(1)).joined(separator: " ")
         }

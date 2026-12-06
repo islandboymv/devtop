@@ -2,7 +2,10 @@ import Foundation
 
 /// What a coding agent did while this app watched: when it worked, which ports it opened and what it started.
 public struct AgentRecord: Codable, Identifiable, Sendable, Equatable {
-    public struct Span: Codable, Sendable, Equatable { public var from: Date, to: Date, working: Bool }
+    public struct Span: Codable, Sendable, Equatable {
+        public var from: Date, to: Date, working: Bool
+        public init(from: Date, to: Date, working: Bool) { self.from = from; self.to = to; self.working = working }
+    }
     public struct Child: Codable, Sendable, Equatable, Hashable { public let pid: Int32, start: UInt64, label: String; public var ports: [UInt16] }
     public let pid: Int32, start: UInt64
     public let tool: String, folder: String
@@ -16,6 +19,10 @@ public struct AgentRecord: Codable, Identifiable, Sendable, Equatable {
     public var id: String { "\(pid):\(start)" }
     public var began: Date { Date(timeIntervalSince1970: Double(start) / 1e6) }
     public var workingSeconds: Double { spans.filter(\.working).reduce(0) { $0 + $1.to.timeIntervalSince($1.from) } }
+    public init(pid: Int32, start: UInt64, tool: String, folder: String, project: String? = nil, ended: Date? = nil, spans: [Span] = [], ports: [UInt16] = [], children: [Child] = []) {
+        self.pid = pid; self.start = start; self.tool = tool; self.folder = folder; self.project = project
+        self.ended = ended; self.spans = spans; self.ports = ports; self.children = children
+    }
 }
 
 /// A process still running after the agent that started it ended, or one living in an agent's scratch folder.

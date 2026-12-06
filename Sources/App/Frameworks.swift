@@ -1,0 +1,163 @@
+import Foundation
+import Engine
+
+/// What a developer recognises a server by: its framework (Laravel, Next.js, Expo) or service (Redis, Caddy), not the
+/// runtime underneath it (php84, node). The raw process stays in the card's tooltip and the inspector.
+struct Framework: Equatable {
+    let name: String
+    /// A key into `Logos.all`; nil when there is no logo to show (MySQL, Mailpit, PHP…).
+    let logo: String?
+    /// What it's doing, when that says something useful: "iOS" for `expo run:ios`.
+    var action: String? = nil
+    /// "Expo · iOS", "Laravel".
+    var title: String { [name, action].compactMap { $0 }.joined(separator: " · ") }
+}
+
+@MainActor enum Frameworks {
+    /// Finds the framework or service: the command first, then a container's image, then the project's own files,
+    /// and only then the runtime.
+    static func of(_ p: Proc, container: Container? = nil) -> Framework? {
+        // A container's port is published by Docker's own process, so the image says what it really is.
+        if let c = container { return image(c.image) }
+        let words = Self.words(p)
+        if let r = commandRules.first(where: { r in words.contains { matches($0, r.word) } }) {
+            return Framework(name: r.name, logo: r.logo, action: action(p))
+        }
+        if let root = p.projectRoot, let f = project(root) { return Framework(name: f.name, logo: f.logo, action: action(p)) }
+        if let r = runtimeRules.first(where: { r in words.contains { matches($0, r.word) } }) { return Framework(name: r.name, logo: r.logo) }
+        return nil
+    }
+
+    // MARK: The command
+
+    /// Matched against the words of a process's label, name and command, in this order: frameworks before servers,
+    /// so `next dev` is Next.js and not Node.js.
+    private static let commandRules: [(word: String, name: String, logo: String?)] = [
+        ("next", "Next.js", "nextdotjs"), ("next-server", "Next.js", "nextdotjs"), ("nuxt", "Nuxt", "nuxt"), ("nuxi", "Nuxt", "nuxt"),
+        ("astro", "Astro", "astro"), ("svelte-kit", "SvelteKit", "svelte"), ("remix", "Remix", "remix"), ("expo", "Expo", "expo"),
+        ("react-native", "React Native", "react"), ("react-scripts", "React", "react"), ("nest", "NestJS", "nestjs"),
+        ("gatsby", "Gatsby", "gatsby"), ("storybook", "Storybook", "storybook"), ("electron", "Electron", "electron"),
+        ("strapi", "Strapi", "strapi"), ("hugo", "Hugo", "hugo"), ("flutter", "Flutter", "flutter"), ("phx.server", "Phoenix", "phoenixframework"),
+        ("vite", "Vite", "vite"),
+        ("artisan", "Laravel", "laravel"), ("symfony", "Symfony", "symfony"), ("rails", "Rails", "rubyonrails"),
+        ("manage.py", "Django", "django"), ("django", "Django", "django"), ("flask", "Flask", "flask"),
+        ("uvicorn", "FastAPI", "fastapi"), ("fastapi", "FastAPI", "fastapi"), ("gunicorn", "Gunicorn", "gunicorn"),
+        ("postgres", "PostgreSQL", "postgresql"), ("mysqld", "MySQL", nil), ("mariadbd", "MariaDB", "mariadb"),
+        ("redis-server", "Redis", "redis"), ("redis", "Redis", "redis"), ("mongod", "MongoDB", "mongodb"),
+        ("elasticsearch", "Elasticsearch", "elasticsearch"), ("rabbitmq-server", "RabbitMQ", "rabbitmq"), ("minio", "MinIO", "minio"),
+        ("meilisearch", "Meilisearch", "meilisearch"), ("sqlite3", "SQLite", "sqlite"), ("nginx", "nginx", "nginx"),
+        ("caddy", "Caddy", "caddy"), ("traefik", "Traefik", "traefikproxy"), ("httpd", "Apache", "apache"), ("ollama", "Ollama", "ollama"),
+        ("ngrok", "ngrok", "ngrok"), ("cloudflared", "Cloudflare Tunnel", "cloudflare"), ("grafana", "Grafana", "grafana"),
+        ("prometheus", "Prometheus", "prometheus"), ("com.docker", "Docker", "docker"),
+    ]
+    /// The language itself, when nothing more specific is known.
+    private static let runtimeRules: [(word: String, name: String, logo: String?)] = [
+        ("bun", "Bun", "bun"), ("deno", "Deno", "deno"), ("node", "Node.js", "nodedotjs"), ("python", "Python", "python"),
+        ("php", "PHP", nil), ("ruby", "Ruby", nil), ("java", "Java", "openjdk"), ("kotlin", "Kotlin", "kotlin"), ("dotnet", ".NET", "dotnet"),
+        ("beam.smp", "Elixir", "elixir"), ("elixir", "Elixir", "elixir"), ("mix", "Elixir", "elixir"), ("cargo", "Rust", nil),
+        ("swift", "Swift", "swift"), ("dart", "Dart", "dart"), ("go", "Go", "go"), ("docker", "Docker", "docker"),
+    ]
+
+    private static func words(_ p: Proc) -> Set<String> {
+        let text = [p.label, p.name, p.command].joined(separator: " ").lowercased()
+        return Set(text.split(whereSeparator: { " /()\t\"'=:,".contains($0) }).map(String.init))
+    }
+    /// Exact, a versioned name (python3.12, php84), or a reverse-domain prefix (com.docker.backend).
+    private static func matches(_ word: String, _ key: String) -> Bool {
+        word == key || (word.hasPrefix(key) && word.dropFirst(key.count).allSatisfy { $0.isNumber || $0 == "." })
+            || (key.contains(".") && word.hasPrefix(key + "."))
+    }
+    /// Where a mobile build runs, which is worth saying on the card.
+    private static func action(_ p: Proc) -> String? {
+        let c = p.command.lowercased()
+        if c.contains("run:ios") || c.contains("--ios") { return "iOS" }
+        if c.contains("run:android") || c.contains("--android") { return "Android" }
+        return nil
+    }
+
+    // MARK: A container's image
+
+    private static let imageRules: [(word: String, name: String, logo: String?)] = [
+        ("caddy", "Caddy", "caddy"), ("traefik", "Traefik", "traefikproxy"), ("nginx", "nginx", "nginx"), ("httpd", "Apache", "apache"),
+        ("postgres", "PostgreSQL", "postgresql"), ("postgis", "PostgreSQL", "postgresql"), ("mysql", "MySQL", nil),
+        ("mariadb", "MariaDB", "mariadb"), ("redis", "Redis", "redis"), ("mongo", "MongoDB", "mongodb"), ("minio", "MinIO", "minio"),
+        ("meilisearch", "Meilisearch", "meilisearch"), ("rabbitmq", "RabbitMQ", "rabbitmq"), ("elasticsearch", "Elasticsearch", "elasticsearch"),
+        ("grafana", "Grafana", "grafana"), ("prometheus", "Prometheus", "prometheus"), ("ollama", "Ollama", "ollama"), ("n8n", "n8n", "n8n"),
+        ("wordpress", "WordPress", "wordpress"), ("ghost", "Ghost", "ghost"), ("directus", "Directus", "directus"), ("strapi", "Strapi", "strapi"),
+        ("supabase", "Supabase", "supabase"), ("hasura", "Hasura", "hasura"), ("temporal", "Temporal", "temporal"),
+        ("mailpit", "Mailpit", nil), ("mailhog", "MailHog", nil),
+    ]
+    /// "lucaslorentz/caddy-docker-proxy:2.10-alpine" is Caddy.
+    private static func image(_ image: String) -> Framework? {
+        let name: String = image.split(separator: "/").last.map(String.init) ?? image
+        let base: String = name.split(separator: ":").first.map(String.init) ?? name
+        let parts = Set(base.lowercased().split(whereSeparator: { "-_.".contains($0) }).map(String.init))
+        return imageRules.first { parts.contains($0.word) }.map { Framework(name: $0.name, logo: $0.logo) }
+    }
+
+    // MARK: The project's own files
+
+    /// Dependencies that name the framework, most specific first: a Next.js app also depends on React.
+    private static let packageRules: [(dep: String, name: String, logo: String?)] = [
+        ("next", "Next.js", "nextdotjs"), ("nuxt", "Nuxt", "nuxt"), ("@sveltejs/kit", "SvelteKit", "svelte"), ("astro", "Astro", "astro"),
+        ("@remix-run/dev", "Remix", "remix"), ("expo", "Expo", "expo"), ("react-native", "React Native", "react"),
+        ("payload", "Payload", "payloadcms"), ("@medusajs/medusa", "Medusa", "medusa"),
+        ("@nestjs/core", "NestJS", "nestjs"), ("@adonisjs/core", "AdonisJS", "adonisjs"), ("@strapi/strapi", "Strapi", "strapi"),
+        ("gatsby", "Gatsby", "gatsby"), ("@angular/core", "Angular", "angular"), ("@builder.io/qwik", "Qwik", "qwik"),
+        ("electron", "Electron", "electron"), ("hono", "Hono", "hono"), ("fastify", "Fastify", "fastify"), ("express", "Express", "express"),
+        ("koa", "Koa", "koa"), ("solid-js", "Solid", "solid"), ("vite", "Vite", "vite"), ("react", "React", "react"), ("svelte", "Svelte", "svelte"),
+    ]
+    private static var projects: [String: (read: Date, framework: Framework?)] = [:]
+    /// Languages and runtimes: worth naming only when nothing more specific is known.
+    static let runtimes: Set<String> = ["Node.js", "Bun", "Deno", "Python", "PHP", "Ruby", "Java", "Kotlin", ".NET", "Elixir", "Rust", "Swift", "Dart", "Go", "Docker"]
+
+    /// Reads the project's manifest once a minute at most, so cards stay cheap to draw.
+    static func project(_ root: String) -> Framework? {
+        if let c = projects[root], -c.read.timeIntervalSinceNow < 60 { return c.framework }
+        let f = readProject(root)
+        projects[root] = (Date(), f)
+        return f
+    }
+    private static func readProject(_ root: String) -> Framework? {
+        func text(_ file: String) -> String? { try? String(contentsOfFile: root + "/" + file, encoding: .utf8) }
+        if let data = text("package.json")?.data(using: .utf8),
+           let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+            let deps = Set(((json["dependencies"] as? [String: Any]) ?? [:]).keys).union(((json["devDependencies"] as? [String: Any]) ?? [:]).keys)
+            if let r = packageRules.first(where: { deps.contains($0.dep) }) { return Framework(name: r.name, logo: r.logo) }
+        }
+        if let composer = text("composer.json") {
+            if composer.contains("\"laravel/framework\"") { return Framework(name: "Laravel", logo: "laravel") }
+            if composer.contains("\"symfony/framework-bundle\"") { return Framework(name: "Symfony", logo: "symfony") }
+        }
+        let python = [text("pyproject.toml"), text("requirements.txt")].compactMap { $0 }.joined(separator: "\n").lowercased()
+        if !python.isEmpty {
+            for (word, name, logo) in [("django", "Django", "django"), ("fastapi", "FastAPI", "fastapi"), ("flask", "Flask", "flask")]
+            where python.contains(word) { return Framework(name: name, logo: logo) }
+        }
+        if let gems = text("Gemfile"), gems.contains("'rails'") || gems.contains("\"rails\"") { return Framework(name: "Rails", logo: "rubyonrails") }
+        // Other languages, each from its own manifest: the framework when it's there, else the language.
+        let manifests: [(file: String, rules: [(needle: String, name: String, logo: String?)], fallback: Framework?)] = [
+            ("go.mod", [("gin-gonic/gin", "Gin", "gin"), ("labstack/echo", "Echo", "go"), ("gofiber/fiber", "Fiber", "go"),
+                        ("go-chi/chi", "chi", "go")], Framework(name: "Go", logo: "go")),
+            ("Cargo.toml", [("actix-web", "Actix", "actix"), ("axum", "Axum", nil), ("rocket", "Rocket", "rocket")], Framework(name: "Rust", logo: nil)),
+            ("mix.exs", [(":phoenix", "Phoenix", "phoenixframework")], Framework(name: "Elixir", logo: "elixir")),
+            ("pom.xml", [("spring-boot", "Spring Boot", "spring"), ("quarkus", "Quarkus", "quarkus"), ("ktor", "Ktor", "ktor")], Framework(name: "Java", logo: "openjdk")),
+            ("build.gradle", [("spring-boot", "Spring Boot", "spring"), ("quarkus", "Quarkus", "quarkus"), ("ktor", "Ktor", "ktor")], nil),
+            ("build.gradle.kts", [("spring-boot", "Spring Boot", "spring"), ("quarkus", "Quarkus", "quarkus"), ("ktor", "Ktor", "ktor")], Framework(name: "Kotlin", logo: "kotlin")),
+            ("Package.swift", [("vapor/vapor", "Vapor", "vapor"), ("hummingbird", "Hummingbird", "swift")], Framework(name: "Swift", logo: "swift")),
+            ("pubspec.yaml", [("flutter:", "Flutter", "flutter")], Framework(name: "Dart", logo: "dart")),
+            ("deno.json", [("$fresh", "Fresh", "fresh")], Framework(name: "Deno", logo: "deno")),
+        ]
+        for m in manifests {
+            guard let t = text(m.file) else { continue }
+            if let r = m.rules.first(where: { t.contains($0.needle) }) { return Framework(name: r.name, logo: r.logo) }
+            if let f = m.fallback { return f }
+        }
+        // .NET: a web project file in the folder.
+        if let files = try? FileManager.default.contentsOfDirectory(atPath: root), let proj = files.first(where: { $0.hasSuffix(".csproj") }),
+           let t = text(proj) {
+            return t.contains("Microsoft.NET.Sdk.Web") ? Framework(name: "ASP.NET Core", logo: "dotnet") : Framework(name: ".NET", logo: "dotnet")
+        }
+        return nil
+    }
+}

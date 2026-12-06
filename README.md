@@ -21,44 +21,38 @@ See every dev server, port, project, container, database and coding agent on you
 
 Activity Monitor tells you a process called `node` is using 4 GB. Devtop tells you it's **your shop project's Next dev server on port 4002, started two hours ago by a coding agent you forgot about**, and gives you a button to stop it.
 
-![Devtop tour: Overview, Stacks, Agents, the port registry and History, then the ⌘K palette finding what's on port 4000](docs/images/demo.gif)
+![Devtop tour: Overview, Projects, Agents, Servers and History, then the ⌘K palette finding what's on port 4000](docs/images/demo.gif)
 
 <table>
-<tr><td><img src="docs/images/stacks.png" alt="Stacks"><br><b>Stacks</b>: start a whole project with one click</td><td><img src="docs/images/agents.png" alt="Agents"><br><b>Agents</b>: sessions, timelines and leftovers</td></tr>
-<tr><td><img src="docs/images/services.png" alt="Port registry"><br><b>Port registry</b>: your PORTS.md as a live board</td><td><img src="docs/images/history.png" alt="History"><br><b>History</b>: usage, build and response times</td></tr>
+<tr><td><img src="docs/images/projects.png" alt="Projects"><br><b>Projects</b>: each running project with its usage, and stacks to start</td><td><img src="docs/images/agents.png" alt="Agents"><br><b>Agents</b>: what each coding agent started and left running</td></tr>
+<tr><td><img src="docs/images/servers.png" alt="Servers"><br><b>Servers</b>: ports, containers, Herd sites and the port registry</td><td><img src="docs/images/services.png" alt="Services"><br><b>Services</b>: databases and Homebrew services, and who uses them</td></tr>
 </table>
 
 <sub>Screenshots use Devtop's built-in demo data.</sub>
 
 ## What it does
 
-**Always on**
-- **Overview**: CPU, memory, network and disk at a glance, every running dev server as a card, projects ranked by memory, and things worth a look.
-- **Ports**: every listening port, who owns it, and whether other machines on your network can reach it. Tunnels (ngrok, cloudflared, Expose, localtunnel) are flagged with their public URL.
-- **Projects**: processes grouped by the project folder they run from, with git status and one-click stop.
-- **Processes and Process Tree**: fast native tables with search such as `port:3000 project:shop cpu>20 mem>500`.
-- **Diagnose** (⇧⌘D): a 10-second check that explains in plain language why your Mac feels slow.
-- **Command palette** (⌘K), also from anywhere with **⌃⌥Space**. Type `3000` to see what's on port 3000.
+Most screens open with a summary strip and notes worth knowing. **Overview** brings it all together: CPU, memory, network and disk, every dev server as a card, and things worth a look.
 
-**Modules you can switch on or off**
+**Work**
+- **Projects**: each running project with CPU and memory, ports, git status, coding agents and notes such as memory above its normal. Saved **stacks** start a whole project with one click; suggested from `package.json`, Laravel, `Procfile` and compose files.
+- **Agents**: terminal coding agents such as Codex, Gemini CLI and Aider: what each session started, a timeline, and anything left running after it ended.
 
-| Module | What it adds |
-|---|---|
-| Stacks | Start and stop everything a project needs with one click. Suggested from `package.json`, Laravel, `Procfile` and compose files. Output goes to log files. |
-| Port registry | Reads a `PORTS.md` saying which project owns which port, warns about clashes, and shows a live board. [Format](docs/port-registry.md) |
-| Coding agents | Terminal coding agents such as Codex, Gemini CLI, Aider and others: what each session started, a timeline, and anything left running after it ended, marked idle once it has done no work for 10 minutes. |
-| Docker | Containers by compose project, with usage, logs, start, stop and restart. Docker Desktop, OrbStack and Colima. |
-| Databases | PostgreSQL, MySQL and Redis servers, their sizes and which projects use them. Starts and stops DBngin servers. |
-| Homebrew services | Services started with `brew services` (PostgreSQL, Redis, nginx…): state, memory, ports and logs, with start, stop and restart. |
-| Laravel Herd | Herd sites, HTTPS status, PHP version and logs. |
-| Local model servers | Models Ollama has loaded and the memory each holds, with a button to unload one. |
-| Network | Traffic per process and the hosts each process talks to. |
-| History | CPU and memory per project for 30 days, build and test times, and response times for servers you watch. |
-| Alerts | Processes stuck at high CPU, and memory that keeps climbing. |
-| Storage | What developer caches use, and what is safe to clean. |
-| Git status | Branch and changed files for each project. |
+**Running**
+- **Servers**: every listening port and who owns it, whether your network can reach it, and public tunnels (ngrok, cloudflared, Expose, localtunnel). Docker containers, Laravel Herd sites and your `PORTS.md` [port registry](docs/port-registry.md) are here too.
+- **Services**: database servers from DBngin, Homebrew or started by hand, their sizes and which projects use them, and other `brew services` with start, stop, restart and logs.
 
-A module that is off has no screen and does **no background work**. You pick yours on first launch and can change them any time in **Settings › Modules**. See [docs/modules.md](docs/modules.md).
+**This Mac**
+- **Network**: traffic per process, your projects and agents first, and who each one talks to.
+- **Storage**: developer caches and project folders, and what is safe to clean.
+- **History**: CPU and memory per project for 30 days, build and test times, and response times for servers you watch.
+- **Processes**: a fast list or tree with search such as `port:3000 project:shop cpu>20 mem>500`.
+
+**Widgets** put your servers, projects, coding agents, CPU and memory, and anything worth a look on the desktop, in every size; click one to jump to it in Devtop.
+
+**Diagnose** (⇧⌘D) explains in plain language why your Mac feels slow. The **command palette** (⌘K, or **⌃⌥Space** from anywhere) finds anything: type `3000` to see what's on port 3000.
+
+**Modules.** Overview, Projects, Servers, Processes and Diagnose are always on. Everything else is a module: stacks, coding agents, git status, the port registry, Docker, Laravel Herd, databases, Homebrew services, local model servers (Ollama), network, history, storage and alerts. A module that is off has no screen and does **no background work**. Pick yours on first launch or in **Settings › Modules**. See [docs/modules.md](docs/modules.md).
 
 **Command-line tool**
 

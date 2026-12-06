@@ -189,7 +189,7 @@ struct DomainSheet: View {
                 }
                 plan(container)
             }
-            if let note { Text(note).font(.caption).foregroundStyle(Color(nsColor: Theme.memory)).fixedSize(horizontal: false, vertical: true) }
+            if let note { Text(note).font(.caption).foregroundStyle(Color(nsColor: Tone.warning.color)).fixedSize(horizontal: false, vertical: true) }
         } footer: {
             Button("Close") { dismiss() }.keyboardShortcut(.cancelAction).secondaryAction()
         }
@@ -202,13 +202,13 @@ struct DomainSheet: View {
             VStack(alignment: .leading, spacing: 2) {
                 Button(d.url) { URL(string: d.url).map { _ = NSWorkspace.shared.open($0) } }.buttonStyle(.link).font(.body.monospaced())
                 Text(d.source + (d.port == nil ? "" : d.port == server.port ? "" : " · reaches :\(d.port!)")).font(.caption).foregroundStyle(.secondary)
-                if !d.resolves { Text("This Mac doesn't resolve this name yet.").font(.caption).foregroundStyle(Color(nsColor: Theme.memory)) }
+                if !d.resolves { Text("This Mac doesn't resolve this name yet.").font(.caption).foregroundStyle(Color(nsColor: Tone.warning.color)) }
             }
             Spacer()
             if !d.resolves {
                 Button("Add to hosts") { run { await Self.fix(d, store) } }.secondaryAction().controlSize(.small).disabled(busy)
             }
-            if d.ours { Button("Remove") { run { await store.remove(d) } }.secondaryAction().controlSize(.small).disabled(busy) }
+            if d.ours { Button("Remove") { run { await store.remove(d) } }.destructiveAction().controlSize(.small).disabled(busy) }
         }
     }
     private static func fix(_ d: LocalDomain, _ store: DomainStore) async -> String? {
@@ -260,19 +260,21 @@ struct DomainLine: View {
     var body: some View {
         if let first = domains.first {
             HStack(spacing: 5) {
-                Image(systemName: "link").font(.caption2).foregroundStyle(.secondary)
+                Image(systemName: "link").font(.callout).foregroundStyle(Color.accentColor)
                 ForEach(domains.prefix(2)) { d in
                     Button(d.name) { URL(string: d.url).map { _ = NSWorkspace.shared.open($0) } }
-                        .buttonStyle(.link).font(.caption).lineLimit(1).help("\(d.url) · \(d.source)")
+                        .buttonStyle(.link).font(.callout).lineLimit(1).help("\(d.url) · \(d.source)")
                 }
-                if domains.count > 2 { Text(verbatim: "+\(domains.count - 2)").font(.caption).foregroundStyle(.secondary).help(domains.dropFirst(2).map(\.name).joined(separator: ", ")) }
-                if !first.resolves { Image(systemName: "exclamationmark.triangle").font(.caption2).foregroundStyle(Color(nsColor: Theme.memory)).help("This Mac doesn't resolve \(first.name) yet") }
+                if domains.count > 2 { Text(verbatim: "+\(domains.count - 2)").font(.callout).foregroundStyle(.secondary).help(domains.dropFirst(2).map(\.name).joined(separator: ", ")) }
+                if !first.resolves { Image(systemName: "exclamationmark.triangle").font(.caption).foregroundStyle(Color(nsColor: Tone.warning.color)).help("This Mac doesn't resolve \(first.name) yet") }
                 Spacer(minLength: 4)
-                Button("Edit", action: edit).buttonStyle(.plain).font(.caption).foregroundStyle(.secondary).help("Domains for this port")
+                Button("Edit", action: edit).buttonStyle(.plain).font(.callout).foregroundStyle(.secondary).help("Domains for this port")
             }
         } else if offerAdd {
-            Button(action: edit) { Label("Add a domain", systemImage: "link.badge.plus").font(.caption) }
-                .buttonStyle(.plain).foregroundStyle(.tertiary).help("Give this port a name such as shop.local")
+            Button(action: edit) { Label("Add a domain", systemImage: "link").font(.callout) }
+                .buttonStyle(.plain).foregroundStyle(.secondary).help("Give this port a name such as shop.local")
+        } else {
+            Color.clear.accessibilityHidden(true) // keeps the line's space, so every server card is the same height
         }
     }
 }

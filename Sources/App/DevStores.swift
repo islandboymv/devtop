@@ -10,6 +10,7 @@ final class Watchers: @unchecked Sendable {
     let agents = AgentTracker(file: ProcessInfo.processInfo.environment["DEVTOP_HISTORY"] == nil ? supportFolder + "/agents.json" : nil)
     let trends = Trends(), builds = BuildTracker()
     private var lastSave = Date()
+    private var sentRecords = false
     struct Result { var leftovers: [Leftover] = []; var insights: [Insight] = []; var records: [AgentRecord]?; var finished: [BuildRun] = []; var sessions: [AgentSession] = [] }
 
     func update(_ procs: [Proc], history: History?) -> Result {
@@ -17,7 +18,9 @@ final class Watchers: @unchecked Sendable {
         // Each part runs only while its module is on.
         if Module.agents.isOn {
             r.sessions = AgentSession.all(procs)
-            if agents.update(r.sessions) { r.records = agents.records }
+            // The first time always: with every running session already on file, nothing "changes" and the saved
+            // history never reached the screen.
+            if agents.update(r.sessions) || !sentRecords { r.records = agents.records; sentRecords = true }
             r.leftovers = agents.leftovers(procs)
         }
         if Module.alerts.isOn { r.insights = trends.update(procs) }
@@ -202,8 +205,9 @@ struct LogRequest: Identifiable {
     }
     private func demoRates() {
         let k: Double = Date().timeIntervalSince1970.truncatingRemainder(dividingBy: 60)
-        let base: [(Int32, String, Double, Double)] = [(1210, "Safari", 420_000, 18_000), (2002, "node", 96_000, 210_000),
-                                                       (3100, "com.docker.backend", 40_000, 12_000), (4001, "codex", 12_000, 3_000), (1240, "Mail", 2_000, 400)]
+        let base: [(Int32, String, Double, Double)] = [(1210, "Safari", 420_000, 18_000), (2002, "node", 96_000, 60_000),
+                                                       (3100, "com.docker.backend", 40_000, 12_000), (4001, "codex", 12_000, 3_000), (1240, "Mail", 2_000, 400),
+                                                       (2402, "node", 64_000, 40_000), (2601, "python3", 38_000, 9_000), (4301, "aider", 6_000, 2_500), (3301, "ollama", 1_500, 800)]
         var out: [NetRate] = []
         for (pid, name, down, up) in base {
             let d: Double = down * (0.6 + 0.4 * sin(k / 5 + Double(pid)))
@@ -247,22 +251,34 @@ struct LogRequest: Identifiable {
         let p = panel ?? makePanel()
         panel = p
         p.contentViewController = NSHostingController(rootView: QuickPanel(model: model) { [weak self] in self?.panel?.orderOut(nil) })
-        if let s = NSScreen.main {
+        // On the screen you are working on (where the pointer is), not the one Devtop's window is on.
+        if let s = NSScreen.screens.first(where: { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) }) ?? NSScreen.main {
             let f = s.visibleFrame
             p.setFrameTopLeftPoint(NSPoint(x: f.midX - 320, y: f.maxY - f.height * 0.2))
         }
-        NSApp.activate(ignoringOtherApps: true)
+        // A non-activating panel takes the keyboard without making Devtop the active app, which would pull the
+        // Space over to Devtop's own window (in full screen on another display, the panel went with it, unseen).
         p.makeKeyAndOrderFront(nil)
     }
     private func makePanel() -> NSPanel {
-        let p = KeyPanel(contentRect: NSRect(x: 0, y: 0, width: 640, height: 420), styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: true)
+        let p = KeyPanel(contentRect: NSRect(x: 0, y: 0, width: 640, height: 420), styleMask: [.titled, .fullSizeContentView, .nonactivatingPanel], backing: .buffered, defer: true)
         p.titleVisibility = .hidden; p.titlebarAppearsTransparent = true; p.isMovableByWindowBackground = true
-        p.level = .floating; p.isReleasedWhenClosed = false; p.hidesOnDeactivate = true
+        p.level = .floating; p.isReleasedWhenClosed = false; p.hidesOnDeactivate = false // Devtop never becomes active; it closes on losing the keyboard instead
+        // Opens on the Space in front, over another app's full-screen window too, instead of switching Spaces (it
+        // is ordered out whenever it closes, so joining every Space only matters while it is open).
+        p.collectionBehavior = [.fullScreenAuxiliary, .canJoinAllSpaces]
+        // Devtop isn't the active app while it is open, so close it when it loses the keyboard (a click elsewhere).
+        NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: p, queue: .main) { [weak p] _ in
+            MainActor.assumeIsolated { p?.orderOut(nil) }
+        }
         p.standardWindowButton(.closeButton)?.isHidden = true; p.standardWindowButton(.miniaturizeButton)?.isHidden = true; p.standardWindowButton(.zoomButton)?.isHidden = true
         p.backgroundColor = .clear; p.isOpaque = false; p.hasShadow = true
         return p
     }
-    final class KeyPanel: NSPanel { override var canBecomeKey: Bool { true } }
+    final class KeyPanel: NSPanel {
+        override var canBecomeKey: Bool { true }
+        override func cancelOperation(_ sender: Any?) { orderOut(nil) } // Esc, wherever the focus is inside it
+    }
 }
 
 struct QuickPanel: View {

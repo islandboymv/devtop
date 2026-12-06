@@ -6,12 +6,10 @@ import SwiftUI
 final class Node: NSObject {
     let id: String
     var proc: Proc?
-    var server: Server?
-    var project: ProjectUsage?
     var children: [Node] = []
     init(_ id: String) { self.id = id }
-    var cpu: Double? { project?.cpu ?? proc?.cpu }
-    var memory: UInt64? { project?.memory ?? proc?.memory }
+    var cpu: Double? { proc?.cpu }
+    var memory: UInt64? { proc?.memory }
 }
 
 /// Draws its own text. With hundreds of cells changing each refresh, text fields and Auto Layout were the largest cost.
@@ -129,6 +127,10 @@ struct ProcessTable: NSViewRepresentable {
         let s = NSScrollView()
         s.documentView = outline; s.hasVerticalScroller = true; s.hasHorizontalScroller = true; s.autohidesScrollers = true
         s.drawsBackground = false
+        // The table sits below the List/Tree switch, never under the toolbar: inset for the toolbar, AppKit scrolled the
+        // first row up under the column headers.
+        s.automaticallyAdjustsContentInsets = false; s.contentInsets = NSEdgeInsetsZero
+        outline.headerView = ClearHeaderView(frame: NSRect(x: 0, y: 0, width: 600, height: outline.headerView?.frame.height ?? 28))
         outline.addTableColumn(nameColumn)
         outline.outlineTableColumn = nameColumn
         s.contentView.postsFrameChangedNotifications = true
@@ -173,15 +175,10 @@ struct ProcessTable: NSViewRepresentable {
         outline.reloadData()
         // NSOutlineView can't drop its outline column, so "name" is created once and kept.
         for c in outline.tableColumns where c !== nameColumn { outline.removeTableColumn(c) }
-        let port = section == .ports
         // Built step by step: one long `+` chain is too slow for some Swift compilers to type-check.
         typealias Column = (String, String, CGFloat)
-        var spec: [Column] = port ? [("port", "Port", 84)] : []
-        spec.append(("name", "Name", 200))
-        spec.append(section == .projects ? ("branch", "Branch", 190) : ("project", "Project", 140))
-        if port { spec += [("address", "Bound to", 80), ("registered", "Registered to", 110), ("domains", "Domains", 150)] as [Column] } else { spec.append(("ports", "Ports", 80)) }
-        spec += [("cpu", "CPU", 72), ("memory", "Memory", 82), ("uptime", "Uptime", 72), ("pid", "PID", 56)] as [Column]
-        if !port { spec.append(("user", "User", 90)) }
+        var spec: [Column] = [("name", "Name", 200), ("project", "Project", 140), ("ports", "Ports", 80)]
+        spec += [("cpu", "CPU", 72), ("memory", "Memory", 82), ("uptime", "Uptime", 72), ("pid", "PID", 56), ("user", "User", 90)] as [Column]
         spec += [("disk", "Disk", 92), ("command", "Command", 240)] as [Column]
         for (id, title, w) in spec {
             let c = id == "name" ? nameColumn : NSTableColumn(identifier: .init(id))
@@ -189,10 +186,9 @@ struct ProcessTable: NSViewRepresentable {
             if ["cpu", "memory", "pid", "uptime", "disk"].contains(id) { c.headerCell.alignment = .right }
             c.sortDescriptorPrototype = NSSortDescriptor(key: id, ascending: !["cpu", "memory", "disk"].contains(id))
             if c !== nameColumn { outline.addTableColumn(c) }
-            else if port { outline.moveColumn(0, toColumn: 1) }
         }
-        outline.indentationPerLevel = section == .tree || section == .projects ? 16 : 0
-        outline.sortDescriptors = [NSSortDescriptor(key: port ? "port" : "cpu", ascending: port)]
+        outline.indentationPerLevel = section == .tree ? 16 : 0
+        outline.sortDescriptors = [NSSortDescriptor(key: "cpu", ascending: false)]
         fit()
     }
 
@@ -210,12 +206,7 @@ struct ProcessTable: NSViewRepresentable {
         guard let section, section.isTable else { return }
         ticks += 1
         if !reset, !force, !model.takeReorder(), ticks % 3 != 0 {
-            switch section {
-            case .ports: for x in Server.all(s.procs) { if let n = nodes["l" + x.id] { n.proc = x.proc; n.server = x } }
-            case .projects: for u in ProjectUsage.all(s.procs.filter(query.matches)) { nodes["g" + u.root]?.project = u }
-            default: break
-            }
-            if section != .ports { for p in s.procs { nodes["p\(p.pid):\(p.key.start)"]?.proc = p } }
+            for p in s.procs { nodes["p\(p.pid):\(p.key.start)"]?.proc = p }
             refreshVisible()
             return
         }
@@ -226,12 +217,6 @@ struct ProcessTable: NSViewRepresentable {
         var top: [Node] = []
         switch section {
         case .processes: top = s.procs.lazy.filter(query.matches).map(pnode)
-        case .ports:
-            top = Server.all(s.procs).filter { query.matches($0.proc) }.map { let n = node("l" + $0.id, &live); n.proc = $0.proc; n.server = $0; return n }
-        case .projects:
-            top = ProjectUsage.all(s.procs.filter(query.matches)).map { u in
-                let n = node("g" + u.root, &live); n.project = u; n.children = sort(u.procs.map(pnode)); return n
-            }
         case .tree:
             let by = Dictionary(s.procs.map { ($0.pid, $0) }, uniquingKeysWith: { a, _ in a })
             var keep = Set<Int32>()
@@ -260,12 +245,13 @@ struct ProcessTable: NSViewRepresentable {
         if section == .tree, !query.isEmpty { outline.expandItem(nil, expandChildren: true) }
         if let id = selected, let n = nodes[id] {
             let r = outline.row(forItem: n)
-            if reset, r >= 0 { outline.scrollRowToVisible(r) }
+            // After layout: scrolled while the table is still being sized, the row landed under the column headers.
+            if reset, r >= 0 { DispatchQueue.main.async { [outline] in if r < outline.numberOfRows { outline.scrollRowToVisible(r) } } }
             if r >= 0 { outline.selectRowIndexes([r], byExtendingSelection: false) } else { outline.deselectAll(nil) }
         }
         updating = false
         // Switching section with nothing selected there: clear the inspector rather than show a stale process.
-        if reset, outline.selectedRow < 0 { DispatchQueue.main.async { [model] in model.select(nil); model.selectProject(nil) } }
+        if reset, outline.selectedRow < 0 { DispatchQueue.main.async { [model] in model.select(nil) } }
     }
 
     private func flatten(_ n: [Node]) -> [String] { n.map(\.id) }
@@ -290,7 +276,6 @@ struct ProcessTable: NSViewRepresentable {
             case "disk": return cmp((x.proc?.diskRead ?? 0) + (x.proc?.diskWrite ?? 0), (y.proc?.diskRead ?? 0) + (y.proc?.diskWrite ?? 0))
             case "memory": return cmp(x.memory ?? 0, y.memory ?? 0)
             case "pid": return cmp(x.proc?.pid ?? 0, y.proc?.pid ?? 0)
-            case "port": return cmp(x.server?.port ?? 0, y.server?.port ?? 0)
             case "uptime": return cmp(y.proc?.key.start ?? 0, x.proc?.key.start ?? 0)
             default: return value(key, x).localizedStandardCompare(value(key, y)).rawValue
             }
@@ -300,22 +285,13 @@ struct ProcessTable: NSViewRepresentable {
 
     private func value(_ col: String, _ n: Node) -> String {
         switch col {
-        case "branch": return n.project.flatMap { model.git.info[$0.root]?.summary } ?? ""
         case "disk":
             guard let p = n.proc, let x = p.diskRead, let w = p.diskWrite else { return "" }
             return x + w < 1000 ? "" : Format.rate(x + w)
-        case "command": return n.project?.root ?? n.proc?.command ?? ""
-        case "port": return n.server.map { ":\($0.port)" } ?? ""
-        case "name":
-            if let s = n.server, let c = model.docker.container(s) { return "\(c.name)  (Docker)" }
-            return n.project.map { "\($0.name)  (\($0.procs.count))" } ?? n.proc?.label ?? ""
-        case "project": return n.project == nil ? n.proc?.project ?? "" : ""
-        case "address": return n.server.map { $0.exposed ? "Network" : "This Mac" } ?? ""
-        case "registered": return n.server.flatMap { model.registry?.owner($0.port) } ?? ""
-        case "domains": return n.server.map { model.domains.on($0.port).map(\.name).joined(separator: ", ") } ?? ""
-        case "ports":
-            let l = n.project?.procs.flatMap(\.listeners) ?? n.proc?.listeners ?? []
-            return Set(l.map(\.port)).sorted().map(String.init).joined(separator: ", ")
+        case "command": return n.proc?.command ?? ""
+        case "name": return n.proc?.label ?? ""
+        case "project": return n.proc?.project ?? ""
+        case "ports": return Set((n.proc?.listeners ?? []).map(\.port)).sorted().map(String.init).joined(separator: ", ")
         case "cpu": return Format.cpu(n.cpu)
         case "memory": return Format.memory(n.memory)
         case "uptime": return n.proc.map { Format.uptime($0.key) } ?? ""
@@ -329,24 +305,12 @@ struct ProcessTable: NSViewRepresentable {
         c.value = value(col, n)
         switch col {
         case "name":
-            c.icon = n.project != nil ? Icons.symbol("folder.fill") : n.proc.map(Icons.icon) ?? Icons.symbol("gearshape")
-            c.color = n.proc?.zombie == true ? Theme.memory : .labelColor
-            c.toolTip = n.proc?.command ?? n.project?.root
+            c.icon = n.proc.map { Icons.icon($0) } ?? Icons.symbol("gearshape")
+            c.color = n.proc?.zombie == true ? Tone.warning.color : .labelColor
+            c.toolTip = n.proc?.command
         case "cpu": c.setBar((n.cpu ?? 0) / 100); c.barColor = Theme.cpu
         case "memory": c.setBar(Double(n.memory ?? 0) / 4_294_967_296); c.barColor = Theme.memory
-        case "port": c.color = Theme.cpu
-        case "address":
-            c.color = n.server?.exposed == true ? Theme.memory : .secondaryLabelColor
-            c.toolTip = n.server?.addresses.joined(separator: ", ")
-        case "registered":
-            var conflict = false
-            if let s = n.server, let r = model.registry, case .conflict = r.status(s.proc, port: s.port) { conflict = true }
-            c.color = conflict ? Theme.critical : .secondaryLabelColor
-        case "branch": c.color = n.project.flatMap { model.git.info[$0.root]?.dirty } == true ? Theme.memory : .secondaryLabelColor
         case "command": c.color = .tertiaryLabelColor; c.toolTip = c.value
-        case "domains":
-            c.color = .linkColor
-            c.toolTip = n.server.map { model.domains.on($0.port).map { "\($0.url) · \($0.source)" }.joined(separator: "\n") }
         default: c.color = .secondaryLabelColor
         }
     }
@@ -360,7 +324,7 @@ struct ProcessTable: NSViewRepresentable {
         guard let c, let n = item as? Node else { return nil }
         let id = c.identifier.rawValue
         let num = ["cpu", "memory", "pid", "uptime", "disk"].contains(id)
-        let font: NSFont = id == "port" ? .monospacedDigitSystemFont(ofSize: 13, weight: .semibold) : id == "command" ? .monospacedSystemFont(ofSize: 11, weight: .regular)
+        let font: NSFont = id == "command" ? .monospacedSystemFont(ofSize: 11, weight: .regular)
             : num || id == "ports" ? .monospacedDigitSystemFont(ofSize: 12, weight: .regular) : .systemFont(ofSize: 13)
         let v = o.makeView(withIdentifier: c.identifier, owner: nil) as? Cell ?? Cell(id: c.identifier, icon: id == "name", right: num, font: font)
         fill(v, id, n)
@@ -372,14 +336,12 @@ struct ProcessTable: NSViewRepresentable {
     func outlineViewSelectionDidChange(_ n: Notification) {
         guard !updating else { return }
         model.select(selectedNode?.proc?.key)
-        model.selectProject(selectedNode?.project?.root)
     }
     private var selectedNode: Node? { outline.selectedRow >= 0 ? outline.item(atRow: outline.selectedRow) as? Node : nil }
 
     @objc private func doubleClick() {
         guard outline.clickedRow >= 0, let n = outline.item(atRow: outline.clickedRow) as? Node else { return }
-        if let u = n.server?.url { NSWorkspace.shared.open(u) }
-        else if outline.isExpandable(n) { outline.isItemExpanded(n) ? outline.collapseItem(n) : outline.expandItem(n) }
+        if outline.isExpandable(n) { outline.isItemExpanded(n) ? outline.collapseItem(n) : outline.expandItem(n) }
         else { model.inspector = true }
     }
 
@@ -393,37 +355,81 @@ struct ProcessTable: NSViewRepresentable {
             let i = NSMenuItem(title: t, action: a, keyEquivalent: ""); i.target = self
             i.image = NSImage(systemSymbolName: icon, accessibilityDescription: nil); m.addItem(i)
         }
-        if n.server != nil { add("Open in Browser", "safari", #selector(openURL)); add("Copy URL", "link", #selector(copyURL)); add("Domains…", "link.badge.plus", #selector(editDomains)); if n.server?.exposed == true { add("Copy Network URL", "wifi", #selector(copyLAN)) }; m.addItem(.separator()) }
         if n.proc != nil { add("Copy PID", "number", #selector(copyPID)); add("Copy Command", "doc.on.doc", #selector(copyCommand)) }
         if folder(n) != nil { 
             if let e = Integrations.editor { add("Open in \(e.name)", "chevron.left.forwardslash.chevron.right", #selector(openEditor)) }
             if let t = Integrations.terminal { add("Open in \(t.name)", "terminal", #selector(openTerminal)) }
             add("Show in Finder", "folder", #selector(openFolder))
         }
-        if n.project != nil { add("Copy Report", "doc.text", #selector(copyReport)) }
         m.addItem(.separator())
-        if n.project != nil { add("Stop Project Processes…", "stop.circle", #selector(stopNode)) }
-        else {
-            add("Stop…", "stop.circle", #selector(stopNode))
-            add("Stop with Children…", "stop.circle.fill", #selector(stopTree))
-            add("Force Stop…", "xmark.octagon", #selector(forceNode))
-        }
+        add("Stop…", "stop.circle", #selector(stopNode))
+        add("Stop with Children…", "stop.circle.fill", #selector(stopTree))
+        add("Force Stop…", "xmark.octagon", #selector(forceNode))
     }
-    private func folder(_ n: Node) -> String? { n.project?.root ?? n.proc?.projectRoot ?? n.proc.flatMap { $0.cwd.count > 1 ? $0.cwd : nil } }
-    private func stop(_ n: Node, force: Bool) {
-        if let u = n.project { model.stopProject(u) } else if let s = n.server, DevServer.isContainerHost(s.proc) { model.stopServer(s) } else if let p = n.proc { model.stop([p], what: p.label, force: force) }
-    }
-    @objc private func openURL() { menuNode?.server?.url.map { _ = NSWorkspace.shared.open($0) } }
-    @objc private func copyURL() { menuNode?.server?.url.map { Format.copy($0.absoluteString) } }
-    @objc private func editDomains() { if let s = menuNode?.server { model.domainTarget = s } }
+    private func folder(_ n: Node) -> String? { n.proc?.projectRoot ?? n.proc.flatMap { $0.cwd.count > 1 ? $0.cwd : nil } }
+    private func stop(_ n: Node, force: Bool) { if let p = n.proc { model.stop([p], what: p.label, force: force) } }
     @objc private func copyPID() { menuNode?.proc.map { Format.copy(String($0.pid)) } }
     @objc private func copyCommand() { menuNode?.proc.map { Format.copy($0.command) } }
     @objc private func openFolder() { menuNode.flatMap(folder).map { _ = NSWorkspace.shared.open(URL(fileURLWithPath: $0)) } }
     @objc private func openTerminal() { menuNode.flatMap(folder).map { Integrations.open($0, in: Integrations.terminal) } }
     @objc private func openEditor() { menuNode.flatMap(folder).map { Integrations.open($0, in: Integrations.editor) } }
-    @objc private func copyLAN() { if let s = menuNode?.server, let ip = Integrations.lanAddress() { Format.copy("http://\(ip):\(s.port)") } }
-    @objc private func copyReport() { if let u = menuNode?.project { Format.copy(Integrations.report(u.name, u.procs, git: model.git.info[u.root])) } }
     @objc private func stopNode() { menuNode.map { stop($0, force: false) } }
     @objc private func forceNode() { menuNode.map { stop($0, force: true) } }
-    @objc private func stopTree() { if let n = menuNode { if n.server != nil, let p = n.proc, DevServer.isContainerHost(p) { stop(n, force: false) } else if let p = n.proc { model.stopTree(p) } } }
+    @objc private func stopTree() { if let p = menuNode?.proc { model.stopTree(p) } }
+}
+
+
+/// A table header with no background of its own: column titles, sort arrows, fine dividers and a hairline over the
+/// window's backdrop, instead of the system's opaque strip. Resizing and clicking to sort still work as usual.
+final class ClearHeaderView: NSTableHeaderView {
+    override var isOpaque: Bool { false }
+    override func viewDidMoveToSuperview() { super.viewDidMoveToSuperview(); clearBehind() }
+    override func layout() { super.layout(); clearBehind() }
+    /// The clip view that holds the header, and any blur the system puts behind it, are made see-through.
+    private func clearBehind() {
+        if let clip = superview as? NSClipView { clip.drawsBackground = false }
+        for v in (superview?.subviews ?? []) + subviews where v is NSVisualEffectView { v.isHidden = true }
+        if let scroll = enclosingScrollView {
+            for v in scroll.subviews where v is NSVisualEffectView { v.isHidden = true }
+            for case let clip as NSClipView in scroll.subviews { clip.drawsBackground = false }
+        }
+    }
+    override func draw(_ dirty: NSRect) {
+        guard let t = tableView else { return }
+        let sort = t.sortDescriptors.first
+        let line = NSColor.separatorColor
+        for (i, c) in t.tableColumns.enumerated() where !c.isHidden {
+            let r = headerRect(ofColumn: i)
+            guard r.intersects(dirty) else { continue }
+            c.headerCell.drawInterior(withFrame: r.insetBy(dx: 2, dy: 0), in: self)
+            if let sort, let key = c.sortDescriptorPrototype?.key, sort.key == key {
+                c.headerCell.drawSortIndicator(withFrame: r, in: self, ascending: sort.ascending, priority: 0)
+            }
+            if i < t.tableColumns.count - 1 { line.setFill(); NSRect(x: r.maxX - 1, y: r.minY + 7, width: 1, height: r.height - 14).fill() }
+        }
+        line.setFill()
+        NSRect(x: 0, y: isFlipped ? bounds.maxY - 1 : bounds.minY, width: bounds.width, height: 1).fill()
+    }
+}
+
+/// Puts the clear header on a SwiftUI Table, which is an AppKit table underneath: placed in the table's background, it
+/// finds the table views in its window once they exist.
+struct ClearTableHeaders: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { Probe() }
+    func updateNSView(_ v: NSView, context: Context) { (v as? Probe)?.install() }
+    final class Probe: NSView {
+        override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); install() }
+        func install() {
+            DispatchQueue.main.async { [weak self] in
+                guard let root = self?.window?.contentView else { return }
+                Self.tables(in: root).forEach { t in
+                    guard let old = t.headerView, !(old is ClearHeaderView) else { return }
+                    t.headerView = ClearHeaderView(frame: old.frame)
+                }
+            }
+        }
+        private static func tables(in v: NSView) -> [NSTableView] {
+            (v as? NSTableView).map { [$0] } ?? v.subviews.flatMap(tables(in:))
+        }
+    }
 }
