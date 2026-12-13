@@ -23,6 +23,9 @@ struct HealthCard: View {
     @State private var settingUp = false
     @State private var showingPackages = false
     @State private var expanded = true // the checks are listed; Show Less folds them to one line
+    @State private var secrets: SecretsSheet?
+    /// Share or import a team secrets file (`file` is the one to import, when known).
+    enum SecretsSheet: Identifiable { case share, importing(file: String?); var id: String { if case .share = self { "share" } else { "import" } } }
 
     var body: some View {
         let bad = checks.filter { !$0.check.ok }.count
@@ -37,6 +40,14 @@ struct HealthCard: View {
                     Button("Start Project") { stacks.start(st, procs: model.live.snapshot?.procs ?? []) }.primaryAction().controlSize(.small)
                 }
                 Button { Task { await load() } } label: { Image(systemName: "arrow.clockwise") }.buttonStyle(.borderless).help("Check again")
+                MoreMenu(help: "Secrets") {
+                    Button("Share Secrets…") { secrets = .share }
+                        .help("Encrypt chosen .env settings into \(EnvSecrets.teamFile) with a passphrase, to commit or send to a teammate")
+                    Button("Import Secrets…") {
+                        let f = root + "/" + EnvSecrets.teamFile
+                        secrets = .importing(file: FileManager.default.fileExists(atPath: f) ? f : nil)
+                    }.help("Fill missing .env settings from a team secrets file")
+                }.controlSize(.small)
             }
         } content: {
             VStack(spacing: 0) {
@@ -66,6 +77,12 @@ struct HealthCard: View {
             }
         }
         .task(id: root) { await load() }
+        .sheet(item: $secrets, onDismiss: { Task { await load() } }) { s in
+            switch s {
+            case .share: ShareSecretsSheet(root: root)
+            case .importing(let f): ImportSecretsSheet(root: root, file: f)
+            }
+        }
         .sheet(isPresented: $showingPackages, onDismiss: { Self.audits[root] = nil; Task { await load() } }) {
             PackagesSheet(root: root, packages: Demo.on ? Self.demoPackages : Self.audits[root]?.audit?.packages ?? [])
         }
@@ -104,6 +121,8 @@ struct HealthCard: View {
         switch a {
         case .file(.createEnv): "Create .env"
         case .file(.addKeys(_, let k)): "Add \(k.count)"
+        case .file(.fillSecrets): "Fill from 1Password"
+        case .file(.importSecrets): "Import…"
         case .file(.command(let c)): c.hasPrefix("php artisan key") ? "Generate" : c.contains("audit fix") ? "Fix" : c.contains("venv") ? "Set Up" : c.contains("install") || c.contains("sync") ? "Install" : "Run"
         case .createDatabase: "Create Database"
         case .movePort: "Use Another Port"
@@ -114,6 +133,8 @@ struct HealthCard: View {
         switch a {
         case .file(.createEnv(let ex)): "Copy \(ex) to .env"
         case .file(.addKeys(let ex, _)): "Add the missing settings with \(ex)'s values"
+        case .file(.fillSecrets(let k)): "Read \(k.joined(separator: ", ")) with the 1Password CLI (op read) and write them into .env. 1Password asks for Touch ID; the values aren't shown"
+        case .file(.importSecrets(let f)): "Open \(f) with the team's passphrase and choose which settings to add"
         case .file(.command(let c)): "Runs in the project folder: \(c)"
         case .createDatabase(let s, let n): "Create \(n) on \(s.type) :\(s.port)"
         case .movePort: "Move it to a free port, updating .env and scripts after you confirm"
@@ -123,6 +144,9 @@ struct HealthCard: View {
 
     private func run(_ item: Item, _ a: Action) {
         guard !Demo.on else { note = "Demo mode: nothing is changed."; return }
+        if case .file(.importSecrets(let f)) = a {
+            secrets = .importing(file: root + "/" + (item.folder.isEmpty ? "" : item.folder + "/") + f); return
+        }
         working = item.id; note = nil
         Task {
             let problem = await perform(a, in: item.folder)
@@ -139,7 +163,7 @@ struct HealthCard: View {
         Task {
             var failed: [String] = []
             // The order matters: .env before its keys, packages before the app key, the database before migrations.
-            let order = ["env", "node", "composer", "python", "ruby", "appkey", "version-"]
+            let order = ["env", "secrets", "node", "composer", "python", "ruby", "appkey", "version-"]
             func rank(_ i: Item) -> Int { order.firstIndex { i.check.id.hasPrefix($0) } ?? order.count }
             var tried = Set<String>() // each fix once, even if its check still fails afterwards
             while true {
@@ -173,12 +197,24 @@ struct HealthCard: View {
                 case .file(.addKeys(let ex, let keys)):
                     do { try DBTools.applyEnv(root: r, lines: EnvCheck.exampleLines(r, ex, keys: keys), exact: true); return nil } catch { return error.localizedDescription }
                 case .file(.command(let c)): return Self.shell(c, in: r)
+                case .file(.fillSecrets(let keys)): return Self.fillFromOnePassword(r, keys: keys)
+                case .file(.importSecrets): return nil
                 case .createDatabase(let s, let n): return DBTools.create(s, n)
                 case .movePort, .addDomains: return nil
                 }
             }.value
             if case .movePort(let st, let p) = a { stacks.useAnotherPort(st, p, taken: model.takenPorts, registry: model.registry) }
             return problem
+    }
+
+    /// Reads the keys' 1Password references with op and writes the values into .env. A problem in plain words, or nil.
+    nonisolated static func fillFromOnePassword(_ dir: String, keys: [String]) -> String? {
+        let refs = EnvSecrets.unfilled(dir).filter { keys.contains($0.key) }
+        do {
+            let r = try EnvSecrets.fill(dir, references: refs, op: EnvSecrets.OnePassword.locate())
+            guard !r.failed.isEmpty else { return nil }
+            return "couldn't read " + r.failed.map { "\($0.key) (\($0.reason))" }.joined(separator: ", ")
+        } catch { return error.localizedDescription }
     }
 
     /// Runs a fix in a login shell, so the user's PATH (nvm, Herd, Homebrew) applies. The error's last lines when it fails.
@@ -294,7 +330,12 @@ struct HealthCard: View {
 
 extension HealthCard.Action {
     /// Moving a port shows the changes first, so "Set Up Everything" leaves it for the user.
-    var needsConfirming: Bool { if case .movePort = self { true } else { false } }
+    var needsConfirming: Bool {
+        switch self {
+        case .movePort, .file(.importSecrets): true // the import needs a passphrase and a choice
+        default: false
+        }
+    }
 }
 
 /// Outdated packages one by one: update within the allowed range, or to the newest release when it's a new major.

@@ -17,6 +17,7 @@ devtop agents [--json]        running coding agents
 devtop docker [--json]        containers
 devtop check                  port registry conflicts (exit code 1 if any)
 devtop domains …              local domains with HTTPS (devtop domains help)
+devtop env fill|share|import  fill .env values from 1Password or a team secrets file (devtop env help)
 devtop net | bench            diagnostics
 devtop mcp                    serve Devtop's tools to coding agents and assistant apps (MCP over stdio)
 """
@@ -101,6 +102,7 @@ case nil:
     print(String(format: "CPU %.1f%%  memory %.1f/%.0f GB", x.system.cpu, Double(x.system.memoryUsed) / 1_073_741_824, Double(x.system.memoryTotal) / 1_073_741_824))
     for p in x.procs.sorted(by: { ($0.cpu ?? -1) > ($1.cpu ?? -1) }).prefix(20) { print("\(p.pid)\t\(String(format: "%.1f", p.cpu ?? 0))%\t\(mb(p.memory ?? 0))\t\(p.label)\t\(p.project ?? "-")") }
 case "domains", "domain": domainsCommand(Array(args.dropFirst()))
+case "env": envCommand(Array(args.dropFirst()))
 case "mcp":
     // Devtop.app/Contents/Helpers/devtop: the version is in Contents/Info.plist.
     let plist = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Info.plist")

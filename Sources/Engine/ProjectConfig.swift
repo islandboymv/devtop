@@ -12,6 +12,8 @@ import Foundation
 ///     domains: [api.shop.test, admin.shop.test]
 ///     ssl_enabled: true          # or https: true
 ///     auto_start: true
+///     secrets:                   # 1Password references for .env (Health > Fill from 1Password)
+///       STRIPE_SECRET: op://Dev/Stripe/secret key
 ///
 /// Only this flat shape is read: scalars, `[inline, lists]`, `- block` lists and one level of `key: value` maps.
 public struct ProjectConfig: Equatable, Sendable {
@@ -23,6 +25,8 @@ public struct ProjectConfig: Equatable, Sendable {
     public var domains: [String] = []
     public var https: Bool?
     public var autoStart: Bool?
+    /// .env keys and the 1Password references (`op://vault/item/field`) their values are read from.
+    public var secrets: [String: String] = [:]
 
     public static let files = [".devtop.yaml", ".devtop.yml", ".localdock.yaml", ".localdock.yml"]
 
@@ -59,6 +63,7 @@ public struct ProjectConfig: Equatable, Sendable {
         let ssl = (y["https"] ?? y["ssl_enabled"])?.string?.lowercased()
         c.https = ssl.map { ["true", "yes", "on", "1"].contains($0) }
         if (y["ssl_mode"]?.string).map({ $0 == "none" }) == true { c.https = false }
+        c.secrets = y["secrets"]?.map ?? [:]
         c.autoStart = (y["auto_start"] ?? y["autostart"])?.string.map { ["true", "yes", "on", "1"].contains($0.lowercased()) }
         return c
     }
