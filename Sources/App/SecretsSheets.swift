@@ -62,7 +62,7 @@ struct ShareSecretsSheet: View {
                             HStack(spacing: 8) {
                                 SecureInput("\(EnvSecrets.minimumPassphrase) characters or more", text: $passphrase).frame(width: 300)
                                     .help("Anyone with the file and this passphrase can read the values. Share it another way than the file, such as in person or a password manager.")
-                                Button("Suggest") { suggest() }.secondaryAction().controlSize(.small)
+                                Button("Suggest") { suggest() }.secondaryAction().controlSize(.small).fixedSize()
                                     .help("Make up a strong random passphrase and fill it in")
                             }
                         }
@@ -73,7 +73,7 @@ struct ShareSecretsSheet: View {
                                     Text(suggestion).font(.callout.monospaced()).textSelection(.enabled)
                                     Button("Copy") {
                                         NSPasteboard.general.clearContents(); NSPasteboard.general.setString(suggestion, forType: .string)
-                                    }.secondaryAction().controlSize(.small).help("Copy it, to keep in your password manager and send to your teammate another way than the file")
+                                    }.secondaryAction().controlSize(.small).fixedSize().help("Copy it, to keep in your password manager and send to your teammate another way than the file")
                                 }
                             }
                         }

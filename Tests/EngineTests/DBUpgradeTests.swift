@@ -14,7 +14,14 @@ final class FakeUpgradeRunner: UpgradeRunner, @unchecked Sendable {
     var log: [String] = []
     var failing: [String: String] = [:] // "start 18.1", "install", "restore shop"… → the tool's error
     var dropTables = false              // a restore that loses a table
+    var loseRows = false                // a restore that loses a row of shop's orders
     var installed: [(String, Bool)] = []
+    var kegs: [String: String] = [:]    // formula → the version Homebrew has installed now
+    var kept: [String] = []             // copies of a keg made into a server's folder
+    var others: [OwnServer] = []        // Devtop's other servers
+    var savedByID: [String: OwnServer] = [:]
+    var otherOnPort: String?            // another server answering on the port
+    var broken: Set<String> = []        // binaries folders whose programs no longer run
 
     func failure(_ key: String) -> String? { log.append(key); return failing[key] }
     func check(_ key: String) throws { if let e = failure(key) { throw DBTools.Failure(e) } }
@@ -22,8 +29,21 @@ final class FakeUpgradeRunner: UpgradeRunner, @unchecked Sendable {
         guard running?.dataFolder == s.dataFolder, running?.version == s.version else { throw DBTools.Failure("could not connect to server") }
     }
 
-    func install(_ formula: String, upgrade: Bool) -> String? { installed.append((formula, upgrade)); return failure("install") }
-    func keg(_ formula: String) -> String? { failing["keg"] == nil ? "/brew/Cellar/\(formula)/7.4.2" : nil }
+    func install(_ formula: String, upgrade: Bool) -> String? {
+        installed.append((formula, upgrade))
+        if let e = failure("install") { return e }
+        if upgrade { kegs[formula] = "/brew/Cellar/\(formula)/new" }
+        return nil
+    }
+    func keg(_ formula: String) -> String? { failing["keg"] == nil ? kegs[formula] ?? "/brew/Cellar/\(formula)/7.4.2" : nil }
+    func keep(_ keg: String, for s: OwnServer) throws -> String {
+        try check("keep \(s.id)")
+        let copy = OwnServers.dir(s) + "/engine-" + (keg as NSString).lastPathComponent
+        kept.append(copy); return copy
+    }
+    func works(_ s: OwnServer) -> String? { broken.contains(OwnServers.binaries(s)) ? "dyld: Library not loaded" : nil }
+    func servers() -> [OwnServer] { others }
+    func portTaken(_ s: OwnServer) -> String? { running == nil ? otherOnPort : nil }
     func running(_ s: OwnServer) -> Bool { running != nil }
     func start(_ s: OwnServer) -> String? {
         if let e = failure("start \(s.version)") { return e }
@@ -42,7 +62,11 @@ final class FakeUpgradeRunner: UpgradeRunner, @unchecked Sendable {
         if let e = failure("agent \(s.version)") { return e }
         agent = s; return nil
     }
-    func save(_ s: OwnServer) { log.append("save \(s.version)"); saved = s }
+    func save(_ s: OwnServer) {
+        log.append("save \(s.version)" + (s.upgrading == nil ? "" : " marked"))
+        savedByID[s.id] = s
+        if s.id == (saved?.id ?? s.id) || saved == nil { saved = s }
+    }
 
     func databases(_ s: OwnServer) throws -> [String] {
         try check("databases \(s.version)"); try up(s)
@@ -53,6 +77,15 @@ final class FakeUpgradeRunner: UpgradeRunner, @unchecked Sendable {
         guard let n = folders[OwnServers.data(s)]?[db] else { throw DBTools.Failure("database \"\(db)\" does not exist") }
         return n
     }
+    func rowCounts(_ s: OwnServer, _ db: String) throws -> [String: Int] {
+        try up(s)
+        guard let n = folders[OwnServers.data(s)]?[db] else { throw DBTools.Failure("database \"\(db)\" does not exist") }
+        // Each table has ten rows; one goes missing from shop's orders in a lossy restore.
+        var r = Dictionary(uniqueKeysWithValues: (0..<n).map { ("t\($0)", 10) })
+        if db == "shop", n > 0, rowsLost[OwnServers.data(s)] == true { r["t0"] = 9 }
+        return r
+    }
+    var rowsLost: [String: Bool] = [:]
     func keyCount(_ s: OwnServer) throws -> Int { try up(s); return keys[OwnServers.data(s)] ?? 0 }
     func backup(_ s: OwnServer, _ db: String) throws -> String {
         try check("backup \(db)"); try up(s)
@@ -65,6 +98,7 @@ final class FakeUpgradeRunner: UpgradeRunner, @unchecked Sendable {
     func restore(_ s: OwnServer, _ db: String, from file: String) throws {
         try check("restore \(db)"); try up(s)
         folders[OwnServers.data(s)]![db] = backups[file]! - (dropTables && db == "shop" ? 1 : 0)
+        if loseRows && db == "shop" { rowsLost[OwnServers.data(s)] = true }
     }
 
     func exists(_ path: String) -> Bool { folders[path] != nil || keys[path] != nil }
@@ -136,7 +170,7 @@ final class DBUpgradeTests: XCTestCase {
         XCTAssertTrue(r.ok, r.error ?? "")
         XCTAssertFalse(f.installed.count > 0)  // installed already: nothing to install
         XCTAssertNil(f.running)
-        XCTAssertEqual(f.log.first, "start 17.6")
+        XCTAssertEqual(f.log.first { !$0.hasPrefix("save") }, "start 17.6")
         XCTAssertEqual(f.agent?.version, "18.1")
     }
 
@@ -155,7 +189,7 @@ final class DBUpgradeTests: XCTestCase {
             XCTAssertEqual(r.failed, step, key)
             XCTAssertEqual(r.error, "boom: \(key)", key)
             XCTAssertEqual(r.server, pg, key)
-            XCTAssertNil(f.saved, key)                       // the record was never changed
+            XCTAssertEqual(f.saved, pg, key)                 // the record is as it was, without the upgrade's mark
             XCTAssertEqual(f.folders[OwnServers.data(pg)]?["shop"], 14, key)  // old data untouched, in place
             XCTAssertNil(f.folders[OwnServers.dir(pg) + "/data-18.1"], key)   // nothing half-made left behind
             if key == "stop 17.6" {
@@ -205,6 +239,170 @@ final class DBUpgradeTests: XCTestCase {
         XCTAssertNotNil(DBUpgrade.blocker(s))
     }
 
+    // MARK: Another server on the port
+
+    /// A stopped server whose port another server answers (Homebrew's PostgreSQL, Postgres.app): starting it to back
+    /// it up would "work" against the other one, so nothing is started and nothing changes.
+    func testAStoppedServerWhosePortIsTakenIsNotUpgraded() {
+        let f = fake(pg, running: false)
+        f.otherOnPort = "postgres (process 812)"
+        let r = DBUpgrade.run(.init(server: pg, target: .init(formula: "postgresql@18", version: "18.1", installed: true, deprecated: false)), runner: f)
+        XCTAssertEqual(r.failed, .backup)
+        XCTAssertTrue(r.error?.contains("postgres (process 812)") == true, r.error ?? "")
+        XCTAssertFalse(f.log.contains { $0.hasPrefix("start") || $0.hasPrefix("backup") || $0.hasPrefix("stop") })
+        XCTAssertEqual(f.saved, pg)
+        XCTAssertEqual(f.folders[OwnServers.data(pg)]?["shop"], 14)
+    }
+
+    // MARK: Keeping the old programs
+
+    func testSameFormulaKeepsACopyOfTheOldProgramsAndOtherServersOnIt() {
+        let other = OwnServer(engine: "redis", formula: "redis", version: "7.4.2", name: "Redis cache", port: 6390)
+        var pinnedAlready = OwnServer(engine: "redis", formula: "redis", version: "7.2.0", name: "Redis old", port: 6391)
+        pinnedAlready.binaries = "/somewhere/redis-7.2"
+        let f = FakeUpgradeRunner(); f.keys[OwnServers.data(redis)] = 3; f.running = redis
+        f.others = [redis, other, pinnedAlready]
+        XCTAssertEqual(DBUpgrade.sharing(redis, among: f.others).map(\.name), ["Redis cache"])
+        let r = DBUpgrade.run(.init(server: redis, target: redis8), runner: f)
+        XCTAssertTrue(r.ok, r.error ?? "")
+        XCTAssertEqual(r.keptOthers, ["Redis cache"])
+        XCTAssertEqual(f.savedByID[other.id]?.binaries, OwnServers.dir(other) + "/engine-7.4.2", "the other server stays on its version")
+        XCTAssertNil(f.savedByID[pinnedAlready.id], "a server with its own programs is left alone")
+        // Copies were made before Homebrew changed anything.
+        XCTAssertLessThan(f.log.firstIndex(of: "keep \(other.id)")!, f.log.firstIndex(of: "install")!)
+    }
+
+    func testAFailedInstallThatChangedNothingDoesNotPin() {
+        let other = OwnServer(engine: "redis", formula: "redis", version: "7.4.2", name: "Redis cache", port: 6390)
+        let f = FakeUpgradeRunner(); f.keys[OwnServers.data(redis)] = 3; f.running = redis; f.others = [other]
+        f.failing["install"] = "Error: Download failed"
+        let r = DBUpgrade.run(.init(server: redis, target: redis8), runner: f)
+        XCTAssertEqual(r.failed, .install)
+        XCTAssertEqual(f.saved, redis, "still on Homebrew's program, which didn't change")
+        XCTAssertNil(f.savedByID[other.id]?.binaries)
+        XCTAssertEqual(Set(f.trashed), Set(f.kept), "the unneeded copies are removed")
+    }
+
+    func testRollBackRefusesWhenTheOldProgramsNoLongerRun() {
+        let f = FakeUpgradeRunner(); f.keys[OwnServers.data(redis)] = 3; f.running = redis
+        let up = DBUpgrade.run(.init(server: redis, target: redis8), runner: f)
+        XCTAssertTrue(up.ok)
+        f.broken = [OwnServers.dir(redis) + "/engine-7.4.2"]
+        let r = DBUpgrade.rollBack(up.server, runner: f)
+        XCTAssertEqual(r.server, up.server)
+        XCTAssertTrue(r.error?.contains("don't run any more") == true, r.error ?? "")
+        XCTAssertTrue(f.trashed.isEmpty, "the newer data stays")
+        XCTAssertEqual(f.running, { var b = up.server; b.previous = nil; return b }())
+    }
+
+    func testDeleteOldDataRemovesTheKeptProgramsToo() {
+        let f = FakeUpgradeRunner(); f.keys[OwnServers.data(redis)] = 3; f.running = redis
+        let up = DBUpgrade.run(.init(server: redis, target: redis8), runner: f)
+        let copy = OwnServers.dir(redis) + "/engine-7.4.2"
+        f.keys[copy] = 0 // the fake knows folders it holds data for
+        let r = DBUpgrade.deleteOldData(up.server, runner: f)
+        XCTAssertNil(r.error)
+        XCTAssertEqual(f.trashed, [OwnServers.dir(redis) + "/data-7.4.2", copy])
+    }
+
+    // MARK: Rows
+
+    func testALostRowFailsTheCheck() {
+        let f = fake(pg); f.loseRows = true
+        let r = DBUpgrade.run(.init(server: pg, target: pg18), runner: f)
+        XCTAssertEqual(r.failed, .verify)
+        XCTAssertEqual(r.error, "shop: t0 has 9 rows; it had 10.")
+        XCTAssertEqual(f.running, pg)
+        XCTAssertEqual(r.checks.first { $0.name == "shop" }?.rows, 140)
+        XCTAssertFalse(r.checks.first { $0.name == "shop" }!.matches)
+    }
+
+    // MARK: Cut short
+
+    func testTheRecordIsMarkedThroughoutAndSavedBeforeTheOldFolderIsRenamed() {
+        let f = fake(pg)
+        let r = DBUpgrade.run(.init(server: pg, target: pg18), runner: f)
+        XCTAssertTrue(r.ok)
+        XCTAssertEqual(f.log.first, "save 17.6 marked")
+        XCTAssertLessThan(f.log.firstIndex(of: "save 18.1 marked")!, f.log.firstIndex(of: "move")!)
+        XCTAssertEqual(f.log.last { $0.hasPrefix("save") }, "save 18.1")
+        XCTAssertNil(f.saved?.upgrading)
+        XCTAssertFalse(OwnServers.isUpgrading(pg.id))
+    }
+
+    /// Devtop stopped after the new version was started but before the switch: the record still names the old
+    /// version, the LaunchAgent runs the new one. Repair puts the old one back on its data.
+    func testRepairBeforeTheSwitch() {
+        let f = fake(pg)
+        var marked = pg
+        marked.upgrading = .init(formula: pg.formula, version: pg.version, name: pg.name, binaries: nil, dataFolder: nil, wasRunning: true, newDataFolder: "data-18.1")
+        var n = pg; n.version = "18.1"; n.formula = "postgresql@18"; n.dataFolder = "data-18.1"
+        f.folders[OwnServers.data(n)] = ["postgres": 0, "shop": 3] // half restored
+        f.running = n
+        let r = DBUpgrade.repair(marked, runner: f)
+        XCTAssertNotNil(r.note)
+        XCTAssertEqual(r.server, pg)
+        XCTAssertEqual(f.saved, pg)
+        XCTAssertEqual(f.running, pg, "the old version runs again, on its own data")
+        XCTAssertEqual(f.agent, pg)
+        XCTAssertEqual(f.trashed, [OwnServers.data(n)])
+        XCTAssertNil(DBUpgrade.blocker(r.server))
+        XCTAssertNotNil(DBUpgrade.blocker(marked))
+    }
+
+    /// Stopped after the switch was saved but before the old folder was renamed: the kept folder is the old name.
+    func testRepairAfterTheSwitch() {
+        let f = fake(pg)
+        var n = pg; n.version = "18.1"; n.formula = "postgresql@18"; n.dataFolder = "data-18.1"
+        n.previous = .init(formula: pg.formula, version: pg.version, name: pg.name, binaries: nil, dataFolder: "data-17.6")
+        n.upgrading = .init(formula: pg.formula, version: pg.version, name: pg.name, binaries: nil, dataFolder: nil, wasRunning: true, newDataFolder: "data-18.1")
+        f.folders[OwnServers.dir(pg) + "/data-18.1"] = ["shop": 14]
+        let r = DBUpgrade.repair(n, runner: f)
+        XCTAssertNil(r.server.upgrading)
+        XCTAssertEqual(r.server.previous?.dataFolder, "data", "the old data is where it was")
+        XCTAssertEqual(r.server.dataFolder, "data-18.1")
+        XCTAssertTrue(f.trashed.isEmpty)
+    }
+
+    func testRepairLeavesARunningUpgradeAlone() {
+        var marked = pg
+        marked.upgrading = .init(formula: pg.formula, version: pg.version, name: pg.name, binaries: nil, dataFolder: nil, wasRunning: true)
+        XCTAssertTrue(OwnServers.beginUpgrade(pg.id))
+        defer { OwnServers.endUpgrade(pg.id) }
+        XCTAssertTrue(OwnServers.anyUpgrading)
+        let f = fake(pg)
+        XCTAssertNil(DBUpgrade.repair(marked, runner: f).note)
+        XCTAssertTrue(f.log.isEmpty)
+        // Starting it from elsewhere waits for the upgrade; a second upgrade is refused.
+        XCTAssertTrue(OwnServers.start(pg)?.contains("being upgraded") == true)
+        XCTAssertEqual(DBUpgrade.run(.init(server: pg, target: pg18), runner: f).error, "PostgreSQL 17 is already being upgraded.")
+    }
+
+    func testNoEmptyDataFolderBesideKeptData() throws {
+        let support = Paths.support
+        Paths.support = NSTemporaryDirectory() + "dbup-\(UUID().uuidString.prefix(8))"
+        defer { try? FileManager.default.removeItem(atPath: Paths.support); Paths.support = support }
+        var s = OwnServer(engine: "redis", formula: "redis", version: "8.2.1", name: "Redis", port: 6399)
+        s.dataFolder = "data-8.2.1"
+        try FileManager.default.createDirectory(atPath: OwnServers.dir(s) + "/data-7.4.2", withIntermediateDirectories: true)
+        XCTAssertTrue(OwnServers.initialize(s)?.contains("data-7.4.2") == true)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: OwnServers.data(s)))
+        XCTAssertNil(OwnServers.initialize(s, fresh: true), "the upgrade itself may")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: OwnServers.data(s)))
+    }
+
+    // MARK: Names
+
+    func testNamesAreQuotedNotRefused() {
+        XCTAssertEqual(LiveUpgradeRunner.pgName("shop-api"), "\"shop-api\"")
+        XCTAssertEqual(LiveUpgradeRunner.pgName("a\"b"), "\"a\"\"b\"")
+        XCTAssertEqual(LiveUpgradeRunner.myName("we`ird"), "`we``ird`")
+        XCTAssertEqual(LiveUpgradeRunner.myString("it's\\"), "'it\\'s\\\\'")
+        XCTAssertEqual(LiveUpgradeRunner.pg(pg, "2024 shop=x").last, "dbname='2024 shop=x'")
+        XCTAssertEqual(LiveUpgradeRunner.pg(pg, "o'neil").last, "dbname='o\\'neil'")
+        XCTAssertFalse(DBTools.validName("2024-shop"))
+    }
+
     // MARK: Redis
 
     let redis = OwnServer(engine: "redis", formula: "redis", version: "7.4.2", name: "Redis 7.4", port: 6380)
@@ -222,7 +420,9 @@ final class DBUpgradeTests: XCTestCase {
         XCTAssertEqual(r.server.version, "8.2.1"); XCTAssertEqual(r.server.name, "Redis 8.2")
         XCTAssertEqual(f.keys[OwnServers.data(r.server)], 1200)
         XCTAssertEqual(r.checks, [.init(name: "Keys", before: 1200, after: 1200)])
-        XCTAssertEqual(r.server.previous?.binaries, "/brew/Cellar/redis/7.4.2") // Homebrew's old version, by its own folder
+        // Homebrew's old version, copied into the server's own folder where `brew cleanup` can't reach it.
+        XCTAssertEqual(r.server.previous?.binaries, OwnServers.dir(redis) + "/engine-7.4.2")
+        XCTAssertEqual(f.kept, [OwnServers.dir(redis) + "/engine-7.4.2"])
         XCTAssertFalse(f.log.contains { $0.hasPrefix("backup") || $0.hasPrefix("initialize") })
     }
 
@@ -233,9 +433,10 @@ final class DBUpgradeTests: XCTestCase {
         let r = DBUpgrade.run(.init(server: redis, target: redis8), runner: f)
         XCTAssertEqual(r.failed, .copy)
         XCTAssertEqual(r.error, "No space left on device")
-        // Homebrew has replaced the program by now, so the old version is pinned by its folder.
-        XCTAssertEqual(f.running?.binaries, "/brew/Cellar/redis/7.4.2")
-        XCTAssertEqual(f.saved?.binaries, "/brew/Cellar/redis/7.4.2")
+        // Homebrew has replaced the program by now, so the old version runs from the copy kept of it.
+        XCTAssertEqual(f.running?.binaries, OwnServers.dir(redis) + "/engine-7.4.2")
+        XCTAssertEqual(f.saved?.binaries, OwnServers.dir(redis) + "/engine-7.4.2")
+        XCTAssertNil(f.saved?.upgrading)
         XCTAssertEqual(f.running?.version, "7.4.2")
     }
 
@@ -245,7 +446,7 @@ final class DBUpgradeTests: XCTestCase {
         let r = DBUpgrade.run(.init(server: redis, target: redis8), runner: f)
         XCTAssertEqual(r.failed, .install)
         XCTAssertTrue(f.installed.isEmpty)
-        XCTAssertNil(f.saved)
+        XCTAssertEqual(f.saved, redis)
     }
 
     // MARK: Afterwards

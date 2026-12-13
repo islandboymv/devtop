@@ -120,6 +120,16 @@ struct AMPApp: App {
         if let dir = ProcessInfo.processInfo.environment["DEVTOP_SNAPSHOT"] { snapshots(dir) }
         #endif
     }
+    /// Not in the middle of a database server upgrade: quitting then would leave the server half moved.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard OwnServers.anyUpgrading else { return .terminateNow }
+        let a = NSAlert()
+        a.messageText = "A database server is being upgraded"
+        a.informativeText = "Devtop quits once the upgrade is done. Quitting now would leave the server between its old and new version."
+        a.addButton(withTitle: "OK")
+        a.runModal()
+        return .terminateCancel
+    }
     func applicationWillTerminate(_ n: Notification) { DumpStore.shared.stop(); model.shutdown() }
     func applicationShouldHandleReopen(_ a: NSApplication, hasVisibleWindows v: Bool) -> Bool { if !v { model.openMain() }; return true }
     func applicationShouldTerminateAfterLastWindowClosed(_ a: NSApplication) -> Bool { !model.menuBar.enabled }
