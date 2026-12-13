@@ -1169,7 +1169,8 @@ struct ProjectPage: View {
         ProjectTab.last[root] = t
     }
 
-    /// ⌥⌘1 to ⌥⌘5 pick a tab (⌘1 to ⌘9 are the sidebar's).
+    /// ⌥⌘1 to ⌥⌘7 pick the shown tabs in order: Overview, Health, Jobs, Tests, then Dumps, Traffic and Snapshots when
+    /// they show (a hidden tab moves the ones after it up a number). ⌘1 to ⌘9 are the sidebar's.
     private var tabShortcuts: some View {
         ForEach(Array(tabs.enumerated()), id: \.element) { i, t in
             Button("") { select(t) }.keyboardShortcut(KeyEquivalent(Character(String(i + 1))), modifiers: [.command, .option]).hidden()

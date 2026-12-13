@@ -28,7 +28,8 @@ func testCommand() {
         if failedOnly {
             only = last[key]?.report?.failures ?? []
             if only.isEmpty { print("\(label): no failures from the last run."); continue }
-            if !plan.rerunsFailures { print("\(label): \(plan.tool.name) can't re-run single tests; running them all.") ; only = [] }
+            if !plan.rerunsFailures { print("\(label): \(plan.tool.name) can't re-run single tests; running them all."); only = [] }
+            else if !plan.filters(only) { print("\(label): the earlier failures can't be picked out one by one; running all the tests."); only = [] }
         }
         let job = TestJob(plan: plan, root: root, only: only)
         signal(SIGINT, SIG_IGN)
@@ -44,13 +45,14 @@ func testCommand() {
         let keep = r.merged(after: last[key]?.report)
         TestFile.save(keep)
         let head = keep.report.map { $0.summary } ?? (r.status == 0 ? "passed" : r.status == nil ? "didn't start" : "failed (exit \(r.status!))")
-        print("\(r.ok ? "✓" : "✗") \(label): \(head) in \(r.took)\(r.onlyFailed ? " (earlier failures only)" : "")")
-        for f in r.report?.failures ?? [] {
+        print("\(keep.ok ? "✓" : "✗") \(label): \(head) in \(r.took)\(r.onlyFailed ? " (earlier failures only)" : "")")
+        if let note = keep.note { print("  " + note) }
+        for f in keep.report?.failures ?? [] {
             print("  ✗ \(f.suite.isEmpty || f.name.contains(f.suite) ? f.name : f.suite + " › " + f.name)")
             if let at = f.location(in: root) { print("    \(at)") }
             for l in f.message.split(whereSeparator: \.isNewline).prefix(3) { print("    " + l) }
         }
-        if !r.ok { anyFailed = true }
+        if !keep.ok { anyFailed = true }
     }
     if ran == 0 { exit(0) }
     exit(anyFailed ? 1 : 0)

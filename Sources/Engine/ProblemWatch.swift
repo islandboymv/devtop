@@ -65,7 +65,7 @@ public final class ProblemWatch: @unchecked Sendable {
         public var stacks: @Sendable () -> [Stack] = { StackFile.load() }
         /// Everything in running.json, dead entries included.
         public var running: @Sendable () -> [StackRunner.Started]
-        public var alive: @Sendable (StackRunner.Started) -> Bool = { Stop.alive($0.key) }
+        public var alive: @Sendable (StackRunner.Started) -> Bool = { $0.isAlive }
         public var exits: String
         public var logPath: @Sendable (_ root: String, _ part: String) -> String = { StackRunner.logPath($0, $1) }
         public var files: Files = .disk
@@ -90,8 +90,11 @@ public final class ProblemWatch: @unchecked Sendable {
     private var tails: [String: Tail] = [:]
     private var exitsTail: Tail?
     private var seenExits = Set<String>()
-    private var dead: [Int32: Int] = [:]          // pid → polls seen dead while still listed as running
-    private var reported = Set<Int32>()           // pids already reported as crashed or vanished
+    private var dead: [String: Int] = [:]         // process → polls seen dead while still listed as running
+    /// Processes ("pid@start") already reported as crashed or vanished, or noted as asked to stop. Keyed with the
+    /// start time, so a later process that gets the same pid is a new one.
+    private var reported = Set<String>()
+    private var starts: [Int32: UInt64] = [:]     // pid → start time, from running.json, for older exit records
     private var stacks: [Stack] = []
     private var polls = 0
 
@@ -102,7 +105,12 @@ public final class ProblemWatch: @unchecked Sendable {
     private var listeners: [@Sendable (Problem) -> Void] = []
     private var thread: Thread?
     private var stopped = false
-    public private(set) var since: Date?
+    private var waiters = 0
+    private var _since: Date?
+    /// When the watch began.
+    public var since: Date? { cond.lock(); defer { cond.unlock() }; return _since }
+    /// Callers blocked in wait() right now (tests wait for this before making something happen).
+    public var waiting: Int { cond.lock(); defer { cond.unlock() }; return waiters }
 
     /// Starts watching, once: the first poll notes where every file ends now, so only what follows is new.
     public func start() {
@@ -151,7 +159,8 @@ public final class ProblemWatch: @unchecked Sendable {
     /// Blocks until a problem after `after` shows up in one of `roots` (nil: any project), the deadline passes or the
     /// call is cancelled. Returns what it found and the position to wait from next.
     public func wait(after: Int, roots: Set<String>?, until deadline: Date, cancelled: @Sendable () -> Bool = { false }) -> (problems: [Problem], next: Int) {
-        cond.lock(); defer { cond.unlock() }
+        cond.lock(); waiters += 1
+        defer { waiters -= 1; cond.unlock() }
         while true {
             let found = problems.filter { $0.seq > after && (roots?.contains($0.root) ?? true) }
             let left = deadline.timeIntervalSince(sources.now())
@@ -170,9 +179,12 @@ public final class ProblemWatch: @unchecked Sendable {
         polls += 1
         var found: [(root: String, part: String, kind: Problem.Kind, summary: String, lines: [String], finding: StartDiagnosis.Finding?, at: Date, quiet: Bool)] = []
         let now = sources.now()
+        cond.lock(); let began = _since; cond.unlock()
 
         // Logs of saved parts and of anything running.
         let running = sources.running()
+        for s in running where s.start != 0 { starts[s.pid] = s.start }
+        func id(_ pid: Int32, _ start: UInt64?) -> String { "\(pid)@\(start ?? starts[pid] ?? 0)" }
         var targets: [String: (root: String, part: String)] = [:]
         for st in stacks { for p in st.parts { targets[sources.logPath(st.root, p.name)] = (st.root, p.name) } }
         for s in running where !s.log.isEmpty { targets[s.log] = (s.root, s.part) }
@@ -186,31 +198,36 @@ public final class ProblemWatch: @unchecked Sendable {
         // Exits the app and devtopd noted.
         let exitsNew = follow(sources.exits, raw: true).new
         for r in exitsNew.compactMap({ StackRunner.readExits(Data($0.utf8)).first }) {
-            guard seenExits.insert("\(r.pid)@\(r.at.timeIntervalSince1970)").inserted, !r.asked, r.exit.crashed else { continue }
+            guard seenExits.insert("\(r.pid)@\(r.at.timeIntervalSince1970)@\(r.asked)").inserted else { continue }
+            // Asked to stop (perhaps by another process than the one that started it): its end is no problem.
+            if r.asked { reported.insert(id(r.pid, r.start)); continue }
+            guard r.exit.crashed else { continue }
             // Before the watch began: kept for the resource, never announced. An hour back at most.
-            let old = first || r.at < (since ?? now)
+            let old = first || r.at < (began ?? now)
             if old && now.timeIntervalSince(r.at) > 3600 { continue }
-            guard reported.insert(r.pid).inserted else { continue }
+            guard reported.insert(id(r.pid, r.start)).inserted else { continue }
             let tail = tailLines(r.log, 12)
             found.append((r.root, r.part, .crashed, r.exit.summary, tail, StartDiagnosis.diagnose(tail, root: folder(r.root, r.part)), r.at, old))
         }
 
         // Parts still listed as running whose process is gone: whoever started them wasn't there to see them end.
-        var listed = Set<Int32>()
+        var listed = Set<String>()
         for s in running {
-            listed.insert(s.pid)
-            if sources.alive(s) { dead[s.pid] = 0; continue }
-            if first { reported.insert(s.pid); continue }
-            let n = (dead[s.pid] ?? 0) + 1
-            dead[s.pid] = n
+            let k = id(s.pid, s.start)
+            listed.insert(k)
+            if sources.alive(s) { dead[k] = 0; continue }
+            if first { reported.insert(k); continue }
+            let n = (dead[k] ?? 0) + 1
+            dead[k] = n
             // Three polls: the one that started it gets time to reap it and note how it ended.
-            guard n >= 3, reported.insert(s.pid).inserted else { continue }
+            guard n >= 3, reported.insert(k).inserted else { continue }
             let tail = tailLines(s.log, 12)
             found.append((s.root, s.part, .vanished, "Stopped unexpectedly", tail, StartDiagnosis.diagnose(tail, root: folder(s.root, s.part)), now, false))
         }
         dead = dead.filter { listed.contains($0.key) }
+        if reported.count > 2000 { reported = reported.intersection(listed) }
 
-        if first { cond.lock(); since = now; cond.unlock() }
+        if first { cond.lock(); _since = now; cond.unlock() }
         guard !found.isEmpty else { return }
         cond.lock()
         var fresh: [Problem] = []
