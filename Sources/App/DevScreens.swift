@@ -1045,6 +1045,7 @@ struct ProjectPage: View {
                             BranchPreviewsRow(model: model, stacks: stacks, root: root)
                         }
                     case .health: HealthCard(root: root, model: model, stacks: stacks)
+                    case .tests: TestsCard(root: root, model: model)
                     case .jobs:
                         VStack(alignment: .leading, spacing: Metrics.section) {
                             if laravel { JobsCard(root: root, model: model, stacks: stacks) }

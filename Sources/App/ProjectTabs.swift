@@ -4,7 +4,7 @@ import SwiftUI
 /// The tabs of a project's page. Dumps shows only for PHP projects; the others always show, and say what they need
 /// when the project doesn't have it yet.
 enum ProjectTab: String, CaseIterable, Hashable {
-    case overview = "Overview", health = "Health", jobs = "Jobs", dumps = "Dumps", traffic = "Traffic", snapshots = "Snapshots"
+    case overview = "Overview", health = "Health", jobs = "Jobs", tests = "Tests", dumps = "Dumps", traffic = "Traffic", snapshots = "Snapshots"
     /// The tab each project was left on, so going back to Projects and returning keeps it, across launches too.
     @MainActor static var last: [String: ProjectTab] {
         get { (UserDefaults.standard.dictionary(forKey: "projectTabs") as? [String: String] ?? [:]).compactMapValues(ProjectTab.init(rawValue:)) }
@@ -14,6 +14,7 @@ enum ProjectTab: String, CaseIterable, Hashable {
         switch self {
         case .overview: "The stack, its load, and one line for each of the other tabs"
         case .health: "Can it run: .env, packages, versions, databases, ports and addresses, each with its fix"
+        case .tests: "Run its tests and see what failed, with each failure's file and line"
         case .jobs: "Scheduled tasks, and for Laravel the queue worker, the scheduler and failed jobs"
         case .dumps: "What dump() printed, with the request and line it came from"
         case .traffic: "How fast each page answers through its local address, and sleeping when idle"
@@ -72,6 +73,7 @@ struct ProjectTabBar: View {
     @ObservedObject var traffic: TrafficStore
     let jobs: JobsSummary?
     @ObservedObject private var dumps = DumpStore.shared
+    @ObservedObject private var tests = TestStore.shared
     var body: some View {
         HStack {
             Segments(options: tabs, selection: $selection, width: 104, help: { t in "\(t.help)  ⌥⌘\((tabs.firstIndex(of: t) ?? 0) + 1)" }) { t, on in
@@ -93,6 +95,7 @@ struct ProjectTabBar: View {
         switch t {
         case .health: (health.issues[root] ?? 0) > 0 ? .warning : nil
         case .jobs: (jobs?.failed ?? 0) > 0 ? .critical : nil
+        case .tests: tests.results(root).contains { !$0.ok } ? .critical : nil
         case .traffic: TrafficSummary(traffic, root: root).errors > 0 ? .critical : nil
         default: nil
         }
@@ -117,6 +120,7 @@ struct ProjectGlance: View {
     let open: (ProjectTab) -> Void
     @State private var snapshots: (count: Int, latest: Date?)?
     @ObservedObject private var tasks = TaskStore.shared
+    @ObservedObject private var tests = TestStore.shared
     private var name: String { (root as NSString).lastPathComponent }
     var body: some View {
         SectionCard("At a glance") {
@@ -129,6 +133,11 @@ struct ProjectGlance: View {
                     RowDivider()
                     GlanceRow(symbol: "tray.full", title: "Jobs", value: jobsText, tone: taskFailed ? .critical : jobs.map { $0.failed > 0 ? .critical : $0.worker ? .good : .neutral },
                               action: { open(.jobs) })
+                }
+                if tabs.contains(.tests) {
+                    RowDivider()
+                    let t = testsGlance
+                    GlanceRow(symbol: "checkmark.seal", title: "Tests", value: t.text, tone: t.tone, action: { open(.tests) })
                 }
                 if tabs.contains(.traffic) {
                     RowDivider()
@@ -172,6 +181,16 @@ struct ProjectGlance: View {
                     return (acc.count + s.count, [acc.latest, s.latest].compactMap { $0 }.max())
                 } }.value
         }
+    }
+    /// The last runs of the project's tests: running, failures, all passed, or not run.
+    private var testsGlance: (text: String, tone: Tone?) {
+        if tests.running.keys.contains(where: { $0 == root || $0.hasPrefix(root + "/") }) { return ("Running", .info) }
+        let runs = tests.results(root)
+        guard !runs.isEmpty else { return ("Not run yet", nil) }
+        let failed = runs.reduce(0) { $0 + ($1.report?.failed ?? ($1.ok ? 0 : 1)) }
+        if failed > 0 { return (failed == 1 ? "1 failed" : "\(failed) failed", .critical) }
+        let passed = runs.reduce(0) { $0 + ($1.report?.passed ?? 0) }
+        return (passed > 0 ? "\(passed) passed" : "Passed", .good)
     }
     /// A scheduled task whose last run failed.
     private var taskFailed: Bool { tasks.tasks(root).contains { t in tasks.last(t).map { !$0.ok && !$0.skipped } ?? false } }
