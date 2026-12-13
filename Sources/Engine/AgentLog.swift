@@ -87,7 +87,7 @@ public final class AgentTracker: @unchecked Sendable {
                 }
             }
             if r.children.count > 200 { r.children.removeFirst(r.children.count - 200) }
-            let ports = Set(r.ports).union(s.ports).sorted()
+            let ports = Set(r.ports).union(s.ports).filter(AgentSession.served).sorted()
             if ports != r.ports { r.ports = ports; changed = true }
             records[i!] = r
         }

@@ -1,6 +1,6 @@
 # Architecture
 
-Devtop is a Swift package with four targets:
+Devtop is a Swift package with these targets:
 
 | Target | Folder | What it is |
 |---|---|---|
@@ -8,6 +8,10 @@ Devtop is a Swift package with four targets:
 | `DevtopUI` | `Sources/App` | The Mac app: SwiftUI screens, the AppKit process table, the menu bar item. A library, so UI tests can use it. |
 | `DevtopApp` | `Sources/Main` | A few lines that start `DevtopUI`. Installed as `Devtop.app`. |
 | `devtop` | `Sources/devtop` | The command-line tool. |
+| `DevtopWidgets` | `Sources/Widgets` | The desktop widgets. |
+| `LocalDomains` | `Sources/LocalDomains` | Local domains: the reverse proxy, TLS with its own certificate authority, DNS and the control API (SwiftNIO). |
+| `devtopd` | `Sources/devtopd` | The LaunchAgent that runs `LocalDomains`, as the user. |
+| `devtop-helper` | `Sources/Helper` | The root LaunchDaemon for resolver files, the loopback alias and pf forwarding. |
 
 ## How a refresh works
 
@@ -45,6 +49,9 @@ A process is identified by `ProcKey`, its PID **plus start time**, so a recycled
 | `Storage.swift` | Cache sizes and cleanup suggestions. |
 | `Git.swift` | Branch and changed-file counts. |
 | `Paths.swift` | Where data and logs live. |
+| `LocalDomainModels.swift`, `LocalDomainsClient.swift`, `LocalDomainsInstaller.swift` | Local domains: routes, settings, the devtopd and helper clients, installing and removing. |
+| `DNSMessage.swift`, `SystemLookup.swift` | DNS messages, and lookups the way macOS does them (for Setup's checks). |
+| `ProjectConfig.swift` | A project's `.devtop.yaml` / `.localdock.yaml`. |
 | `Stop.swift` | Stopping a process safely. |
 
 ## App map
@@ -65,9 +72,14 @@ A process is identified by `ProcKey`, its PID **plus start time**, so a recycled
 | `Frameworks.swift`, `Logos.swift` | Naming a server by its framework or service, with its logo. |
 | `GlassWindows.swift` | The About and Software Update windows. |
 | `Settings.swift` | Settings: General, Widgets, Modules, Integrations, Data. |
+| `DomainsScreen.swift`, `LocalDomainsStore.swift` | Domains: domains, HTTPS, Setup and Activity, and the store that talks to devtopd and the helper. |
 | `WidgetFeed.swift` | Writes the widgets' summary (`widget.json` and logos) and asks WidgetKit to reload when it changes. |
 | `Stores.swift`, `DevStores.swift` | Observable stores per feature. |
 | `E2E.swift` | The end-to-end test harness (debug builds only). |
+
+## Local domains
+
+devtopd (`Sources/devtopd`, `Sources/LocalDomains`) runs as a LaunchAgent, as the user. It serves HTTP on 127.0.0.1:8180 and HTTPS on :8143 (a certificate per name chosen by SNI, from its own P-256 authority), DNS on :8153 (UDP and TCP), and a JSON control API on a 0600 Unix socket. Routes are kept in `routes.json`; only devtopd writes it. Each request opens a new upstream connection; a 101 response turns both sides into a byte pipe for WebSockets. The root helper (`Sources/Helper`) takes a whole wanted state (alias, forwarding targets, resolver names) and makes the system match it; devtopd sends it after every route change. See [local-domains.md](local-domains.md).
 
 ## Widgets
 
@@ -79,11 +91,11 @@ A process is identified by `ProcKey`, its PID **plus start time**, so a recycled
 
 - Layout: `Screen`, `ScreenBar`, `ScreenNote`, `Block` (titled section), `CardGrid`, `SummaryFigure` (one figure in a summary strip), `Metrics` (spacing).
 - Cards: `.card()`, `CardHeader`, `CardActions`, `InfoRow`, `ProcessLine`, `KeyValue`, `Notice`.
-- Controls: `IconButton`, `.primaryAction()`, `.secondaryAction()`, `TextInput`, `MenuPicker`, `GlassSegments`, `Pill`, `Dot`, `Tone`.
-- Panels: `SheetFrame`, `InspectorHeader`, `InspectorSection`, `.glassSurface()`, `Empty`.
+- Controls: `IconButton`, `.primaryAction()`, `.secondaryAction()`, `TextInput`, `MenuPicker`, `SearchInput`, `Segments`, `ActionButton`, `SquareIconButton`, `MoreMenu`, `StatusTag`, `PortTag`, `Chip`, `Pill`, `Dot`, `Tone`.
+- Panels: `SheetFrame`, `InspectorHeader`, `InspectorSection`, `SectionCard`, `ColumnHeader`, `HoverRow`, `DetailHeader`, `GlanceRow`, `ListDetail`, `.floatingSurface()`, `Empty`.
 - Motion: `Motion` (every animation: `.screen` for changing screens, `.content` for data arriving, `follow` for the sidebar highlight), `Loading` (the one loading state, shown only after `Motion.loadingDelay`), `.fadesBetweenStates()` (loading, empty and content fade into each other). Screens don't define their own animations or transitions; the exceptions are deliberate (sidebar groups slide open with `Motion.reveal`, the Sessions timeline zooms with `Motion.zoom`). Nothing bounces, and Reduce Motion is respected. Live figures ease with `Motion.value`; the layer-drawn charts (`SparkView`, `GaugeView`, `CoreBarsView`) animate themselves and check `Motion.reduced`, because SwiftUI's environment doesn't reach them.
 
-Liquid Glass is used throughout: the system draws it for the sidebar, toolbar and controls, and Devtop adds it to cards, sheets, Settings and the palette, all over one backdrop (`Backdrop`). Cards are untinted glass, and how frosted they are is a setting. Every glass API falls back to materials before macOS 26.
+Everything Devtop draws is solid: cards, fields, dropdowns and segments are one surface a step up from a flat window colour, with a fine border (`Surface`, `ControlBox`). Buttons are outlined rounded rectangles with an icon and a label (`DevtopButtonStyle`); the main action is filled with the accent colour, Start is filled green, and Stop and Remove are outlined in red. States show as tags with a dot in a tinted outline. Run with `DEVTOP_GALLERY=1` to see every component on one page (`Gallery.swift`).
 
 `scripts/stamp-sdk.sh` records the real SDK version in the built binary. SwiftPM records the deployment target instead, which makes macOS 26+ show the old design.
 

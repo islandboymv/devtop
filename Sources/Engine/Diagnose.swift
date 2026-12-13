@@ -219,3 +219,27 @@ public final class BuildTracker: @unchecked Sendable {
         return "\(tool) \(a)"
     }
 }
+
+/// Why a build or test took longer than usual, from what else ran at the same time.
+public enum SlowBuild {
+    /// `others` is each project's or app's average CPU (percent of one core) during the run, as History keeps it.
+    /// Nil when nothing else stands out: then the run itself was slower.
+    public static func reason(_ r: BuildRun, system: Double?, others: [(name: String, cpu: Double)], runs: [BuildRun]) -> String? {
+        let end = r.started.addingTimeInterval(r.seconds)
+        let overlap = runs.filter { $0.id != r.id && $0.started < end && $0.started.addingTimeInterval($0.seconds) > r.started }
+            .sorted { $0.seconds > $1.seconds }
+        var parts: [String] = []
+        if let o = overlap.first {
+            parts.append("ran alongside \(o.command)\(o.project != r.project ? " in \(name(o.project))" : "")" + (overlap.count > 1 ? " and \(overlap.count - 1) more" : ""))
+        }
+        // The run's own project is the run itself; anything else using half a core or more was competing with it.
+        let busy = others.filter { $0.name != r.project && $0.name != History.system && $0.cpu >= 50 }.prefix(2).map { name($0.name) }
+        if !busy.isEmpty {
+            let mac = system.map { $0 >= 50 ? " (the Mac at \(Int($0.rounded()))% CPU)" : "" } ?? ""
+            parts.append("\(busy.joined(separator: " and ")) \(busy.count == 1 ? "was" : "were") busy\(mac)")
+        }
+        guard let first = parts.first else { return nil }
+        return ([first.prefix(1).uppercased() + first.dropFirst()] + parts.dropFirst()).joined(separator: "; ")
+    }
+    static func name(_ key: String) -> String { key.hasPrefix("app:") ? String(key.dropFirst(4)) : (key as NSString).lastPathComponent }
+}

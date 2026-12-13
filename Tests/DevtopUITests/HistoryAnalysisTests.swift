@@ -9,11 +9,13 @@ import Engine
 
     func testSlowerBuildAgainstItsUsual() {
         let s = HistoryAnalysis.slower([run(0, 9), run(1, 10), run(2, 8), run(3, 32)])
-        XCTAssertEqual(s, [.init(project: "/w/portal", command: "pest", last: 32, usual: 9)])
+        XCTAssertEqual(s, [.init(project: "/w/portal", command: "pest", last: 32, usual: 9, at: run(3, 32).started)])
         XCTAssertTrue(HistoryAnalysis.slower([run(0, 2), run(1, 2), run(2, 6)]).isEmpty, "a few seconds slower isn't worth a note")
         XCTAssertTrue(HistoryAnalysis.slower([run(0, 9), run(1, 32)]).isEmpty, "two runs say nothing about usual")
         let n = HistoryAnalysis.notes(points: [], totals: [], builds: [run(0, 9), run(1, 10), run(2, 8), run(3, 32)], scope: History.system)
         XCTAssertEqual(n.first?.text, "portal · pest took 32s, usually 9s")
+        let later = HistoryAnalysis.notes(points: [], totals: [], builds: [run(0, 9), run(1, 10), run(2, 8), run(3, 32)], scope: History.system, since: t0.addingTimeInterval(7200))
+        XCTAssertFalse(later.contains { $0.icon == "tortoise" }, "a slow run before the period shown isn't one of its notes")
         XCTAssertEqual(n.first?.tone, .warning)
     }
 
@@ -22,8 +24,7 @@ import Engine
         let totals = [History.Total(project: "/w/portal", averageCPU: 50, peakMemory: 0, minutes: 120), History.Total(project: "/w/blog", averageCPU: 10, peakMemory: 0, minutes: 60)]
         let t = HistoryAnalysis.notes(points: pts, totals: totals, builds: [], scope: History.system).map(\.text)
         XCTAssertTrue(t.contains("CPU was above 80% for 40% of this period"), "\(t)")
-        XCTAssertTrue(t.contains("portal used the most CPU time: 1h 0m"), "\(t)")
-        XCTAssertTrue(t.contains { $0.hasPrefix("Memory peaked at 19.00 GB") }, "\(t)")
+        XCTAssertFalse(t.contains { $0.contains("most CPU time") || $0.hasPrefix("Memory peaked") }, "the figures above say these: \(t)")
     }
 
     func testQuietPeriod() {

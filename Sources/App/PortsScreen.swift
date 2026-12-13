@@ -42,6 +42,7 @@ struct PortsScreen: View {
     @ObservedObject var docker: DockerStore
     @ObservedObject var domains: DomainStore
     @ObservedObject var events: EventStore
+    @AppStorage("serversTab") private var tab = "List"
     var body: some View {
         let d = store.digest, page = PortsPage.build(live.snapshot?.procs ?? [], query: model.query)
         let hasContainers = Module.docker.isOn && docker.available != nil
@@ -50,15 +51,30 @@ struct PortsScreen: View {
                   text: model.query.isEmpty ? "Ports appear here as soon as a process starts listening." : "No port matches this search. Try port:3000 or project:name.")
         } else {
             Screen {
+                // The view switch at the top, like History's range, with a line on what the view shows.
+                // The map needs an app to draw; without one the list shows, and there is nothing to switch to.
+                let mappable = !FlowMap.apps(d).isEmpty
+                if mappable {
+                    ScreenBar {
+                        Spacer(minLength: 0)
+                    } trailing: {
+                        Group { Segments(["List", "Map"], selection: $tab, width: 72) { $0 } }
+                            .help("List: every port open on this Mac, by who owns it. Map: which address reaches which app, and the data each one uses.")
+                    }
+                }
                 summary(page, d)
-                OverviewSide(model: model, store: store, docker: docker, events: events, insightsOnly: true, kinds: Self.portKinds)
+                if tab == "Map" && mappable {
+                    FlowMap(model: model, digest: d, domains: domains, full: true)
+                } else {
+                AttentionList(model: model, store: store, kinds: Self.portKinds, hideWhenEmpty: true)
+                PublicLinks(model: model, tunnels: d.tunnels, servers: page.dev, shares: model.shares, live: live)
                 if !page.dev.isEmpty {
-                    Block(title: "Your servers", count: page.dev.count) { cards(page.dev, d) }
+                    ServerTable(model: model, servers: page.dev, tunnels: d.tunnels, docker: docker, domains: domains, title: "Your servers", limit: .max, showLink: false)
                 }
                 // Databases and other background services have their own page (Services); here only their ports, once.
                 if !page.services.isEmpty {
-                    Block(title: "Databases and services", count: PortsPage.byProcess(page.services).count, link: Section.databases.shown ? "Services" : nil, go: { model.show(.databases) }) {
-                        HStack(spacing: 8) {
+                    SectionCard("Databases and services", detail: "\(PortsPage.byProcess(page.services).count)", link: Section.databases.shown ? "Services" : nil, go: { model.show(.databases) }) {
+                        FlowLayout(spacing: 8) {
                             // One chip per process, with all its ports (MySQL's :3306 and :33060 are one server).
                             ForEach(PortsPage.byProcess(page.services), id: \.first!.proc.key) { group in
                                 let s = group[0]
@@ -73,22 +89,22 @@ struct PortsScreen: View {
                                     .background(Color.primary.opacity(0.06), in: Capsule())
                                 }.buttonStyle(.plain).help("\(s.stats) · open Services")
                             }
-                            Spacer(minLength: 0)
-                        }.card()
+                        }.frame(maxWidth: .infinity, alignment: .leading).padding(Metrics.cardPadding)
                     }
                 }
                 if Module.docker.isOn { ContainersBlock(model: model, store: docker, domains: domains) }
                 if Module.herd.isOn { SitesBlock(model: model) }
                 if let r = model.registry { RegistryBlock(model: model, registry: r, live: live, checks: model.checks) }
                 if !page.apps.isEmpty {
-                    Block(title: "Other apps", count: page.apps.count) {
+                    SectionCard("Other apps", detail: "\(page.apps.count)") {
                         VStack(spacing: 0) {
                             ForEach(page.apps) { a in
-                                AppPortsRow(app: a, model: model)
-                                if a.id != page.apps.last?.id { Divider() }
+                                AppPortsRow(app: a, model: model).padding(.horizontal, Metrics.cardPadding).padding(.vertical, Metrics.rowPadding - 4)
+                                if a.id != page.apps.last?.id { RowDivider() }
                             }
-                        }.card()
+                        }
                     }
+                }
                 }
             }
         }
@@ -97,7 +113,7 @@ struct PortsScreen: View {
     static let portKinds: Set<Insight.Kind> = [.conflict, .exposed, .unregistered, .wrongPort, .tunnel, .duplicate]
 
     private func cards(_ list: [Server], _ d: Digest) -> some View {
-        FillGrid(count: list.count, minimum: 240, maximum: 520) {
+        FillGrid(count: list.count, minimum: 280, maximum: 520) {
             ForEach(list) { s in
                 ServerCard(server: s, model: model, container: docker.container(s), tunnel: d.tunnels.first { $0.port == s.port }, domains: domains.on(s.port)).equatable()
             }
@@ -110,16 +126,12 @@ struct PortsScreen: View {
         let open = all.filter(\.exposed).count, tunnels = d.tunnels.count
         let problems = d.insights.filter { Self.portKinds.contains($0.kind) && $0.kind != .exposed && $0.kind != .tunnel }.count
         let named = Set(all.flatMap { domains.on($0.port).map(\.name) }).count
+        let q = Query(model.query), running = d.servers.filter { q.matches($0.proc) } // the same search as the rest of the page
         return HStack(spacing: 0) {
-            SummaryFigure(icon: "network", title: "Listening", value: "\(all.count)", "\(page.apps.count) other \(page.apps.count == 1 ? "app" : "apps")", Theme.network)
-            SummaryFigure(icon: "server.rack", title: "Your servers", value: "\(page.dev.count)", "\(PortsPage.byProcess(page.services).count) databases and services", Theme.disk)
-            if Module.docker.isOn, docker.available == true {
-                SummaryFigure(icon: "shippingbox", title: "Containers", value: "\(docker.containers.filter(\.running).count)", "running of \(docker.containers.count)", Theme.cpu)
-            }
-            SummaryFigure(icon: "wifi", title: "Open to network", value: "\(open)", open == 0 ? "only this Mac" : "reachable on your network", open > 0 ? Tone.warning.color : Theme.cpu)
-            SummaryFigure(icon: "globe", title: "Public", value: "\(tunnels)", tunnels == 0 ? "no tunnels" : "through a tunnel", tunnels > 0 ? Tone.critical.color : Theme.cpu2)
+            SummaryFigure(icon: "server.rack", title: "Your servers", value: "\(page.dev.count)", "\(running.count - page.dev.count) services and containers", Theme.disk).filters("is:server", model: model, what: "your servers")
+            SummaryFigure(icon: "network", title: "Listening", value: "\(all.count)", named > 0 ? "ports · \(named) with a domain" : "ports", Theme.network).filters("", model: model, what: "ports")
+            SummaryFigure(icon: "wifi", title: "Reachable", value: "\(open + tunnels)", open + tunnels == 0 ? "only from this Mac" : tunnels > 0 ? "\(tunnels) public, \(open) on your network" : "on your network", open + tunnels > 0 ? Tone.warning.color : Theme.cpu).filters("is:exposed", model: model, what: "ports others can reach")
             SummaryFigure(icon: "exclamationmark.triangle", title: "Problems", value: "\(problems)", problems == 0 ? "no conflicts" : "conflicts or wrong ports", problems > 0 ? Tone.critical.color : Tone.good.color)
-            SummaryFigure(icon: "link", title: "Local domains", value: "\(named)", "pointing at these ports", Theme.memory)
         }
         .card()
     }
@@ -174,21 +186,22 @@ struct ContainersBlock: View {
         let list = ordered(store.containers.filter { q.isEmpty || $0.name.lowercased().contains(q) || $0.image.lowercased().contains(q) || ($0.compose ?? "").lowercased().contains(q) || $0.ports.contains { String($0) == q || "port:\($0)" == q } })
         Group {
             if store.available == false {
-                Block(title: "Containers") {
+                SectionCard("Containers") {
                     HStack {
                         InfoRow(tone: .neutral, symbol: "shippingbox", title: "Docker isn't running")
                         ForEach(Integrations.others.filter { ["Docker", "OrbStack"].contains($0.name) }) { a in Button("Open \(a.name)") { Integrations.launch(a) }.secondaryAction() }
-                    }.card()
+                    }.padding(Metrics.cardPadding)
                 }
             } else if !list.isEmpty {
-                Block(title: "Containers", count: list.count) {
+                SectionCard("Containers", detail: "\(list.count)") {
                     VStack(spacing: 0) {
-                        if let e = store.error { Notice(symbol: "exclamationmark.triangle", tone: .critical, title: "Docker reported a problem", text: e).padding(.bottom, 8) }
+                        if let e = store.error { Notice(symbol: "exclamationmark.triangle", tone: .critical, title: "Docker reported a problem", text: e).padding(Metrics.cardPadding) }
                         ForEach(list) { c in
                             ContainerRow(container: c, busy: store.busy.contains(c.id), model: model, domains: c.ports.flatMap { domains.on($0) }) { logs = c }
-                            if c.id != list.last?.id { Divider() }
+                                .padding(.horizontal, Metrics.cardPadding).padding(.vertical, Metrics.rowPadding - 4)
+                            if c.id != list.last?.id { RowDivider() }
                         }
-                    }.card()
+                    }
                 }
             }
         }
@@ -209,6 +222,7 @@ struct ContainerRow: View {
     let container: Container, busy: Bool, model: Model
     var domains: [LocalDomain] = []
     private var names: [String] { Array(Array(Set(domains.map(\.name))).sorted().prefix(3)) }
+    @Environment(\.windowSize) private var windowSize
     let showLogs: () -> Void
     var body: some View {
         let c = container
@@ -217,14 +231,16 @@ struct ContainerRow: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(c.name).fontWeight(.medium).lineLimit(1)
                 Text([c.compose, c.image].compactMap { $0 }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-            }.frame(width: 260, alignment: .leading)
+            }.frame(minWidth: 140, idealWidth: 260, maxWidth: 260, alignment: .leading).layoutPriority(1)
             HStack(spacing: 6) {
                 ForEach(c.ports, id: \.self) { p in Link(destination: URL(string: "http://localhost:\(p)")!) { Text(verbatim: ":\(p)").font(.system(.callout, design: .monospaced)) } }
                 // Local names that reach it (from Caddy or Traefik labels, the hosts file…).
                 ForEach(names, id: \.self) { n in DomainLink(name: n, domains: domains) }
             }
             Spacer(minLength: 8)
-            Text(c.status).font(.caption).foregroundStyle(.secondary).lineLimit(1).frame(width: 140, alignment: .leading)
+            if windowSize.width == 0 || windowSize.width >= 1100 {
+                Text(c.status).font(.caption).foregroundStyle(.secondary).lineLimit(1).frame(width: 140, alignment: .leading)
+            }
             Text(c.running ? "\(Format.cpu(c.cpu)) · \(Format.memory(c.memory))" : "").font(.caption).monospacedDigit().foregroundStyle(.secondary).frame(width: 110, alignment: .trailing)
             HStack(spacing: 10) {
                 if busy { ProgressView().controlSize(.small) }
@@ -315,7 +331,7 @@ struct RegistryBlock: View {
         VStack(alignment: .leading, spacing: Metrics.inner) {
             HStack {
                 Heading(title: "Port registry", count: entries.count)
-                Text("\(up) in use · \(Demo.on ? "~/dev/PORTS.md" : (Model.registryPath as NSString).abbreviatingWithTildeInPath)").font(.caption).foregroundStyle(.secondary)
+                Text("\(up) in use · \(Demo.on ? "~/dev/PORTS.md" : model.registryFromStacks ? "kept by Devtop from your projects" : (Model.registryPath as NSString).abbreviatingWithTildeInPath)").font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 Toggle("Show all registered ports", isOn: $showAll).toggleStyle(.switch)
                 Button("Check Running") { checks.run(entries.filter { byPort[$0.port] != nil && !DevServer.isService(byPort[$0.port]!) }.map { "port:\($0.port)" }) }

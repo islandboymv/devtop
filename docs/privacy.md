@@ -24,13 +24,46 @@ All under `~/Library/Application Support/Devtop` and `~/Library/Logs/Devtop`, re
 - `agents.json`: coding-agent session timelines (process names and ports, never conversations). Kept 7 days.
 - `stacks.json`, `running.json`: your saved stacks and what Devtop started.
 - Logs of stack parts you start.
+- `Domains/`: your local domains (`routes.json`), their settings, and Devtop's certificate authority and certificates (`Certificates/`, private keys readable only by you). devtopd's log is `~/Library/Logs/Devtop/devtopd.log`. Requests through your domains are kept in memory only (the last 1,000), for Domains › Activity.
 - `widget.json` and `widget-icons/`: the small summary the desktop widgets show (CPU, memory, disk and network figures; your running servers, projects, coding agents and alerts by name and port; framework logos). Rewritten every few seconds while Devtop runs. The widgets can only read this folder; they have no network access.
+
+### What local domains change outside that folder
+
+Only when you set them up, and all removed by Domains › Setup › Remove Local Domains:
+- `~/Library/LaunchAgents/io.github.islandboymv.devtop.domains.plist` (devtopd, as you);
+- the network helper: `/Library/LaunchDaemons/io.github.islandboymv.devtop.helper.plist`, its program in `/Library/PrivilegedHelperTools`, its state in `/Library/Application Support/Devtop` and its log in `/Library/Logs/Devtop`;
+- one file in `/etc/resolver` per domain (each starts with `# Added by Devtop`), a loopback alias (127.77.0.1) and pf rules in their own anchor;
+- Devtop's certificate authority in your login keychain, trusted for your user.
+
+### Connecting coding agents
+
+Only when you click **Connect** on Agents, Devtop adds a `devtop` entry to that app's own list of MCP servers: `~/.claude.json` (through `claude mcp add`), `~/.codex/config.toml`, `~/.cursor/mcp.json`, `~/.gemini/settings.json`, `~/.codeium/windsurf/mcp_config.json` or VS Code's `mcp.json`. Everything else in the file stays as it was, and the file as it was before Devtop first changed it is kept beside it as `<file>.before-devtop`. **Disconnect** takes the entry out again. The connected app runs `devtop mcp` on this Mac; what it reads through it goes to that app, and from there to whichever service the app uses, not to Devtop.
+
+### Fix with Agent
+
+Only when you click **Start Fix**, Devtop runs the agent you chose (Claude Code, Codex, Gemini CLI or OpenCode) in the project folder with the problem and its log. What the agent reads goes to the service it uses, as when you run it yourself. Before and after, Devtop saves the project's files as hidden git objects under `refs/devtop/fixes/` (never pushed, your branch and staging untouched) and keeps copies of its `.env` files in `fixes.json` in Devtop's folder, readable only by you, so Undo can put them back. Diffs on screen mask `.env` values. Forget removes a fix's record.
+
+### Scheduled tasks, dumps, Xdebug and SSH
+
+Scheduled tasks run the commands you set, only while Devtop is open; their output goes to Devtop's log folder. Catching dumps runs a small PHP listener on 127.0.0.1:8139 while Devtop is open; dumps are kept in memory only, never written to disk. For PHP that Devtop starts, it adds environment variables (and a folder of one-line ini files in Devtop's folder) to send dumps there or load Xdebug; your project, php.ini and Herd's settings are not changed. Installing Xdebug for Homebrew's PHP runs Homebrew's `pecl`, which downloads Xdebug from pecl.php.net, only when you confirm it. The SSH screen reads `~/.ssh/config`, the files it includes, and the `.pub` files in `~/.ssh`. It never reads private keys. To see whether a server answers, it opens a connection to its SSH port and closes it without logging in.
+
+### Database servers
+
+Servers you make on Services keep their data in `Databases` in Devtop's folder, with a LaunchAgent that runs them as you (in `~/Library/LaunchAgents` only while one is set to start at login). They listen on 127.0.0.1 only. Making one may run `brew install`, which downloads from Homebrew. Deleting one moves its folder, data included, to the Trash.
+
+### Settings backups
+
+A backup file holds your stacks (with their commands and any environment variables you gave a part), local domains, scheduled tasks and preferences. It doesn't hold logs, history, mail, dumps, fixes, certificates or keys. Keep it as you would your project settings. Before a restore, a copy of your current settings goes to `Backups` in Devtop's folder.
 
 ## Network access
 
+devtopd listens only on 127.0.0.1 (and Devtop's own loopback address): your domains are not reachable from your network. It passes on DNS questions for names it doesn't own to the DNS servers macOS already uses, and connects to the targets you set for your domains.
+
 Devtop makes network requests only:
-- to a **local** server when you click Check, or choose to watch its response time,
+- to a **local** server (127.0.0.1) when you click Check, choose to watch its response time, or every 15 seconds while a project Devtop started is running (its health check),
 - to the local Docker socket,
 - while a tunnel (ngrok or cloudflared) is running, to that tunnel's own API on `127.0.0.1`, to read its public address. Nothing leaves your Mac,
 - for reverse DNS on the Network screen, to show host names,
+- while SSH is open, to each server in your SSH config on its SSH port, to see whether it answers (no login),
+- when you click **Share** on a part: Devtop runs Cloudflare's `cloudflared` quick tunnel, which connects to Cloudflare and gives that one server a temporary public address until you stop it or quit Devtop. Anyone with the address can reach the server meanwhile. Nothing is shared until you click,
 - once a day, to fetch the update feed (`appcast.xml`) from the project website. Sparkle sends no personal data or system profile; you can turn checks off in Settings › General.

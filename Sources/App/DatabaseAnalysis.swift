@@ -39,7 +39,8 @@ enum DatabaseAnalysis {
             guard !who.isEmpty else { continue }
             let tools = Set(group.map(\.source.rawValue)).sorted()
             out.append(Note(tone: .warning, icon: "exclamationmark.triangle",
-                            text: "\(list(who)) \(who.count == 1 ? "uses" : "use") \(s.type) on :\(s.port), which is stopped\(tools.count > 1 ? " (\(list(tools)) each have one)" : "")"))
+                            text: "\(who.count > 3 ? "\(who.count) projects" : list(who)) \(who.count == 1 ? "uses" : "use") \(s.type) on :\(s.port), which is stopped\(tools.count > 1 ? " (\(list(tools)) each have one)" : "")",
+                            detail: who.count > 3 ? list(who) : nil))
         }
 
         // A project points at a port where no server of that kind is set up.

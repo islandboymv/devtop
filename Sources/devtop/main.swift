@@ -5,15 +5,24 @@ let usage = """
 devtop                        busiest processes
 devtop ports [--json]         listening TCP ports
 devtop who <port>             what is listening on a port
+devtop status                 your projects: what is running, ports and links
+devtop start [project] [part] start a project's stack (default: the project you're in)
+devtop stop [project] [part]  stop it again
+devtop open [project]         open it in the browser (its local domain when it has one)
+devtop logs [project] [-f]    its output, every part together; -f keeps following
 devtop stop <port> [--yes]    stop whatever is listening on a port (SIGTERM; asks first)
 devtop free [from]            next free port, skipping ports in the registry
 devtop projects [--json]      usage by project
 devtop agents [--json]        running coding agents
 devtop docker [--json]        containers
 devtop check                  port registry conflicts (exit code 1 if any)
+devtop domains …              local domains with HTTPS (devtop domains help)
 devtop net | bench            diagnostics
+devtop mcp                    serve Devtop's tools to coding agents and assistant apps (MCP over stdio)
 """
 let args = Array(CommandLine.arguments.dropFirst()), json = args.contains("--json")
+// DEVTOP_SUPPORT points the project commands at another Devtop folder (tests).
+if let d = ProcessInfo.processInfo.environment["DEVTOP_SUPPORT"] { StackFile.path = d + "/stacks.json"; StackRunner.logs = d + "/logs" }
 let s = Sampler()
 func twice() -> Snapshot { _ = s.sample(); usleep(700_000); return s.sample() }
 func out(_ rows: [[String: Any]]) {
@@ -37,6 +46,12 @@ case "who":
     let n = port(), f = s.sample().procs.filter { $0.listeners.contains { $0.port == n } }
     if f.isEmpty { fail("Nothing of yours is listening on \(n).") }
     for p in f { print("\(p.label) (PID \(p.pid))\n  project  \(p.project ?? "-")\n  folder   \(p.cwd)\n  command  \(p.command)") }
+case "status": projectStatus()
+case "start", "up": projectCommand("start")
+case "stop" where args.count < 2 || UInt16(args[1]) == nil: projectCommand("stop")
+case "down": projectCommand("stop")
+case "open": openProject()
+case "logs": projectLogs()
 case "stop":
     let n = port(), f = s.sample().procs.filter { $0.listeners.contains { $0.port == n } }
     if f.isEmpty { fail("Nothing of yours is listening on \(n).") }
@@ -85,6 +100,12 @@ case nil:
     let x = twice()
     print(String(format: "CPU %.1f%%  memory %.1f/%.0f GB", x.system.cpu, Double(x.system.memoryUsed) / 1_073_741_824, Double(x.system.memoryTotal) / 1_073_741_824))
     for p in x.procs.sorted(by: { ($0.cpu ?? -1) > ($1.cpu ?? -1) }).prefix(20) { print("\(p.pid)\t\(String(format: "%.1f", p.cpu ?? 0))%\t\(mb(p.memory ?? 0))\t\(p.label)\t\(p.project ?? "-")") }
+case "domains", "domain": domainsCommand(Array(args.dropFirst()))
+case "mcp":
+    // Devtop.app/Contents/Helpers/devtop: the version is in Contents/Info.plist.
+    let plist = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Info.plist")
+    let version = (NSDictionary(contentsOf: plist)?["CFBundleShortVersionString"] as? String) ?? "dev"
+    MCPServer(version: version, instructions: DevtopTools.instructions, tools: DevtopTools.all()).run()
 case "help", "--help", "-h": print(usage)
 default: fail(usage, 2)
 }

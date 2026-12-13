@@ -13,6 +13,8 @@ BUILD="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
 swift build -c release $ARCH --product DevtopApp
 swift build -c release $ARCH --product devtop
 swift build -c release $ARCH --product DevtopWidgets
+swift build -c release $ARCH --product devtopd
+swift build -c release $ARCH --product devtop-helper
 BIN="$(swift build -c release $ARCH --show-bin-path)"
 APP="dist/Devtop.app"
 rm -rf "$APP"
@@ -20,6 +22,8 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Helpers" "$APP/Contents/Resources"
 cp Resources/App.icns "$APP/Contents/Resources/"
 cp LICENSE THIRD_PARTY_NOTICES.md Resources/Credits.html "$APP/Contents/Resources/"
 cp "$BIN/devtop" "$APP/Contents/Helpers/devtop"
+# Local domains: devtopd (a LaunchAgent, runs as the user) and the small root helper the app installs when asked.
+cp "$BIN/devtopd" "$BIN/devtop-helper" "$APP/Contents/Helpers/"
 cp "$BIN/DevtopApp" "$APP/Contents/MacOS/Devtop"
 # Sparkle (software updates). Keeps its own signature from the Sparkle project.
 ditto "$BIN/Sparkle.framework" "$APP/Contents/Frameworks/Sparkle.framework"
@@ -43,7 +47,7 @@ cat > "$X/Contents/Info.plist" <<P
 <key>NSExtension</key><dict><key>NSExtensionPointIdentifier</key><string>com.apple.widgetkit-extension</string></dict>
 </dict></plist>
 P
-scripts/stamp-sdk.sh "$APP/Contents/MacOS/Devtop" "$APP/Contents/Helpers/devtop" "$X/Contents/MacOS/DevtopWidgets"
+scripts/stamp-sdk.sh "$APP/Contents/MacOS/Devtop" "$APP/Contents/Helpers/devtop" "$APP/Contents/Helpers/devtopd" "$APP/Contents/Helpers/devtop-helper" "$X/Contents/MacOS/DevtopWidgets"
 cat > "$APP/Contents/Info.plist" <<P
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -69,7 +73,7 @@ cat > "$APP/Contents/Info.plist" <<P
 P
 ID="${SIGN_IDENTITY:--}"
 if [ "$ID" = "-" ]; then
-  codesign --force --sign - "$APP/Contents/Helpers/devtop"
+  for h in devtop devtopd devtop-helper; do codesign --force --sign - --identifier "io.github.islandboymv.$h" "$APP/Contents/Helpers/$h"; done
   codesign --force --sign - --entitlements Resources/Widgets.entitlements "$X"
   codesign --force --sign - "$APP"
 else
@@ -81,7 +85,7 @@ else
   $SIGN "$ID" "$SP/Autoupdate"
   $SIGN "$ID" "$SP/Updater.app"
   $SIGN "$ID" "$APP/Contents/Frameworks/Sparkle.framework"
-  $SIGN "$ID" "$APP/Contents/Helpers/devtop"
+  for h in devtop devtopd devtop-helper; do $SIGN "$ID" --identifier "io.github.islandboymv.$h" "$APP/Contents/Helpers/$h"; done
   $SIGN "$ID" --entitlements Resources/Widgets.entitlements "$X"
   $SIGN "$ID" "$APP"
   codesign --verify --deep --strict "$APP"

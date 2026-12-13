@@ -65,6 +65,19 @@ final class TunnelTests: XCTestCase {
         XCTAssertEqual(Tunnels.find([agent], known: [agent.key: found]), found)
     }
 
+    func testHostHeaderNamesTheSite() throws {
+        let agent = proc("ngrok http 8180 --log stdout --url https://acre.ngrok-free.dev --host-header api.portal.test", ports: [4040])
+        XCTAssertEqual(Tunnels.find([agent]).first?.host, "api.portal.test")
+        // What the API reports keeps the host from the command line.
+        let reported = Tunnels.find([agent], known: [agent.key: [Tunnel(kind: .ngrok, key: agent.key, port: 8180, url: "https://acre.ngrok-free.dev")]])
+        XCTAssertEqual(reported.first?.host, "api.portal.test")
+        XCTAssertNil(one("ngrok http 4000 --host-header=rewrite")?.host, "rewrite names no site")
+        XCTAssertEqual(one("cloudflared tunnel --url http://127.0.0.1:8180 --http-host-header shop.test")?.host, "shop.test")
+        let i = try XCTUnwrap(Insights.find([agent], tunnels: reported).first { $0.kind == .tunnel })
+        XCTAssertEqual(i.title, "api.portal.test is public at https://acre.ngrok-free.dev")
+        XCTAssertTrue(i.text.contains("sends api.portal.test only"), i.text)
+    }
+
     func testInsight() throws {
         let web = proc("node /Users/me/shop/node_modules/.bin/next dev", ports: [4000], root: "/Users/me/shop")
         let agent = proc("ngrok http 4000", ports: [4040])

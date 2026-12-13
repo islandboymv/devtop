@@ -34,6 +34,51 @@ struct AppLink: Identifiable, Equatable { let name: String, bundle: String; var 
         }
         NSWorkspace.shared.open([target], withApplicationAt: u, configuration: NSWorkspace.OpenConfiguration(), completionHandler: nil)
     }
+    /// Runs a command in a new window of the chosen terminal: a small .command script, which Terminal, iTerm and Warp
+    /// run when they open it. Other terminals can't, so Terminal runs it for them.
+    static func run(_ command: String, in app: AppLink?, name: String = "devtop") {
+        let dir = Paths.support + "/run"
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let file = dir + "/\(name.replacingOccurrences(of: "[^A-Za-z0-9_.-]", with: "-", options: .regularExpression)).command"
+        FileManager.default.createFile(atPath: file, contents: Data("#!/bin/zsh -l\nclear\n\(command)\n".utf8), attributes: [.posixPermissions: 0o700])
+        let runs = ["com.apple.Terminal", "com.googlecode.iterm2", "dev.warp.Warp-Stable"]
+        let bundle = app.map(\.bundle).flatMap { runs.contains($0) ? $0 : nil } ?? "com.apple.Terminal"
+        guard let u = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) else { return }
+        NSWorkspace.shared.open([URL(fileURLWithPath: file)], withApplicationAt: u, configuration: NSWorkspace.OpenConfiguration(), completionHandler: nil)
+    }
+    /// Opens a file at a line in the chosen editor, using each editor's own link format; others just open the file.
+    static func openFile(_ path: String, line: Int, column: Int? = nil) {
+        guard FileManager.default.fileExists(atPath: path) else { return }
+        let enc = path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? path
+        let q = path.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? path
+        let col = column ?? 1
+        let link: String? = switch editor?.bundle {
+        case "com.microsoft.VSCode": "vscode://file\(enc):\(line):\(col)"
+        case "com.todesktop.230313mzl4w4u92": "cursor://file\(enc):\(line):\(col)"
+        case "com.exafunction.windsurf": "windsurf://file\(enc):\(line):\(col)"
+        case "dev.zed.Zed": "zed://file\(enc):\(line):\(col)"
+        case "com.sublimetext.4": "subl://open?url=file://\(q)&line=\(line)&column=\(col)"
+        case "com.panic.Nova": "nova://open?path=\(q)&line=\(line)"
+        case let b? where b.hasPrefix("com.jetbrains.") || b == "com.google.android.studio": "jetbrains://\(jetbrainsTool(b))/navigate/reference?path=\(q):\(line - 1)"
+        default: nil
+        }
+        if let link, let u = URL(string: link), NSWorkspace.shared.urlForApplication(toOpen: u) != nil { NSWorkspace.shared.open(u); return }
+        if editor?.bundle == "com.apple.dt.Xcode" {
+            let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/xed"); p.arguments = ["--line", String(line), path]
+            if (try? p.run()) != nil { return }
+        }
+        open(path, in: editor)
+    }
+    private static func jetbrainsTool(_ bundle: String) -> String {
+        switch bundle {
+        case "com.jetbrains.PhpStorm": "php-storm"
+        case "com.jetbrains.WebStorm": "web-storm"
+        case "com.jetbrains.pycharm": "pycharm"
+        case "com.jetbrains.goland": "goland"
+        case "com.google.android.studio": "studio"
+        default: "idea"
+        }
+    }
     static func launch(_ app: AppLink) {
         guard let u = NSWorkspace.shared.urlForApplication(withBundleIdentifier: app.bundle) else { return }
         NSWorkspace.shared.openApplication(at: u, configuration: NSWorkspace.OpenConfiguration(), completionHandler: nil)
@@ -61,6 +106,7 @@ struct AppLink: Identifiable, Equatable { let name: String, bundle: String; var 
     }
 
     static func lanAddress() -> String? {
+        if Demo.on { return "192.168.1.24" } // demo media never shows this Mac's real address
         var list: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&list) == 0 else { return nil }
         defer { freeifaddrs(list) }

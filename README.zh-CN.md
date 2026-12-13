@@ -38,7 +38,7 @@
 
 **运行中（Running）**
 - **服务器（Servers）**：所有正在监听的端口及其归属，局域网能否访问，以及公开的隧道（ngrok、cloudflared、Expose、localtunnel）。Docker 容器、Laravel Herd 站点和你的 `PORTS.md` [端口登记表](docs/port-registry.md)也在这里。
-- **服务（Services）**：来自 DBngin、Homebrew 或手动启动的数据库服务、数据大小以及哪些项目在用它们；还有其他 `brew services` 服务，可启动、停止、重启和查看日志。
+- **服务（Services）**：新建任意版本的 PostgreSQL、MySQL、MariaDB 或 Redis 服务，各用自己的端口并行运行；来自 DBngin、Homebrew 或手动启动的数据库服务、数据大小以及哪些项目在用它们；还有其他 `brew services` 服务，可启动、停止、重启和查看日志。
 
 **这台 Mac（This Mac）**
 - **网络（Network）**：每个进程的流量，你的项目和编程代理排在前面，以及各自连接的主机。
@@ -49,6 +49,8 @@
 **诊断（Diagnose，⇧⌘D）**用大白话解释你的 Mac 为什么变慢。**命令面板**（⌘K，或在任何地方按 **⌃⌥Space**）什么都能找：输入 `3000` 就能看到 3000 端口上是什么。
 
 **模块。**概览、项目、服务器、进程和诊断始终开启。其余都是模块：技术栈、编程代理、Git 状态、端口登记表、Docker、Laravel Herd、数据库、Homebrew 服务、本地模型服务（Ollama）、网络、历史、存储和提醒。关闭的模块没有界面，也**不做任何后台工作**。首次启动时选择，之后可在 **Settings › Modules** 里修改。详见 [docs/modules.md](docs/modules.md)（英文）。
+
+**本地域名**：为项目提供真实地址，例如用 `https://shop.test` 代替 `localhost:4000`，HTTPS 证书受 Safari 和 Chrome 信任。支持通配符、按路径转发、WebSocket 和实时请求记录，可与 Herd、Valet 和 Caddy 共存。基于 Aseel Shareef 的 [LocalDock](https://github.com/aseelsharyf/localdock)。详见 [docs/local-domains.md](docs/local-domains.md)。
 
 **桌面小组件**：把服务器、项目、编程代理、CPU 和内存，以及值得留意的情况放到桌面上，提供各种尺寸；点一下即可在 Devtop 中打开对应页面。
 
@@ -97,7 +99,7 @@ Devtop 目前还没有经过 Apple 公证，所以第一次打开时 macOS 会�
 
 ### 从源码构建
 
-需要 Xcode 16 或更新版本（macOS 26 及以上会显示 Liquid Glass 设计）。
+需要 Xcode 16 或更新版本。
 
 ```sh
 git clone https://github.com/islandboymv/devtop.git

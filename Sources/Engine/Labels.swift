@@ -24,9 +24,27 @@ struct ProjectFinder {
             if manifest == nil, Self.manifests.contains(where: { Self.exists(d + "/" + $0) }) { manifest = d }
             d = (d as NSString).deletingLastPathComponent
         }
-        let r = found ?? manifest
+        let r = found ?? manifest.map { Self.workspace(of: $0, home: home) ?? $0 }
         cache[dir] = .some(r)
         return r
+    }
+
+    /// Files that say a folder holds one project made of several apps.
+    static let workspaceMarkers = ["pnpm-workspace.yaml", "turbo.json", "nx.json", "lerna.json", "compose.yaml", "compose.yml", "docker-compose.yml",
+                                   "docker-compose.yaml", ".dockerignore", "Makefile", "Procfile", "Procfile.dev", "deploy", "infra", ".devtop.yaml", ".env"]
+    /// An app folder with no git of its own is part of a bigger project when its parent is a small folder holding two or
+    /// more apps and something they share (a compose file, deploy/, a workspace file). A folder right inside home
+    /// (~/dev, ~/Projects) never counts: that's where projects are kept, not one project.
+    static func workspace(of app: String, home: String) -> String? {
+        let parent = (app as NSString).deletingLastPathComponent
+        guard parent.count > home.count, (parent as NSString).deletingLastPathComponent != home else { return nil }
+        let fm = FileManager.default
+        let names = ((try? fm.contentsOfDirectory(atPath: parent)) ?? []).filter { !$0.hasPrefix(".") || workspaceMarkers.contains($0) }
+        let dirs = names.filter { var d: ObjCBool = false; return fm.fileExists(atPath: parent + "/" + $0, isDirectory: &d) && d.boolValue && !$0.hasPrefix(".") }
+        guard dirs.count <= 8 else { return nil }
+        let apps = dirs.filter { d in manifests.contains { exists(parent + "/" + d + "/" + $0) } }
+        guard apps.count >= 2, workspaceMarkers.contains(where: { exists(parent + "/" + $0) }) else { return nil }
+        return parent
     }
 
     private static func exists(_ p: String) -> Bool { var s = stat(); return lstat(p, &s) == 0 }

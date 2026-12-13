@@ -12,6 +12,7 @@ struct AMPApp: App {
     @AppStorage("menuBar") private var menuBar = true
     @AppStorage("interval") private var interval = 2.0
     @AppStorage("appearance") private var appearance = "system"
+    @AppStorage("compactLayout") private var compact = false
     @NSApplicationDelegateAdaptor(Delegate.self) var delegate
     var body: some Scene {
         Window("Devtop", id: "main") { RootView(model: delegate.model) }
@@ -20,7 +21,8 @@ struct AMPApp: App {
             .commands { UpdateCommands() }
             .commands { CommandGroup(after: .sidebar) { Toggle("Show in Menu Bar", isOn: $menuBar)
                 Picker("Refresh Every", selection: $interval) { Text("1 Second").tag(1.0); Text("2 Seconds").tag(2.0); Text("5 Seconds").tag(5.0) }
-                Picker("Appearance", selection: $appearance) { ForEach(Appearance.options, id: \.self) { Text(Appearance.title($0)).tag($0) } } } }
+                Picker("Appearance", selection: $appearance) { ForEach(Appearance.options, id: \.self) { Text(Appearance.title($0)).tag($0) } }
+                Toggle("Compact", isOn: $compact).keyboardShortcut("0", modifiers: [.command, .option]) } }
             .onChange(of: interval) { delegate.model.schedule() }
             .onChange(of: appearance) { Appearance.apply() }
             .onChange(of: menuBar) { delegate.status.refresh() }
@@ -38,11 +40,63 @@ struct AMPApp: App {
         Self.current = self
         NSApp.setActivationPolicy(.regular)
         FullScreenToolbar.keepClear()
-        if UserDefaults.standard.bool(forKey: "alwaysVisible") { model.alwaysVisible = true } // for measuring with the display off
+        Notifier.setUp()
+        if UserDefaults.standard.bool(forKey: "alwaysVisible") { model.alwaysVisible = true; model.setVisible(true) } // for measuring with the display off
         status.refresh()
         hotKey.refresh()
         _ = Updates.shared
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [model] in Tour.run(model) }
+        // Demo only: `-demoLogs shop-api` opens that sample project's logs, for screenshots.
+        // Demo only: `-demoSnap /path/shot.png` draws the main window (or its open sheet) into a file after a few seconds, wherever the window is.
+        // Demo only: `-demoWindow 1600x1000` sizes the main window; `-demoOpen settings-general` opens a window or sheet
+        // the way the tour does, and `-demoSnapSmallest YES` draws the smallest window (Settings) instead of the main one.
+        if Demo.on, let size = UserDefaults.standard.string(forKey: "demoWindow")?.split(separator: "x").compactMap({ Double($0) }), size.count == 2 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                if let w = NSApp.windows.filter({ $0.isVisible && $0.frame.width > 600 }).max(by: { $0.frame.width < $1.frame.width }), let v = (w.screen ?? NSScreen.main)?.visibleFrame {
+                    w.setFrame(NSRect(x: v.minX + 20, y: v.maxY - size[1] - 20, width: size[0], height: size[1]), display: true)
+                }
+            }
+        }
+        // Demo only: `-demoURL devtop://project?root=…&tab=Dumps` follows a link the way the widgets and CLI do.
+        if Demo.on, let u = UserDefaults.standard.string(forKey: "demoURL").flatMap(URL.init(string:)) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [model] in model.open(u) }
+        }
+        if Demo.on, let o = UserDefaults.standard.string(forKey: "demoOpen") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { NotificationCenter.default.post(name: Tour.open, object: o) }
+        }
+        // DEVTOP_CHECK=1 allows the same captures and jumps on real data, to check the app against real projects.
+        let check = Demo.on || ProcessInfo.processInfo.environment["DEVTOP_CHECK"] == "1"
+        if check, let path = UserDefaults.standard.string(forKey: "demoSnap") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + (UserDefaults.standard.double(forKey: "demoSnapDelay").nonZero ?? 6)) {
+                let visible = NSApp.windows.filter({ $0.isVisible && $0.frame.height > 400 })
+                let smallest = UserDefaults.standard.bool(forKey: "demoSnapSmallest")
+                if let main = smallest ? visible.min(by: { $0.frame.width < $1.frame.width }) : visible.max(by: { $0.frame.width < $1.frame.width }), case let w = main.attachedSheet ?? main, let v = w.contentView?.superview ?? w.contentView,
+                   let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) {
+                    v.cacheDisplay(in: v.bounds, to: rep)
+                    try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+                }
+                print("SNAP \(path)"); fflush(stdout)
+            }
+        }
+        if Demo.on, UserDefaults.standard.bool(forKey: "demoShare") { model.shares.share(4000) }
+        // Demo only: `-demoMenuSnap /path.png` draws the menu bar panel into a file.
+        if Demo.on, let path = UserDefaults.standard.string(forKey: "demoMenuSnap") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [model] in
+                let view = MenuPanel(model: model, live: model.live, store: model.digests, openMain: {})
+                    .background(Color(nsColor: Theme.card)).environment(\.colorScheme, .dark)
+                let r = ImageRenderer(content: view); r.scale = 2
+                if let img = r.nsImage, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) {
+                    try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+                }
+            }
+        }
+        Walkthrough.run(model)
+        if check, let p = UserDefaults.standard.string(forKey: "demoProject") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [model] in model.openProject(p.hasPrefix("/") ? p : Demo.dev + "/" + p) }
+        }
+        if Demo.on, let p = UserDefaults.standard.string(forKey: "demoLogs") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [model] in model.showProjectLogs(Demo.dev + "/" + p) }
+        }
         NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.hotKey.refresh() }
         }
@@ -66,7 +120,7 @@ struct AMPApp: App {
         if let dir = ProcessInfo.processInfo.environment["DEVTOP_SNAPSHOT"] { snapshots(dir) }
         #endif
     }
-    func applicationWillTerminate(_ n: Notification) { model.shutdown() }
+    func applicationWillTerminate(_ n: Notification) { DumpStore.shared.stop(); model.shutdown() }
     func applicationShouldHandleReopen(_ a: NSApplication, hasVisibleWindows v: Bool) -> Bool { if !v { model.openMain() }; return true }
     func applicationShouldTerminateAfterLastWindowClosed(_ a: NSApplication) -> Bool { !model.menuBar.enabled }
 
@@ -163,3 +217,5 @@ struct AMPApp: App {
         NSApp.windows.first { $0.identifier?.rawValue == "main" }?.makeKeyAndOrderFront(nil)
     }
 }
+
+private extension Double { var nonZero: Double? { self == 0 ? nil : self } }

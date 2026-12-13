@@ -1,0 +1,293 @@
+import XCTest
+import Network
+@testable import Engine
+
+final class ProjectTemplateTests: XCTestCase {
+    func testPinsTheDevScript() throws {
+        let dir = NSTemporaryDirectory() + "tpl-\(UUID().uuidString)"
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        try #"{ "scripts": { "dev": "vite", "build": "vite build" } }"#.write(toFile: dir + "/package.json", atomically: true, encoding: .utf8)
+        let vite = ProjectTemplate.all.first { $0.id == "vite" }!
+        XCTAssertTrue(vite.pinPort(root: dir, port: 4021))
+        XCTAssertEqual(try String(contentsOfFile: dir + "/package.json", encoding: .utf8), #"{ "scripts": { "dev": "vite --port 4021 --strictPort", "build": "vite build" } }"#)
+    }
+    func testPreferredStarters() {
+        XCTAssertEqual(ProjectTemplate.preferred(chosen: ["rails", "next"], used: ["Laravel": 5]).map(\.id), ["next", "rails"])
+        XCTAssertEqual(ProjectTemplate.preferred(chosen: nil, used: ["Laravel": 3, "Next.js": 1, "Cobol": 9]).map(\.id), ["laravel", "next"])
+        XCTAssertEqual(ProjectTemplate.preferred(chosen: nil, used: [:]).map(\.id), ["next", "vite", "astro", "express", "laravel", "fastapi"])
+        XCTAssertEqual(ProjectTemplate.preferred(chosen: [], used: [:]).map(\.id), ["next", "vite", "astro", "express", "laravel", "fastapi"])
+        XCTAssertEqual(Set(ProjectTemplate.all.map(\.id)).count, ProjectTemplate.all.count)
+    }
+    func testToolsAreFoundLikeATerminal() {
+        XCTAssertEqual(ToolCheck.available(["ls", "devtop-no-such-tool"]), ["ls"])
+        XCTAssertTrue(Shell.userArgs("true").last!.contains("source ~/.zshrc"))
+    }
+    /// Runs every starter's real generator, as New Project does. Slow and online: DEVTOP_GENERATORS=1 swift test --filter Generators
+    func testGenerators() throws {
+        guard ProcessInfo.processInfo.environment["DEVTOP_GENERATORS"] == "1" else { throw XCTSkip("set DEVTOP_GENERATORS=1") }
+        let tools = ToolCheck.available(Set(ProjectTemplate.all.flatMap(\.needs)))
+        let base = NSTemporaryDirectory() + "gen-\(UUID().uuidString.prefix(6))"
+        try FileManager.default.createDirectory(atPath: base, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: base) }
+        for t in ProjectTemplate.all where t.needs.allSatisfy(tools.contains) {
+            let p = Process(); p.executableURL = URL(fileURLWithPath: "/bin/zsh")
+            p.arguments = Shell.userArgs("cd \(Shell.quote(base)) && \(t.command("app-" + t.id))")
+            var env = ProcessInfo.processInfo.environment; env["CI"] = "1"; env["npm_config_yes"] = "true"; p.environment = env
+            p.standardInput = FileHandle.nullDevice; p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
+            try p.run(); p.waitUntilExit()
+            let root = base + "/app-" + t.id
+            XCTAssertEqual(p.terminationStatus, 0, t.name)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: root), t.name)
+            if t.pin != nil { XCTAssertTrue(t.pinPort(root: root, port: 4999), "\(t.name): dev script not pinned") }
+        }
+    }
+    func testNames() {
+        XCTAssertTrue(ProjectTemplate.validName("shop-web2"))
+        XCTAssertFalse(ProjectTemplate.validName("Shop Web"))
+        XCTAssertFalse(ProjectTemplate.validName("2shop"))
+        XCTAssertEqual(ProjectTemplate.config(name: "shop", command: "npm run dev", port: 4021, domain: "shop.test"), "name: shop\ncommand: npm run dev\nport: 4021\ndomain: shop.test\nhttps: true\n")
+    }
+}
+
+final class RuntimesTests: XCTestCase {
+    func testInstallCommandsUseTheRequestedVersion() {
+        XCTAssertTrue(Runtimes.installCommand("node", ">=22")?.contains("22") ?? false)
+        XCTAssertTrue(Runtimes.installCommand("python", "3.12.4")?.contains("3.12") ?? false)
+        XCTAssertNil(Runtimes.installCommand("cobol", "1"))
+    }
+}
+
+final class PackageAuditTests: XCTestCase {
+    func testReadsAudits() {
+        XCTAssertEqual(PackageAudit.npmSeverities(#"{"metadata":{"vulnerabilities":{"info":0,"low":1,"moderate":0,"high":2,"critical":1,"total":4}}}"#), ["low": 1, "high": 2, "critical": 1])
+        XCTAssertEqual(PackageAudit.composerSeverities(#"{"advisories":{"guzzlehttp/guzzle":[{"severity":"high"},{"severity":"medium"}]},"abandoned":[]}"#), ["high": 1, "medium": 1])
+        XCTAssertEqual(PackageAudit.jsonCount(#"{"react":{"current":"18.0.0"},"next":{"current":"14.0.0"}}"#), 2)
+        var a = PackageAudit(manager: "npm"); a.advisories = ["high": 2]; a.outdated = 3
+        XCTAssertEqual(a.summary, "2 high in npm audit · 3 outdated")
+    }
+}
+
+final class BranchSnapshotTests: XCTestCase {
+    func testReadsNotesAndBranches() throws {
+        let b = DBTools.Backup(path: "/x/shop-2026-12-08T12-15-30+05-00-branch-feature_cart.dump", database: "shop", date: Date(), bytes: 1)
+        XCTAssertEqual(DBTools.note(of: b), "branch-feature_cart")
+        XCTAssertEqual(DBTools.branchNote("feature/cart"), "branch-feature_cart")
+        XCTAssertNil(DBTools.note(of: DBTools.Backup(path: "/x/shop-2026-12-08T12-15-30+05-00.dump", database: "shop", date: Date(), bytes: 1)))
+        let dir = NSTemporaryDirectory() + "git-\(UUID().uuidString)"
+        try FileManager.default.createDirectory(atPath: dir + "/.git", withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        try "ref: refs/heads/feature/cart\n".write(toFile: dir + "/.git/HEAD", atomically: true, encoding: .utf8)
+        XCTAssertEqual(Git.branch(dir), "feature/cart")
+    }
+}
+
+final class BranchPreviewTests: XCTestCase {
+    func testNamesAndWorktrees() throws {
+        XCTAssertEqual(BranchPreview.slug("feature/Cart_v2"), "feature-cart-v2")
+        XCTAssertEqual(BranchPreview.domain("shop.test", branch: "feature/cart"), "feature-cart.shop.test")
+        XCTAssertEqual(BranchPreview.domain("*.shop.test", branch: "fix"), "fix.shop.test")
+        XCTAssertEqual(BranchPreview.folder(root: "/dev/shop", branch: "fix/login"), "/dev/shop-fix-login")
+        let p = BranchPreview.parse("worktree /dev/shop\nHEAD abc\nbranch refs/heads/main\n\nworktree /dev/shop-fix\nHEAD def\nbranch refs/heads/fix\n", main: "/dev/shop")
+        XCTAssertEqual(p, [.init(folder: "/dev/shop-fix", branch: "fix")])
+
+        // A real worktree in a throwaway repository, with the .env copied across.
+        let base = NSTemporaryDirectory() + "bp-\(UUID().uuidString.prefix(6))", root = base + "/shop"
+        try FileManager.default.createDirectory(atPath: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: base) }
+        for a in [["init", "-q", "-b", "main"], ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "x"]] { XCTAssertTrue(BranchPreview.git(root, a).ok) }
+        try "PORT=4100\n".write(toFile: root + "/.env", atomically: true, encoding: .utf8)
+        let f = try BranchPreview.create(root: root, branch: "feature/cart", create: true)
+        XCTAssertEqual(try String(contentsOfFile: f + "/.env", encoding: .utf8), "PORT=4100\n")
+        XCTAssertEqual(Git.branch(f), "feature/cart")
+        XCTAssertEqual(BranchPreview.previews(root).map(\.branch), ["feature/cart"])
+        XCTAssertEqual(BranchPreview.branches(root), ["feature/cart"])
+        try BranchPreview.remove(root: root, folder: f)
+        XCTAssertTrue(BranchPreview.previews(root).isEmpty)
+    }
+}
+
+final class StartDiagnosisTests: XCTestCase {
+    func testKnownCauses() {
+        func d(_ s: String) -> StartDiagnosis.Finding? { StartDiagnosis.diagnose(s.components(separatedBy: "\n"), root: "/nonexistent") }
+        XCTAssertEqual(d("Error: listen EADDRINUSE: address already in use :::4000")?.fix, .anotherPort)
+        XCTAssertEqual(d("No application encryption key has been specified.")?.fix, .command("php artisan key:generate"))
+        XCTAssertEqual(d("Error: connect ECONNREFUSED 127.0.0.1:6379")?.fix, .startService(6379))
+        XCTAssertEqual(d("redis.exceptions.ConnectionError: Error 61 connecting to localhost:6380. Connection refused.")?.fix, .startService(6380))
+        XCTAssertEqual(d("SQLSTATE[HY000] [1049] Unknown database 'shop'")?.fix, .createDatabase("shop"))
+        XCTAssertEqual(d("sh: next: command not found")?.fix, .command("npm install"))
+        XCTAssertEqual(d("ModuleNotFoundError: No module named 'fastapi'")?.title, "Python packages aren't installed")
+        XCTAssertNil(d("ready on http://localhost:4000"))
+        var b = RestartBackoff(), t = Date()
+        XCTAssertEqual(b.next(now: t), 2); XCTAssertEqual(b.next(now: t), 5); XCTAssertEqual(b.next(now: t), 15); XCTAssertNil(b.next(now: t))
+        XCTAssertEqual(b.next(now: t.addingTimeInterval(400)), 2)
+    }
+}
+
+final class EnvDriftTests: XCTestCase {
+    func testPlaceholdersAndDrift() {
+        let ex = "APP_NAME=Shop\nSTRIPE_KEY=your-stripe-key\nMAIL_FROM=\"hello@example.com\"\nAPI_TOKEN=<token>\n"
+        let env = "APP_NAME=Shop\nSTRIPE_KEY=your-stripe-key\nMAIL_FROM=hello@example.com\nAPI_TOKEN=abc123\n"
+        XCTAssertEqual(ProjectHealth.placeholders(env: env, example: ex), ["STRIPE_KEY"])
+        XCTAssertEqual(ProjectHealth.drift("PORT=4100\nAPP_URL=http://a.test\nQUEUE=redis\nDEBUG=true\n", "PORT=4000\nAPP_URL=http://b.test\nQUEUE=sync\nDEBUG=true\n"), ["QUEUE"])
+    }
+}
+
+final class LaravelJobsTests: XCTestCase {
+    func testParsesArtisan() {
+        let failed = """
+
+          2026-12-08 10:15:02 9f2c1d6e-58f0-4bb2-9b8a-0b7a6f2d1c11 ........ database@default App\\Jobs\\SendInvoice
+          2026-12-08 10:16:40 1a2b3c4d-0000-4bb2-9b8a-0b7a6f2d1c12 ........ redis@emails App\\Mail\\OrderShipped
+
+        """
+        let f = LaravelJobs.parseFailed(failed)
+        XCTAssertEqual(f.count, 2)
+        XCTAssertEqual(f[1].queue, "redis@emails"); XCTAssertEqual(f[0].job, "App\\Jobs\\SendInvoice")
+        let sched = """
+
+          0 * * * *  php artisan inspire .......... Next Due: 15 minutes from now
+          */5 * * * * Closure at: routes/console.php:12 ... Next Due: 2 minutes from now
+
+        """
+        let s = LaravelJobs.parseSchedule(sched)
+        XCTAssertEqual(s.map(\.command), ["inspire", "Closure at: routes/console.php:12"])
+        XCTAssertEqual(s[0].cron, "0 * * * *"); XCTAssertEqual(s[1].next, "2 minutes from now")
+        XCTAssertEqual(LaravelJobs.parseSchedule(" 0 0 * * * php artisan sanctum:prune-expired --hours=24 Next Due: 16 hours from now").first?.command, "sanctum:prune-expired --hours=24")
+    }
+}
+
+final class ProjectServiceTests: XCTestCase {
+    func testEnvAndBucket() {
+        let minio = ProjectService.all.first { $0.id == "minio" }!
+        XCTAssertEqual(ProjectService.bucket(for: "/dev/Shop_Web"), "shop-web")
+        XCTAssertEqual(ProjectService.bucket(for: "/dev/ab"), "app-ab")
+        XCTAssertTrue(minio.env(laravel: true, bucket: "shop").contains("AWS_BUCKET=shop"))
+        let redis = ProjectService.all.first { $0.id == "redis" }!
+        XCTAssertEqual(redis.env(laravel: true, bucket: "", everything: true).count, 5)
+        XCTAssertEqual(redis.env(laravel: false, bucket: "").last, "REDIS_URL=redis://127.0.0.1:6379")
+    }
+}
+
+final class TrafficStatsTests: XCTestCase {
+    func testPagesAndSlowdowns() {
+        XCTAssertEqual(TrafficStats.pattern("/orders/1042/items?x=1"), "/orders/:id/items")
+        XCTAssertEqual(TrafficStats.pattern("/u/9f2c1d6e-58f0-4bb2-9b8a-0b7a6f2d1c11"), "/u/:id")
+        XCTAssertTrue(TrafficStats.isNoise("/_next/static/chunks/main.js"))
+        XCTAssertTrue(TrafficStats.isNoise("/logo.png"))
+        XCTAssertFalse(TrafficStats.isNoise("/api/orders"))
+        let t0 = Date(timeIntervalSince1970: 1_000_000), change = t0.addingTimeInterval(100)
+        func e(_ path: String, _ ms: Int, _ at: Double, status: Int = 200) -> AccessEntry {
+            AccessEntry(time: t0.addingTimeInterval(at), domain: "shop.test", route: "r", method: "GET", path: path, status: status, millis: ms, error: nil, secure: true)
+        }
+        var list: [AccessEntry] = []
+        for i in 0..<6 { list.append(e("/orders/\(i)", 120, Double(i))); list.append(e("/orders/\(i)", 400, 200 + Double(i))) }
+        for i in 0..<6 { list.append(e("/", 30, Double(i))) }
+        list.append(e("/api/pay", 50, 5, status: 500))
+        let pages = TrafficStats.pages(list)
+        XCTAssertEqual(pages.first?.path, "/orders/:id")
+        XCTAssertEqual(pages.first(where: { $0.path == "/api/pay" })?.errors, 1)
+        let slow = TrafficStats.slowdowns(list, after: change)
+        XCTAssertEqual(slow.map(\.path), ["/orders/:id"])
+        XCTAssertEqual(slow.first?.slower?.before, 120)
+    }
+}
+
+final class LinkGateTests: XCTestCase {
+    func testPasswordAndForwarding() throws {
+        XCTAssertTrue(LinkGate.authorized(nil, password: nil))
+        XCTAssertFalse(LinkGate.authorized(nil, password: "pw"))
+        XCTAssertTrue(LinkGate.authorized("Basic " + Data("anyone:pw".utf8).base64EncodedString(), password: "pw"))
+        XCTAssertFalse(LinkGate.authorized("Basic " + Data("anyone:px".utf8).base64EncodedString(), password: "pw"))
+
+        // A tiny upstream that echoes the Host header it got.
+        let upstream = try NWListener(using: .tcp, on: .any)
+        let q = DispatchQueue(label: "t")
+        let ready = expectation(description: "up")
+        upstream.stateUpdateHandler = { if case .ready = $0 { ready.fulfill() } }
+        upstream.newConnectionHandler = { c in
+            c.start(queue: q)
+            c.receive(minimumIncompleteLength: 1, maximumLength: 65536) { d, _, _, _ in
+                let req = String(decoding: d ?? Data(), as: UTF8.self)
+                let host = req.components(separatedBy: "\r\n").first { $0.lowercased().hasPrefix("host:") } ?? ""
+                let body = host + (req.contains("Connection: close") ? " close" : "")
+                c.send(content: Data("HTTP/1.1 200 OK\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)".utf8), contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in c.cancel() })
+            }
+        }
+        upstream.start(queue: q)
+        wait(for: [ready], timeout: 5)
+        defer { upstream.cancel() }
+        let gate = LinkGate(target: upstream.port!.rawValue, hostHeader: "shop.test", password: "pw")
+        let port = try gate.start()
+        defer { gate.stop() }
+        func get(_ auth: String?) throws -> (Int, String) {
+            var r = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/")!)
+            if let auth { r.setValue("Basic " + Data("x:\(auth)".utf8).base64EncodedString(), forHTTPHeaderField: "Authorization") }
+            r.setValue("203.0.113.9", forHTTPHeaderField: "CF-Connecting-IP")
+            let done = expectation(description: "get")
+            var out = (0, "")
+            URLSession(configuration: .ephemeral).dataTask(with: r) { d, resp, _ in
+                out = ((resp as? HTTPURLResponse)?.statusCode ?? 0, String(decoding: d ?? Data(), as: UTF8.self)); done.fulfill()
+            }.resume()
+            wait(for: [done], timeout: 10)
+            return out
+        }
+        XCTAssertEqual(try get(nil).0, 401)
+        let ok = try get("pw")
+        XCTAssertEqual(ok.0, 200)
+        XCTAssertEqual(ok.1, "Host: shop.test close")
+        XCTAssertEqual(gate.counted.visitors, 1)
+        XCTAssertGreaterThanOrEqual(gate.counted.refused, 1) // URLSession may try once without the header first
+    }
+}
+
+final class PreviewDatabaseTests: XCTestCase {
+    func testRenameInEnv() throws {
+        let dir = NSTemporaryDirectory() + "env-\(UUID().uuidString.prefix(6))"
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        try "DB_DATABASE=shop\nDATABASE_URL=\"postgresql://postgres@127.0.0.1:5432/shop?schema=public\"\nOTHER=shop\n".write(toFile: dir + "/.env", atomically: true, encoding: .utf8)
+        try DBTools.renameInEnv(root: dir, from: "shop", to: "shop_feature_cart")
+        XCTAssertEqual(try String(contentsOfFile: dir + "/.env", encoding: .utf8),
+                       "DB_DATABASE=shop_feature_cart\nDATABASE_URL=\"postgresql://postgres@127.0.0.1:5432/shop_feature_cart?schema=public\"\nOTHER=shop\n")
+    }
+}
+
+final class OutdatedTests: XCTestCase {
+    func testReadsOutdated() {
+        let n = PackageAudit.npmOutdated(#"{"next":{"current":"14.2.3","wanted":"14.2.15","latest":"15.1.0"},"zod":{"current":"3.22.0","wanted":"3.23.8","latest":"3.23.8"}}"#, manager: "npm")
+        XCTAssertEqual(n.map(\.name), ["next", "zod"])
+        XCTAssertTrue(n[0].major); XCTAssertFalse(n[1].major)
+        XCTAssertEqual(n[0].command(latest: false), "npm install next@14.2.15")
+        let c = PackageAudit.composerOutdated(#"{"installed":[{"name":"laravel/framework","version":"v11.9.0","latest":"v11.31.0","latest-status":"semver-safe-update"}]}"#)
+        XCTAssertEqual(c.first?.command(latest: false), "composer update laravel/framework --with-dependencies")
+    }
+}
+
+final class WeekTimeTests: XCTestCase {
+    func testDays() throws {
+        let path = NSTemporaryDirectory() + "h-\(UUID().uuidString).db"
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        let h = try XCTUnwrap(History(path: path))
+        let monday = Calendar.current.startOfDay(for: Date().addingTimeInterval(-4 * 86400)) // history keeps 30 days
+        for m in 0..<90 { h.add(["/dev/shop": (m < 30 ? 20 : 1, 1e8)], at: monday.addingTimeInterval(9 * 3600 + Double(m) * 60)) }
+        for m in 0..<45 { h.add(["/dev/shop": (2, 1e8)], at: monday.addingTimeInterval(86400 + 10 * 3600 + Double(m) * 60)) }
+        h.flush()
+        let d = try XCTUnwrap(h.days(since: monday, days: 7)["/dev/shop"])
+        XCTAssertEqual(d[0], History.Day(running: 90, busy: 30))
+        XCTAssertEqual(d[1].running, 45)
+        XCTAssertEqual(d[2].running, 0)
+    }
+}
+
+final class PhoneTrustTests: XCTestCase {
+    func testProfileHoldsTheCertificate() throws {
+        let der = Data([0x30, 0x82, 0x01, 0x0a])
+        let pem = "-----BEGIN CERTIFICATE-----\n" + der.base64EncodedString() + "\n-----END CERTIFICATE-----\n"
+        XCTAssertEqual(PhoneTrust.der(pem), der)
+        let plist = try PropertyListSerialization.propertyList(from: PhoneTrust.profile(der: der), format: nil) as? [String: Any]
+        let content = try XCTUnwrap((plist?["PayloadContent"] as? [[String: Any]])?.first)
+        XCTAssertEqual(content["PayloadType"] as? String, "com.apple.security.root")
+        XCTAssertEqual(content["PayloadContent"] as? Data, der)
+    }
+}

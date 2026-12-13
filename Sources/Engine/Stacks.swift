@@ -7,30 +7,128 @@ public struct StackPart: Codable, Hashable, Sendable, Identifiable {
     public var folder: String   // relative to the project root; "" is the root
     public var command: String
     public var port: UInt16?    // checked before starting; nil = not checked
+    /// Extra environment variables for this command only.
+    public var env: [String: String]?
+    /// The path checked to see that it answers, such as "/up"; nil checks "/".
+    public var health: String?
     public var id: String { name }
-    public init(name: String, folder: String = "", command: String, port: UInt16? = nil) {
-        self.name = name; self.folder = folder; self.command = command; self.port = port
+    public init(name: String, folder: String = "", command: String, port: UInt16? = nil, env: [String: String]? = nil) {
+        self.name = name; self.folder = folder; self.command = command; self.port = port; self.env = env?.isEmpty == true ? nil : env
+    }
+}
+
+extension StackPart {
+    /// The same part on another port: the old port number is replaced wherever the command names it (`-p 4000`,
+    /// `--port=4000`, `:4000`, `PORT=4000`); a command that never names it gets `PORT` set instead.
+    public func moved(to new: UInt16) -> StackPart {
+        var p = self
+        guard let old = port else { p.port = new; return p }
+        let pattern = "(?<![0-9])\(old)(?![0-9])"
+        let replaced = command.replacingOccurrences(of: pattern, with: "\(new)", options: .regularExpression)
+        p.command = replaced
+        if replaced == command { var e = env ?? [:]; e["PORT"] = "\(new)"; p.env = e }
+        else if env?["PORT"] == "\(old)" { p.env?["PORT"] = "\(new)" }
+        p.port = new
+        return p
+    }
+}
+
+/// Another way to run a project, kept on its card: a staging setup, or a Kubernetes service reached with `kubectl port-forward`.
+public struct StackEnvironment: Codable, Hashable, Sendable, Identifiable {
+    public enum Kind: String, Codable, Sendable { case local, kubernetes }
+    public var name: String
+    public var kind: Kind
+    public var parts: [StackPart]
+    /// The domain the project's main part answers on while this environment is in use; nil keeps the current one.
+    public var domain: String?
+    public var https: Bool?
+    // Kubernetes: what `kubectl port-forward` reaches.
+    public var context: String?
+    public var namespace: String?
+    public var resource: String?
+    public var remotePort: UInt16?
+    public var id: String { name }
+    public init(name: String, kind: Kind = .local, parts: [StackPart], domain: String? = nil, https: Bool? = nil,
+                context: String? = nil, namespace: String? = nil, resource: String? = nil, remotePort: UInt16? = nil) {
+        self.name = name; self.kind = kind; self.parts = parts; self.domain = domain; self.https = https
+        self.context = context; self.namespace = namespace; self.resource = resource; self.remotePort = remotePort
+    }
+    /// A Kubernetes environment: one part that keeps a port-forward open on `localPort`.
+    public static func kubernetes(name: String, context: String?, namespace: String?, resource: String, localPort: UInt16, remotePort: UInt16,
+                                  domain: String?, https: Bool?) -> StackEnvironment {
+        var cmd = "kubectl"
+        if let c = context, !c.isEmpty { cmd += " --context " + Shell.quote(c) }
+        if let n = namespace, !n.isEmpty { cmd += " -n " + Shell.quote(n) }
+        cmd += " port-forward " + Shell.quote(resource) + " \(localPort):\(remotePort)"
+        return StackEnvironment(name: name, kind: .kubernetes, parts: [StackPart(name: "port-forward", command: cmd, port: localPort)], domain: domain, https: https,
+                                context: context, namespace: namespace, resource: resource, remotePort: remotePort)
     }
 }
 
 public struct Stack: Codable, Hashable, Sendable, Identifiable {
     public var root: String
     public var parts: [StackPart]
+    /// Start the stack when you log in (devtopd starts it once per boot).
+    public var autoStart: Bool?
+    /// Start a part again when it crashes, waiting longer each time and giving up after three tries in five minutes.
+    public var autoRestart: Bool?
+    /// Stop the stack after this many minutes without a request to its local domains, and start it again on the next
+    /// request. Nil keeps it running.
+    public var sleepAfter: Int?
+    /// Saved alternatives; using one swaps in its parts while the stack is stopped.
+    public var environments: [StackEnvironment]?
+    /// The environment in use, by name; nil is the stack's own setup.
+    public var environment: String?
     public var id: String { root }
     public var name: String { (root as NSString).lastPathComponent }
-    public init(root: String, parts: [StackPart]) { self.root = root; self.parts = parts }
+    public init(root: String, parts: [StackPart], autoStart: Bool? = nil, environments: [StackEnvironment]? = nil, environment: String? = nil) {
+        self.root = root; self.parts = parts; self.autoStart = autoStart; self.environments = environments; self.environment = environment
+    }
+}
+
+/// Quoting for the commands Devtop writes.
+public enum Shell {
+    /// zsh arguments that run a command with the PATH a terminal has: a login shell that also reads ~/.zshrc, where nvm,
+    /// Herd and most version managers add themselves. Not interactive, so it never waits for input.
+    public static func userArgs(_ cmd: String) -> [String] {
+        ["-l", "-c", "[[ -r ~/.zshrc ]] && source ~/.zshrc >/dev/null 2>&1 </dev/null; " + cmd]
+    }
+    public static func quote(_ s: String) -> String {
+        s.allSatisfy { $0.isLetter || $0.isNumber || "-_./:=@%+,".contains($0) } && !s.isEmpty ? s : "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
 }
 
 /// Suggests a stack from the files in a project. Nothing runs until the person saves and starts it.
 public enum StackSuggest {
-    public static func parts(root: String, registry: PortRegistry?) -> [StackPart] {
+    /// Where Devtop gives out ports when the registry has no ranges of its own: away from the framework defaults
+    /// (3000, 5173, 8000, 8080) that make projects clash, and from ports macOS uses (5000, 7000).
+    public static let webRange: ClosedRange<UInt16> = 4100...4999, apiRange: ClosedRange<UInt16> = 8100...8999
+    /// `taken` is every port already spoken for (saved stacks, the registry, what is listening). A part that would run
+    /// on a framework default gets its own free port instead, so every project can run at the same time.
+    /// `own` is what the project listens on now, when it is already running: those ports are kept rather than new ones given.
+    public static func parts(root: String, registry: PortRegistry?, taken: Set<UInt16> = [], own: [UInt16] = []) -> [StackPart] {
+        var own = own.sorted()
         let project = (root as NSString).lastPathComponent
-        var ports = registry?.ports(for: project) ?? []
-        func take(_ words: [String]) -> UInt16? {
-            let i = ports.firstIndex { e in words.contains { e.service.lowercased().contains($0) } }
-            return i.map { ports.remove(at: $0).port }
+        // The registry may name the project by its own folder or by an enclosing one (scoutsmv-portal/portal).
+        let names = [project] + (root as NSString).pathComponents.dropLast().reversed().prefix(2)
+        var ports = names.lazy.compactMap { n in registry?.ports(for: n) }.first { !$0.isEmpty } ?? []
+        var used = taken.union(registry?.entries.keys.map { $0 } ?? [])
+        func take(_ words: [String], api: Bool = false) -> UInt16? {
+            if let i = ports.firstIndex(where: { e in words.contains { e.service.lowercased().contains($0) } }) { return ports.remove(at: i).port }
+            // A running project keeps its ports: backends usually sit on the higher one (8010 beside 3012).
+            if !own.isEmpty { return api ? own.removeLast() : own.removeFirst() }
+            // A registry's general range ("Everything else: backends") before one kept for a family of projects.
+            let kinds = api ? ["back", "api"] : ["front", "web", "single-process"]
+            let fits = (registry?.ranges ?? []).filter { r in kinds.contains { r.use.lowercased().contains($0) } }
+            let range = (fits.first { r in ["everything else", "other", "general"].contains { r.use.lowercased().contains($0) } } ?? fits.first)?.ports
+                ?? (api ? apiRange : webRange)
+            guard let free = range.first(where: { !used.contains($0) && $0 != 5000 && $0 != 7000 }) else { return nil }
+            used.insert(free)
+            return free
         }
         var out: [StackPart] = []
+        // The project's own .devtop.yaml (or LocalDock's .localdock.yaml) says exactly what to run.
+        if let c = ProjectConfig.load(root), let p = c.part { return [p] }
         // Procfiles say exactly what to run.
         for f in ["Procfile.dev", "Procfile"] {
             guard let text = try? String(contentsOfFile: root + "/" + f, encoding: .utf8) else { continue }
@@ -41,27 +139,52 @@ public enum StackSuggest {
             if !out.isEmpty { return out }
         }
         let fm = FileManager.default
-        // Laravel: the app, plus Reverb when it is installed.
-        if fm.fileExists(atPath: root + "/artisan") {
-            let composer = (try? String(contentsOfFile: root + "/composer.json", encoding: .utf8)) ?? ""
-            let p = take(["octane", "laravel", "backend", "app", "api"])
-            if composer.contains("laravel/octane") { out.append(.init(name: "app", command: "php artisan octane:start --watch" + (p.map { " --port=\($0)" } ?? ""), port: p)) }
-            else { out.append(.init(name: "app", command: "php artisan serve" + (p.map { " --port=\($0)" } ?? ""), port: p)) }
-            if composer.contains("laravel/reverb") {
-                let r = take(["reverb", "websocket"])
-                out.append(.init(name: "reverb", command: "php artisan reverb:start" + (r.map { " --port=\($0)" } ?? ""), port: r))
+        // One app in a folder: Laravel (plus Reverb), a JavaScript dev server, or Django.
+        func app(_ dir: String, folder: String, name: String) -> [StackPart] {
+            var parts: [StackPart] = []
+            let words = folder.isEmpty ? [] : [folder.lowercased(), (folder as NSString).lastPathComponent.lowercased()]
+            if fm.fileExists(atPath: dir + "/artisan") {
+                let composer = (try? String(contentsOfFile: dir + "/composer.json", encoding: .utf8)) ?? ""
+                let p = take(words + ["octane", "laravel", "backend", "app", "api"], api: true)
+                let n = folder.isEmpty ? "app" : name
+                if composer.contains("laravel/octane") { parts.append(.init(name: n, folder: folder, command: "php artisan octane:start --watch" + (p.map { " --port=\($0)" } ?? ""), port: p)) }
+                else { parts.append(.init(name: n, folder: folder, command: "php artisan serve" + (p.map { " --port=\($0)" } ?? ""), port: p)) }
+                // Laravel 11 and later answer on /up when the app has booted.
+                if (try? String(contentsOfFile: dir + "/bootstrap/app.php", encoding: .utf8))?.contains("health: '/up'") == true { parts[parts.count - 1].health = "/up" }
+                if composer.contains("laravel/reverb") {
+                    let r = take(["reverb", "websocket"], api: true)
+                    parts.append(.init(name: folder.isEmpty ? "reverb" : name + "-reverb", folder: folder, command: "php artisan reverb:start" + (r.map { " --port=\($0)" } ?? ""), port: r))
+                }
+                if let dev = script(dir, "dev"), !orchestrates(dev) { parts.append(.init(name: folder.isEmpty ? "vite" : name + "-vite", folder: folder, command: runner(dir) + " run dev")) }
+            } else if let dev = script(dir, "dev") ?? script(dir, "start") {
+                let api = ["backend", "api", "server"].contains { name.lowercased().contains($0) }
+                parts.append(js(folder.isEmpty ? "web" : name, dir, folder, dev,
+                                take(words + (api ? ["backend", "api", "server"] : ["frontend", "web", "next", "vite", "app"]), api: api)))
+            } else if fm.fileExists(atPath: dir + "/manage.py") {
+                let p = take(words + ["backend", "api", "django", "app"], api: true)
+                parts.append(.init(name: folder.isEmpty ? "app" : name, folder: folder, command: "python manage.py runserver" + (p.map { " \($0)" } ?? ""), port: p))
             }
-            if script(root, "dev") != nil { out.append(.init(name: "vite", command: runner(root) + " run dev")) }
-        } else if let dev = script(root, "dev") ?? script(root, "start") {
-            out.append(js("web", root, "", dev, take(["frontend", "web", "next", "vite", "app"])))
-        } else if fm.fileExists(atPath: root + "/manage.py") {
-            let p = take(["backend", "api", "django", "app"])
-            out.append(.init(name: "app", command: "python manage.py runserver" + (p.map { " \($0)" } ?? ""), port: p))
+            return parts
         }
-        // Common sub-folders with their own package.json.
-        for sub in ["frontend", "web", "admin", "client", "app", "backend", "api", "server"] where out.count < 6 {
-            guard let dev = script(root + "/" + sub, "dev") ?? script(root + "/" + sub, "start") else { continue }
-            out.append(js(sub, root + "/" + sub, sub, dev, take([sub, sub == "client" ? "frontend" : sub])))
+        // A monorepo's parts: apps in folders one level down, or in apps/, packages/ and services/.
+        var subParts: [StackPart] = []
+        for sub in subfolders(root) where subParts.count < 6 {
+            let name = (sub as NSString).lastPathComponent
+            subParts += app(root + "/" + sub, folder: sub, name: name)
+        }
+        let rootScript = script(root, "dev") ?? script(root, "start")
+        // A root script that only starts the parts (concurrently, turbo, nx…) is left out when the parts are known.
+        if let rootScript, orchestrates(rootScript), !subParts.isEmpty {
+            out = subParts
+        } else {
+            out = app(root, folder: "", name: "web") + subParts
+        }
+        if out.isEmpty, fm.fileExists(atPath: root + "/go.mod") {
+            let p = take(["backend", "api", "go", "app", "server"], api: true)
+            out.append(.init(name: "app", command: (p.map { "PORT=\($0) " } ?? "") + "go run .", port: p))
+        } else if out.isEmpty, fm.fileExists(atPath: root + "/bin/rails") {
+            let p = take(["rails", "backend", "web", "app"], api: true)
+            out.append(.init(name: "web", command: "bin/rails server" + (p.map { " -p \($0)" } ?? ""), port: p))
         }
         if out.isEmpty, ["compose.yaml", "compose.yml", "docker-compose.yml", "docker-compose.yaml"].contains(where: { fm.fileExists(atPath: root + "/" + $0) }) {
             out.append(.init(name: "containers", command: "docker compose up"))
@@ -69,6 +192,26 @@ public enum StackSuggest {
         return out
     }
 
+    /// A script that runs other scripts or the workspace's parts rather than a server of its own.
+    static func orchestrates(_ script: String) -> Bool {
+        let s = script.lowercased()
+        return ["concurrently", "turbo ", "turbo run", "nx ", "npm-run-all", "run-p ", "lerna ", "pnpm -r", "pnpm --recursive", "--workspaces", "yarn workspaces", "foreman ", "overmind ", "honcho "].contains { s.contains($0) }
+    }
+    /// Folders that may hold an app of their own, relative to the root.
+    static func subfolders(_ root: String) -> [String] {
+        let fm = FileManager.default
+        let skip: Set<String> = ["node_modules", "vendor", "Pods", "build", "dist", "target", "storage", "public", "tmp", "docs", "scripts", "e2e", "tests", "test", "src", "resources", "config", "database", "bootstrap", "routes"]
+        func dirs(_ rel: String) -> [String] {
+            let base = rel.isEmpty ? root : root + "/" + rel
+            return ((try? fm.contentsOfDirectory(atPath: base)) ?? []).sorted().filter { n in
+                var d: ObjCBool = false
+                return !n.hasPrefix(".") && !skip.contains(n) && fm.fileExists(atPath: base + "/" + n, isDirectory: &d) && d.boolValue
+            }.map { rel.isEmpty ? $0 : rel + "/" + $0 }
+        }
+        let top = dirs("")
+        let grouped = ["apps", "packages", "services"].filter(top.contains)
+        return top.filter { !grouped.contains($0) } + grouped.flatMap(dirs)
+    }
     static func script(_ dir: String, _ name: String) -> String? {
         guard let d = FileManager.default.contents(atPath: dir + "/package.json"),
               let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any], let s = j["scripts"] as? [String: Any] else { return nil }
@@ -113,8 +256,35 @@ public enum StackFile {
 /// Starts stack parts in their own session with output in a log file, and remembers what it started.
 public final class StackRunner: @unchecked Sendable {
     public struct Started: Codable, Hashable, Sendable { public let root: String, part: String, pid: Int32, start: UInt64, log: String
+        /// What it was started with beyond its command: "xdebug", "dumps".
+        public var extras: [String]? = nil
         public var key: ProcKey { ProcKey(pid: pid, start: start) } }
     public enum Failure: Error, Equatable { case portTaken(UInt16, String), missingFolder(String), spawn(Int32) }
+    /// How a part ended when nobody asked it to stop: its exit code, or the signal that ended it.
+    public struct Exit: Sendable, Equatable {
+        public let code: Int32?, signal: Int32?
+        public init(status: Int32) {
+            let sig = status & 0x7f
+            if sig == 0 { code = (status >> 8) & 0xff; signal = nil } else { code = nil; signal = sig }
+        }
+        public init(code: Int32?, signal: Int32?) { self.code = code; self.signal = signal }
+        /// A clean exit (code 0) is a command that finished, not a crash.
+        public var crashed: Bool { code != 0 }
+        public var summary: String {
+            if let code { return code == 0 ? "Finished" : "Exited with code \(code)" }
+            guard signal != nil else { return "Stopped unexpectedly" }
+            switch signal {
+            case SIGKILL: return "Killed (out of memory or force quit)"
+            case SIGSEGV: return "Crashed (segmentation fault)"
+            case SIGABRT: return "Crashed (abort)"
+            case SIGTERM: return "Stopped by another process"
+            default: return "Ended by signal \(signal ?? 0)"
+            }
+        }
+    }
+    /// Called (on a background queue) when a part Devtop started exits without Devtop stopping it.
+    public var exited: (@Sendable (Started, Exit) -> Void)?
+    private var stopping = Set<Int32>()
 
     public static var logs = Paths.logs
     private let file: String
@@ -122,12 +292,20 @@ public final class StackRunner: @unchecked Sendable {
     private var started: [Started]
     public init(file: String = Paths.support + "/running.json") {
         self.file = file
-        started = (FileManager.default.contents(atPath: file)).flatMap { try? JSONDecoder().decode([Started].self, from: $0) } ?? []
-        started = started.filter { Stop.alive($0.key) }
+        started = Self.read(file).filter { Stop.alive($0.key) }
+    }
+    static func read(_ file: String) -> [Started] {
+        (FileManager.default.contents(atPath: file)).flatMap { try? JSONDecoder().decode([Started].self, from: $0) } ?? []
     }
 
-    /// Parts this app started that are still running.
-    public var running: [Started] { lock.lock(); defer { lock.unlock() }; started = started.filter { Stop.alive($0.key) }; return started }
+    /// Parts Devtop started that are still running. The file is shared with devtopd, which starts stacks at login.
+    public var running: [Started] {
+        lock.lock(); defer { lock.unlock() }
+        var seen = Set(started)
+        for s in Self.read(file) where seen.insert(s).inserted { started.append(s) }
+        started = started.filter { Stop.alive($0.key) }
+        return started
+    }
     public func started(_ root: String, _ part: String) -> Started? { running.first { $0.root == root && $0.part == part } }
     public static func logPath(_ root: String, _ part: String) -> String {
         "\(logs)/\((root as NSString).lastPathComponent)/\(part.replacingOccurrences(of: "/", with: "-")).log"
@@ -146,7 +324,10 @@ public final class StackRunner: @unchecked Sendable {
         // A login zsh that also reads .zshrc picks up the PATH a terminal has (nvm, Herd, Homebrew).
         // Not interactive: interactive shells ignore SIGTERM, so stopping would leave them behind.
         let shell = "/bin/zsh"
-        let args = [shell, "-l", "-c", "[[ -r ~/.zshrc ]] && source ~/.zshrc >/dev/null 2>&1 </dev/null; " + part.command]
+        // After .zshrc (which may set PATH), the versions the project asks for go first.
+        // PHP parts: dumps to Devtop and Xdebug, when switched on.
+        let php = PHPDev.prepared(part, root: root)
+        let args = [shell] + Shell.userArgs(Runtimes.shellPrefix(for: root) + php.prefix + php.command)
         var fa: posix_spawn_file_actions_t?, attr: posix_spawnattr_t?
         posix_spawn_file_actions_init(&fa); posix_spawnattr_init(&attr)
         defer { posix_spawn_file_actions_destroy(&fa); posix_spawnattr_destroy(&attr) }
@@ -158,17 +339,25 @@ public final class StackRunner: @unchecked Sendable {
         var env = ProcessInfo.processInfo.environment
         env["FORCE_COLOR"] = "0"; env["NO_COLOR"] = "1"; env["TERM"] = "dumb"
         for k in env.keys where k.hasPrefix("DEVTOP_") || k.hasPrefix("__CF") || k == "XPC_SERVICE_NAME" { env[k] = nil }
+        for (k, v) in php.env { env[k] = v }
+        for (k, v) in part.env ?? [:] { env[k] = v }
         let envp = env.map { strdup("\($0.key)=\($0.value)") } + [nil]
         let argv = args.map { strdup($0) } + [nil]
         defer { envp.forEach { free($0) }; argv.forEach { free($0) } }
         var pid: pid_t = 0
         let r = posix_spawn(&pid, shell, &fa, &attr, argv, envp)
         guard r == 0 else { throw Failure.spawn(r) }
-        // Reap it when it exits so it never lingers as a zombie of this app.
-        DispatchQueue.global(qos: .utility).async { var st: Int32 = 0; waitpid(pid, &st, 0) }
         var key = Kernel.identity(pid)
         for _ in 0..<20 where key == nil { usleep(5_000); key = Kernel.identity(pid) }
-        let s = Started(root: root, part: part.name, pid: pid, start: key?.start ?? 0, log: log)
+        let extras = (php.env["XDEBUG_MODE"] != nil ? ["xdebug"] : []) + (php.env["VAR_DUMPER_FORMAT"] != nil ? ["dumps"] : [])
+        let s = Started(root: root, part: part.name, pid: pid, start: key?.start ?? 0, log: log, extras: extras.isEmpty ? nil : extras)
+        // Reap it when it exits so it never lingers as a zombie of this app, and say how it ended.
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            var st: Int32 = 0
+            while waitpid(pid, &st, 0) == -1 && errno == EINTR {}
+            self?.reaped(s, Exit(status: st))
+        }
+        _ = running
         lock.lock(); started.append(s); let all = started; lock.unlock()
         persist(all)
         return s
@@ -177,15 +366,54 @@ public final class StackRunner: @unchecked Sendable {
     /// Signals the part's whole process group (it was started as its own session), only if it is still the same process.
     @discardableResult
     public func stop(_ s: Started, force: Bool = false) -> Bool {
+        lock.lock(); stopping.insert(s.pid); lock.unlock()
         guard Stop.alive(s.key) else { forget(s); return false }
         return killpg(s.pid, force ? SIGKILL : SIGTERM) == 0 || kill(s.pid, force ? SIGKILL : SIGTERM) == 0
     }
 
-    public func forget(_ s: Started) { lock.lock(); started.removeAll { $0 == s }; let all = started; lock.unlock(); persist(all) }
+    private func reaped(_ s: Started, _ e: Exit) {
+        lock.lock(); let asked = stopping.remove(s.pid) != nil; lock.unlock()
+        forget(s)
+        if !asked { exited?(s, e) }
+    }
+
+    /// The last lines a part wrote, for saying why it stopped.
+    public static func tail(_ log: String, lines n: Int = 6) -> [String] {
+        guard let h = FileHandle(forReadingAtPath: log) else { return [] }
+        defer { try? h.close() }
+        let size = (try? h.seekToEnd()) ?? 0
+        try? h.seek(toOffset: size > 8192 ? size - 8192 : 0)
+        let text = String(decoding: h.readDataToEndOfFile(), as: UTF8.self)
+        return Array(text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty && !$0.hasPrefix("── ") }.suffix(n))
+    }
+
+    public func forget(_ s: Started) { _ = running; lock.lock(); started.removeAll { $0 == s }; let all = started; lock.unlock(); persist(all) }
     private func persist(_ all: [Started]) {
+        // Keep entries the other process (app or devtopd) added since this one last read the file.
+        let lockFD = open(file + ".lock", O_CREAT | O_RDWR, 0o600)
+        if lockFD >= 0 { flock(lockFD, LOCK_EX) }
+        defer { if lockFD >= 0 { flock(lockFD, LOCK_UN); close(lockFD) } }
         if let d = try? JSONEncoder().encode(all) {
             try? FileManager.default.createDirectory(atPath: (file as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
             FileManager.default.createFile(atPath: file, contents: d, attributes: [.posixPermissions: 0o600])
         }
+    }
+}
+
+/// Ports two saved projects both start on: they can't run at the same time, though neither fails until both are started.
+public enum SavedPorts {
+    public struct Owner: Sendable, Equatable, Hashable { public let root: String, part: String }
+    public struct Clash: Sendable, Equatable, Identifiable {
+        public let port: UInt16, owners: [Owner]
+        public var id: UInt16 { port }
+    }
+    public static func clashes(_ stacks: [Stack]) -> [Clash] {
+        var by: [UInt16: [Owner]] = [:]
+        for s in stacks { for p in s.parts { if let port = p.port { by[port, default: []].append(Owner(root: s.root, part: p.name)) } } }
+        return by.filter { Set($0.value.map(\.root)).count > 1 }.map { Clash(port: $0.key, owners: $0.value) }.sorted { $0.port < $1.port }
+    }
+    /// Every port a saved project other than `root` starts on.
+    public static func others(_ stacks: [Stack], besides root: String) -> Set<UInt16> {
+        Set(stacks.filter { $0.root != root }.flatMap { $0.parts.compactMap(\.port) })
     }
 }

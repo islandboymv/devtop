@@ -1,17 +1,16 @@
 import Foundation
 
-/// A database server known to DBngin, or found running.
 /// Where a database server comes from, and so how it is started and stopped.
-public enum ServiceSource: String, Sendable, Hashable { case dbngin = "DBngin", homebrew = "Homebrew", manual = "Started by hand" }
+public enum ServiceSource: String, Sendable, Hashable { case devtop = "Devtop", dbngin = "DBngin", homebrew = "Homebrew", manual = "Started by hand" }
 
 public struct DBServer: Identifiable, Hashable, Sendable {
-    public let id: String         // DBngin id, "brew:<formula>", or "pid:<n>" for one started by hand
+    public let id: String         // "devtop:<id>", DBngin id, "brew:<formula>", or "pid:<n>" for one started by hand
     public var source: ServiceSource = .dbngin
     public var formula: String?   // the Homebrew formula, for brew services
     public let name: String, type: String, version: String
     public let port: UInt16
     public var running: Bool
-    public let managed: Bool      // started and stopped through DBngin
+    public let managed: Bool      // can be started and stopped from Devtop
     public var binaries: String = ""  // folder whose bin/ has psql, mysql, redis-cli
     public var engine: String { type.lowercased() }
     public init(id: String, name: String, type: String, version: String, port: UInt16, running: Bool, managed: Bool, binaries: String = "") {
@@ -150,14 +149,17 @@ public enum DBProbe {
 }
 
 /// Which database a project's .env points at. Only connection keys are read; passwords and other values are skipped.
-public struct ProjectDB: Sendable, Equatable {
+public struct ProjectDB: Sendable, Hashable {
     public let project: String, engine: String, port: UInt16?, database: String?
     public init(project: String, engine: String, port: UInt16?, database: String?) { self.project = project; self.engine = engine; self.port = port; self.database = database }
     static let keys: Set<String> = ["DB_CONNECTION", "DB_PORT", "DB_DATABASE", "DATABASE_URL", "REDIS_PORT", "POSTGRES_PORT", "POSTGRES_DB", "MYSQL_PORT", "MYSQL_DATABASE"]
 
+    /// Every database the project's .env files name: the root's, and in a monorepo its parts' (portal-backend/, apps/api/…).
     public static func read(_ root: String) -> [ProjectDB] {
-        guard let text = try? String(contentsOfFile: root + "/.env", encoding: .utf8) else { return [] }
-        return parse(text, project: (root as NSString).lastPathComponent)
+        let name = (root as NSString).lastPathComponent
+        var seen = Set<String>()
+        return EnvFolders.envFiles(root).flatMap { f in (try? String(contentsOfFile: f, encoding: .utf8)).map { parse($0, project: name) } ?? [] }
+            .filter { seen.insert("\($0.engine)|\($0.port.map(String.init) ?? "")|\($0.database ?? "")").inserted }
     }
 
     public static func parse(_ text: String, project: String) -> [ProjectDB] {
@@ -190,34 +192,70 @@ public struct ProjectDB: Sendable, Equatable {
     /// subfolder (backend/, api/, apps/web/), so .env and .env.local are read up to three folders into each project,
     /// skipping dependencies and hidden folders. Each counts for the top-level project.
     public static func scan(_ dir: String) -> [ProjectDB] {
-        let fm = FileManager.default
-        let names = (try? fm.contentsOfDirectory(atPath: dir)) ?? []
-        let skip: Set<String> = ["node_modules", "vendor", "Pods", "build", "dist", "target", "storage", "public", "tmp"]
-        var out: [ProjectDB] = []
-        for name in names where !name.hasPrefix(".") {
-            var folders = [dir + "/" + name]
-            for _ in 0..<3 {
-                var next: [String] = []
-                for f in folders {
-                    for file in [".env", ".env.local"] {
-                        if let text = try? String(contentsOfFile: f + "/" + file, encoding: .utf8) { out += parse(text, project: name) }
-                    }
-                    for sub in (try? fm.contentsOfDirectory(atPath: f)) ?? [] where !sub.hasPrefix(".") && !skip.contains(sub) {
-                        var isDir: ObjCBool = false
-                        if fm.fileExists(atPath: f + "/" + sub, isDirectory: &isDir), isDir.boolValue { next.append(f + "/" + sub) }
-                    }
-                }
-                folders = next
-                if folders.count > 400 { break } // a huge tree: what was read is enough
-            }
-        }
-        // The same setting read from .env and .env.local counts once.
-        var seen = Set<String>()
-        return out.filter { seen.insert("\($0.project)|\($0.engine)|\($0.port.map(String.init) ?? "")|\($0.database ?? "")").inserted }
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []
+        return names.filter { !$0.hasPrefix(".") }.flatMap { read(dir + "/" + $0) }
     }
 }
 
-/// Every database server, however it was set up: DBngin's, Homebrew's (from `brew services`) and any started by
+/// Where a project keeps its settings. A monorepo keeps them in its parts (portal-backend/.env, apps/web/.env.local),
+/// so folders are searched up to three levels into the project, skipping dependencies, build output and hidden folders.
+public enum EnvFolders {
+    static let skip: Set<String> = ["node_modules", "vendor", "Pods", "build", "dist", "target", "storage", "public", "tmp", "resources", "src", "app", "tests", "e2e"]
+
+    /// The project folder and its subfolders that hold a .env or .env.local, root first.
+    public static func folders(_ root: String) -> [String] {
+        let fm = FileManager.default
+        var out: [String] = [], level = [root], scanned = 0
+        for _ in 0...3 {
+            var next: [String] = []
+            for f in level {
+                if fm.fileExists(atPath: f + "/.env") || fm.fileExists(atPath: f + "/.env.local") { out.append(f) }
+                for sub in ((try? fm.contentsOfDirectory(atPath: f)) ?? []).sorted() where !sub.hasPrefix(".") && !skip.contains(sub) {
+                    var isDir: ObjCBool = false
+                    if fm.fileExists(atPath: f + "/" + sub, isDirectory: &isDir), isDir.boolValue { next.append(f + "/" + sub) }
+                }
+            }
+            scanned += next.count
+            level = next
+            if scanned > 400 { break } // a huge tree: what was read is enough
+        }
+        return out
+    }
+    public static func envFiles(_ root: String) -> [String] {
+        folders(root).flatMap { f in [".env", ".env.local"].map { f + "/" + $0 } }.filter { FileManager.default.fileExists(atPath: $0) }
+    }
+    /// The folder whose .env should get these settings: a Laravel app's (it has artisan), else one whose .env already
+    /// sets one of the keys, else the root when it has a .env, else the only part with one, else the root.
+    public static func target(_ root: String, keys: [String] = []) -> String {
+        let fm = FileManager.default
+        if fm.fileExists(atPath: root + "/artisan") || fm.fileExists(atPath: root + "/.env") && keys.isEmpty { return root }
+        let found = folders(root)
+        let laravel = ([root] + found + subfolders(root)).first { fm.fileExists(atPath: $0 + "/artisan") }
+        let names = Set(keys.compactMap { $0.split(separator: "=").first.map(String.init) })
+        let setting = found.first { f in
+            let text = (try? String(contentsOfFile: f + "/.env", encoding: .utf8)) ?? ""
+            return text.split(whereSeparator: \.isNewline).contains { l in l.split(separator: "=").first.map { names.contains($0.trimmingCharacters(in: .whitespaces)) } ?? false }
+        }
+        let laravelKeys = names.contains { $0.hasPrefix("DB_") || $0.hasPrefix("MAIL_") || $0.hasPrefix("REDIS_") || $0 == "APP_URL" }
+        if laravelKeys, let laravel { return laravel }
+        if let setting { return setting }
+        if fm.fileExists(atPath: root + "/.env") { return root }
+        if found.count == 1 { return found[0] }
+        return laravel ?? root
+    }
+    /// Folders one and two levels down, for finding a Laravel part that has no .env yet.
+    static func subfolders(_ root: String) -> [String] {
+        let fm = FileManager.default
+        func dirs(_ f: String) -> [String] {
+            ((try? fm.contentsOfDirectory(atPath: f)) ?? []).sorted().filter { !$0.hasPrefix(".") && !skip.contains($0) }.map { f + "/" + $0 }
+                .filter { var d: ObjCBool = false; return fm.fileExists(atPath: $0, isDirectory: &d) && d.boolValue }
+        }
+        let one = dirs(root)
+        return one + one.flatMap(dirs)
+    }
+}
+
+/// Every database server, however it was set up: Devtop's own, DBngin's, Homebrew's (from `brew services`) and any started by
 /// hand, each once. Homebrew services that aren't databases (nginx, dnsmasq, php…) are returned apart.
 public enum ServiceCatalog {
     /// Formulas that are database servers: the type and the port it listens on by default.
@@ -227,8 +265,8 @@ public enum ServiceCatalog {
     ]
     static let processNames = ["postgres": "PostgreSQL", "mysqld": "MySQL", "mariadbd": "MariaDB", "redis-server": "Redis", "valkey-server": "Redis", "mongod": "MongoDB"]
 
-    public static func merge(dbngin: [DBServer], brew: [BrewService], procs: [Proc], brewPrefix: String = Brew.prefix) -> (databases: [DBServer], other: [BrewService]) {
-        var list = dbngin
+    public static func merge(dbngin: [DBServer], brew: [BrewService], procs: [Proc], brewPrefix: String = Brew.prefix, own: [DBServer] = []) -> (databases: [DBServer], other: [BrewService]) {
+        var list = own + dbngin
         var other: [BrewService] = []
         var claimed = Set<Int32>() // processes already credited to a server
         for b in brew {
@@ -255,5 +293,22 @@ public enum ServiceCatalog {
             list.append(s)
         }
         return (list.sorted { ($0.running ? 0 : 1, $0.port, $0.source.rawValue) < ($1.running ? 0 : 1, $1.port, $1.source.rawValue) }, other)
+    }
+}
+
+/// What a project needs running before it starts: the database servers its .env files name that are set up on this
+/// Mac (by Devtop, DBngin or Homebrew) but stopped. A server that is already answering, or that nothing here can start, is left out.
+public enum StartNeeds {
+    public static func servers(_ dbs: [ProjectDB], _ servers: [DBServer], listening: (UInt16) -> Bool) -> [DBServer] {
+        var out: [DBServer] = []
+        for u in dbs {
+            guard let port = u.port, !listening(port) else { continue }
+            let engine = u.engine
+            guard let s = servers.first(where: { s in !s.running && s.port == port && (s.engine == engine || (engine == "mysql" && s.engine == "mariadb"))
+                                                    && (s.source == .devtop || s.source == .dbngin || (s.source == .homebrew && s.formula != nil)) }),
+                  !out.contains(s) else { continue }
+            out.append(s)
+        }
+        return out
     }
 }

@@ -83,7 +83,7 @@ public final class History: @unchecked Sendable {
     public func totals(since: Date) -> [Total] {
         lock.lock(); defer { lock.unlock() }
         var st: OpaquePointer?, out: [Total] = []
-        guard sqlite3_prepare_v2(db, "SELECT project, avg(cpu), max(mem), count(*) FROM samples WHERE t>=? AND project<>'' GROUP BY project ORDER BY 2*4 DESC", -1, &st, nil) == SQLITE_OK else { return [] }
+        guard sqlite3_prepare_v2(db, "SELECT project, avg(cpu), max(mem), count(*) FROM samples WHERE t>=? AND project<>'' AND project NOT LIKE 'app:%' GROUP BY project ORDER BY 2*4 DESC", -1, &st, nil) == SQLITE_OK else { return [] }
         sqlite3_bind_int64(st, 1, Int64(since.timeIntervalSince1970))
         while sqlite3_step(st) == SQLITE_ROW {
             out.append(.init(project: String(cString: sqlite3_column_text(st, 0)), averageCPU: sqlite3_column_double(st, 1), peakMemory: sqlite3_column_double(st, 2), minutes: Int(sqlite3_column_int64(st, 3))))
@@ -91,7 +91,43 @@ public final class History: @unchecked Sendable {
         sqlite3_finalize(st)
         return out.sorted { $0.averageCPU * Double($0.minutes) > $1.averageCPU * Double($1.minutes) }
     }
+    /// Minutes each project ran on each local day from `since` (day 0) for `days` days, and how many of those
+    /// minutes it was busy (over 5% CPU: building, reloading, answering).
+    public struct Day: Sendable, Equatable { public var running = 0, busy = 0; public init(running: Int = 0, busy: Int = 0) { self.running = running; self.busy = busy } }
+    public func days(since: Date, days: Int) -> [String: [Day]] {
+        lock.lock(); defer { lock.unlock() }
+        // `since` is a local midnight, so whole days from it are local days.
+        let start = Int64(since.timeIntervalSince1970)
+        var st: OpaquePointer?, out: [String: [Day]] = [:]
+        let q = "SELECT project, (t-?)/86400 AS d, count(*), sum(cpu>5) FROM samples WHERE t>=? AND t<? AND project<>'' AND project NOT LIKE 'app:%' GROUP BY project, d"
+        guard sqlite3_prepare_v2(db, q, -1, &st, nil) == SQLITE_OK else { return [:] }
+        sqlite3_bind_int64(st, 1, start); sqlite3_bind_int64(st, 2, start); sqlite3_bind_int64(st, 3, start + Int64(days) * 86400)
+        while sqlite3_step(st) == SQLITE_ROW {
+            let p = String(cString: sqlite3_column_text(st, 0)), d = Int(sqlite3_column_int64(st, 1))
+            guard d >= 0, d < days else { continue }
+            if out[p] == nil { out[p] = Array(repeating: Day(), count: days) }
+            out[p]![d] = Day(running: Int(sqlite3_column_int64(st, 2)), busy: Int(sqlite3_column_int64(st, 3)))
+        }
+        sqlite3_finalize(st)
+        return out
+    }
+
     // MARK: Builds, kept 180 days
+
+    /// Apps outside projects are kept as "app:<name>" when they were busy, so a slow build can say what else ran.
+    public static func app(_ name: String) -> String { "app:" + name }
+
+    /// What was busy between two times: the whole Mac's average CPU, and each project or app's (percent of one core).
+    public func busy(from: Date, to: Date) -> (system: Double?, others: [(name: String, cpu: Double)]) {
+        // Samples are per minute: widen a short run to the minute it fell in.
+        let a = Int64(from.timeIntervalSince1970) / 60 * 60, b = max(a + 60, Int64(to.timeIntervalSince1970))
+        var system: Double?, others: [(String, Double)] = []
+        query("SELECT project, avg(cpu) FROM samples WHERE t>=? AND t<? GROUP BY project", bind: { sqlite3_bind_int64($0, 1, a); sqlite3_bind_int64($0, 2, b) }) { st in
+            let p = String(cString: sqlite3_column_text(st, 0)), cpu = sqlite3_column_double(st, 1)
+            if p == Self.system { system = cpu } else { others.append((p, cpu)) }
+        }
+        return (system, others.sorted { $0.1 > $1.1 })
+    }
 
     public func addBuild(_ b: BuildRun) {
         exec("INSERT INTO builds VALUES(?,?,?,?)") { st in

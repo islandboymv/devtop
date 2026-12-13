@@ -108,6 +108,8 @@ struct Framework: Equatable {
         ("koa", "Koa", "koa"), ("solid-js", "Solid", "solid"), ("vite", "Vite", "vite"), ("react", "React", "react"), ("svelte", "Svelte", "svelte"),
     ]
     private static var projects: [String: (read: Date, framework: Framework?)] = [:]
+    /// Tools a project runs beside itself, which never say what the project is built with.
+    static let helpers: Set<String> = ["ngrok", "Cloudflare Tunnel", "Caddy", "nginx", "Traefik", "Apache", "Docker", "Storybook"]
     /// Languages and runtimes: worth naming only when nothing more specific is known.
     static let runtimes: Set<String> = ["Node.js", "Bun", "Deno", "Python", "PHP", "Ruby", "Java", "Kotlin", ".NET", "Elixir", "Rust", "Swift", "Dart", "Go", "Docker"]
 

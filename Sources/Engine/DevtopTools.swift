@@ -1,0 +1,329 @@
+import Foundation
+
+/// What `devtop mcp` offers connected apps: the same things the window and the command line do, worded for an
+/// assistant that is working in one of the person's projects.
+public enum DevtopTools {
+    public static let instructions = """
+    Devtop runs the developer's local projects on this Mac. Each saved project has parts (a web server, an API, a queue \
+    worker…), each with a fixed port from the developer's port registry, and often a local domain such as shop.test.
+    Use these tools instead of starting servers yourself: start_project and stop_project keep logs, ports and domains \
+    the way the developer set them up. Before picking a port, call free_port. When something fails, read_logs and \
+    find_problems say why. Never stop a process you didn't start without asking.
+    """
+
+    /// Where things live; tests point these elsewhere.
+    public struct Env: Sendable {
+        public var stacks: @Sendable () -> [Stack] = { StackFile.load() }
+        public var procs: @Sendable () -> [Proc] = { Sampler().sample().procs }
+        public var routes: @Sendable () -> [DomainRoute] = {
+            (try? DaemonClient().routes()) ?? FileManager.default.contents(atPath: LocalDomainsConfig.routesFile)
+                .flatMap { try? JSONDecoder.devtop.decode([DomainRoute].self, from: $0) } ?? []
+        }
+        public var registry: @Sendable () -> PortRegistry? = {
+            let path = ProcessInfo.processInfo.environment["DEVTOP_PORTS"] ?? UserDefaults(suiteName: "io.github.islandboymv.devtop")?.string(forKey: "portsRegistry") ?? Paths.defaultRegistry ?? ""
+            return (try? String(contentsOfFile: path, encoding: .utf8)).map { PortRegistry(markdown: $0) }
+        }
+        public var mail = NSHomeDirectory() + "/Library/Application Support/Devtop/Mail"
+        /// Asks the Devtop app to start or stop parts (devtop://start?root=…), so it owns the processes.
+        public var ask: @Sendable (URL) -> Bool = { url in
+            let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/open"); p.arguments = ["-g", url.absoluteString]
+            do { try p.run(); p.waitUntilExit(); return p.terminationStatus == 0 } catch { return false }
+        }
+        public var wait: TimeInterval = 30
+        public init() {}
+    }
+
+    public static func all(_ env: Env = Env()) -> [MCPTool] {
+        let project: [String: any Sendable] = ["type": "string", "description": "The project's folder name, such as shop. Leave out to use the project the folder below is in."]
+        let folder: [String: any Sendable] = ["type": "string", "description": "The folder you are working in; Devtop picks the project it belongs to."]
+        let part: [String: any Sendable] = ["type": "string", "description": "One part of the project, such as web or api. Leave out for all of them."]
+        return [
+            MCPTool("list_projects", "The developer's saved projects: each part with its command, port, whether it is running and its local domain. Also lists projects that are running without being saved.") { _ in
+                listProjects(env)
+            },
+            MCPTool("start_project", "Start a saved project, or one part of it, the way the developer set it up (their ports, env and log files). Waits up to 30 seconds for its ports to open and says what happened.",
+                    changes: true, properties: ["project": project, "folder": folder, "part": part]) { a in
+                try control("start", a, env)
+            },
+            MCPTool("stop_project", "Stop a saved project, or one part of it, that Devtop is running.",
+                    changes: true, properties: ["project": project, "folder": folder, "part": part]) { a in
+                try control("stop", a, env)
+            },
+            MCPTool("restart_project", "Stop a saved project (or one part) and start it again, for example after changing .env or installing packages.",
+                    changes: true, properties: ["project": project, "folder": folder, "part": part]) { a in
+                _ = try control("stop", a, env)
+                return try control("start", a, env)
+            },
+            MCPTool("read_logs", "The latest output of a saved project's parts: what its servers printed, errors included.",
+                    properties: ["project": project, "folder": folder, "part": part,
+                                 "lines": ["type": "integer", "description": "How many lines from the end of each part. 80 when left out; at most 500."],
+                                 "errors_only": ["type": "boolean", "description": "Only lines that look like errors."]]) { a in
+                try readLogs(a, env)
+            },
+            MCPTool("find_problems", "What is wrong right now: ports used by the wrong project, clashes, servers stuck at high CPU or with growing memory, processes left behind, and why parts of saved projects failed to start.") { _ in
+                findProblems(env)
+            },
+            MCPTool("list_ports", "Every TCP port listening on this Mac: the process, its project, and which project the port registry gives it to.",
+                    properties: ["project": ["type": "string", "description": "Only this project's ports."]]) { a in
+                listPorts(a.string("project"), env)
+            },
+            MCPTool("port_owner", "What is listening on one port, and which project the registry gives it to.",
+                    properties: ["port": ["type": "integer"]], required: ["port"]) { a in
+                guard let p = a.int("port").flatMap(UInt16.init(exactly:)) else { throw ToolFailure("Give a port number.") }
+                return portOwner(p, env)
+            },
+            MCPTool("free_port", "A port that is free now and not given to another project in the developer's registry. Use it before adding a server or writing a port into .env or a config file.",
+                    properties: ["from": ["type": "integer", "description": "Search from this port up. 4000 for frontends, 8100 for backends when left out."],
+                                 "kind": ["type": "string", "enum": ["frontend", "backend"]]]) { a in
+                try freePort(a, env)
+            },
+            MCPTool("stop_port", "Stop the server listening on a port, when it belongs to one of the developer's project folders. Won't touch Docker or anything outside a project. Ask the developer first unless you started it.",
+                    changes: true, properties: ["port": ["type": "integer"]], required: ["port"]) { a in
+                guard let p = a.int("port").flatMap(UInt16.init(exactly:)) else { throw ToolFailure("Give a port number.") }
+                return try stopPort(p, env)
+            },
+            MCPTool("list_domains", "Local domains (such as shop.test) Devtop serves with HTTPS, the port each sends to, and whether that port answers.") { _ in
+                listDomains(env)
+            },
+            MCPTool("recent_requests", "The latest requests through Devtop's local domains: method, path, status and time. Shows 500s and slow responses while testing.",
+                    properties: ["domain": ["type": "string", "description": "Only this domain."],
+                                 "failed_only": ["type": "boolean", "description": "Only responses of 400 and up, and errors."]]) { a in
+                try recentRequests(a)
+            },
+            MCPTool("read_mail", "Email the developer's projects sent to Devtop's mail catcher (SMTP 127.0.0.1:8135): sign-up and password-reset messages, with their links. Nothing reaches real inboxes.",
+                    properties: ["to": ["type": "string", "description": "Only mail to this address."],
+                                 "count": ["type": "integer", "description": "How many, newest first. 5 when left out."]]) { a in
+                readMail(a, env)
+            },
+            MCPTool("save_checkpoint", "Save every uncommitted change in a project's git repository as a checkpoint, without changing the work, the index or the branch. Do this before a risky change; it can be restored with git.",
+                    changes: true, properties: ["project": project, "folder": folder,
+                                                "message": ["type": "string", "description": "What the checkpoint is for."]]) { a in
+                try checkpoint(a, env)
+            },
+        ]
+    }
+
+    // MARK: - Projects
+
+    /// The saved project named, else the one `folder` is in.
+    static func stack(_ a: [String: Any], _ env: Env) throws -> Stack {
+        let stacks = env.stacks()
+        if stacks.isEmpty { throw ToolFailure("No projects are saved in Devtop yet. The developer adds them on Devtop's Projects screen.") }
+        let names = stacks.map(\.name).sorted().joined(separator: ", ")
+        if let name = a.string("project")?.lowercased() {
+            if let s = stacks.first(where: { $0.name.lowercased() == name || $0.root.lowercased() == name }) { return s }
+            let close = stacks.filter { $0.name.lowercased().contains(name) }
+            if close.count == 1 { return close[0] }
+            throw ToolFailure("No saved project called \(name). Saved: \(names)")
+        }
+        if let f = a.string("folder").map({ URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath).standardizedFileURL.path }),
+           let s = stacks.filter({ f == $0.root || f.hasPrefix($0.root + "/") }).max(by: { $0.root.count < $1.root.count }) { return s }
+        if a.string("folder") != nil { throw ToolFailure("That folder isn't in a saved project. Saved: \(names)") }
+        throw ToolFailure("Name the project (or give your folder). Saved: \(names)")
+    }
+
+    static func parts(_ st: Stack, _ a: [String: Any]) throws -> [StackPart] {
+        guard let p = a.string("part") else { return st.parts }
+        let found = st.parts.filter { $0.name.lowercased() == p.lowercased() }
+        if found.isEmpty { throw ToolFailure("\(st.name) has no part called \(p). Parts: \(st.parts.map(\.name).joined(separator: ", "))") }
+        return found
+    }
+
+    static func listProjects(_ env: Env) -> String {
+        let procs = env.procs(), routes = env.routes()
+        let open = Set(procs.flatMap { $0.listeners.map(\.port) })
+        var out: [String] = []
+        let stacks = env.stacks().sorted { $0.name.lowercased() < $1.name.lowercased() }
+        for st in stacks {
+            let up = st.parts.contains { $0.port.map(open.contains) ?? false }
+            out.append("\(st.name) (\(up ? "running" : "stopped")) — \(st.root)")
+            for p in st.parts {
+                var line = "  • \(p.name)"
+                if let port = p.port { line += " :\(port) \(open.contains(port) ? "running" : "not running")" }
+                if let r = routes.first(where: { $0.enabled && $0.localPort == p.port && p.port != nil }) { line += " · \(r.secure ? "https" : "http")://\(r.sampleHost)" }
+                line += " · \(p.folder.isEmpty ? "" : p.folder + ": ")\(p.command)"
+                out.append(line)
+            }
+        }
+        let saved = Set(stacks.map(\.root))
+        let others = Dictionary(grouping: procs.filter { $0.projectRoot.map { !saved.contains($0) } ?? false }, by: { $0.projectRoot! })
+            .filter { $0.value.contains { $0.listeners.contains { AgentSession.served($0.port) } } }
+        if !others.isEmpty {
+            out.append(stacks.isEmpty ? "No saved projects. Running:" : "Running, not saved in Devtop:")
+            for (root, ps) in others.sorted(by: { $0.key < $1.key }) {
+                let ports = ps.flatMap { $0.listeners.map(\.port) }.filter(AgentSession.served).sorted().map { ":\($0)" }
+                out.append("\((root as NSString).lastPathComponent) — \(root) · \(Set(ports).sorted().joined(separator: " "))")
+            }
+        }
+        return out.isEmpty ? "No projects are saved and none are running." : out.joined(separator: "\n")
+    }
+
+    static func control(_ verb: String, _ a: [String: Any], _ env: Env) throws -> String {
+        let st = try stack(a, env), chosen = try parts(st, a)
+        var c = URLComponents(); c.scheme = "devtop"; c.host = verb
+        c.queryItems = [URLQueryItem(name: "root", value: st.root)] + (a.string("part").map { _ in [URLQueryItem(name: "part", value: chosen[0].name)] } ?? [])
+        guard let url = c.url, env.ask(url) else { throw ToolFailure("Couldn't reach the Devtop app. Is it installed in Applications?") }
+        let ports = chosen.compactMap(\.port), want = verb == "start"
+        let label = st.name + (a.string("part") != nil ? " · \(chosen[0].name)" : "")
+        guard !ports.isEmpty else { return "\(want ? "Starting" : "Stopping") \(label). Its parts have no port to watch; see read_logs." }
+        let end = Date().addingTimeInterval(env.wait)
+        while true {
+            let open = Set(env.procs().flatMap { $0.listeners.map(\.port) })
+            if ports.allSatisfy({ open.contains($0) == want }) {
+                return want ? "\(label) is running on " + ports.map { ":\($0)" }.joined(separator: " ") + "." : "\(label) stopped."
+            }
+            if Date() >= end { break }
+            Thread.sleep(forTimeInterval: 0.5)
+        }
+        if !want { return "\(label) is still running after \(Int(env.wait)) seconds." }
+        var reply = "\(label) hasn't opened " + ports.filter { p in !env.procs().contains { $0.listeners.contains { $0.port == p } } }.map { ":\($0)" }.joined(separator: " ") + " after \(Int(env.wait)) seconds."
+        for p in chosen {
+            let tail = StackRunner.tail(StackRunner.logPath(st.root, p.name), lines: 12)
+            guard !tail.isEmpty else { continue }
+            if let f = StartDiagnosis.diagnose(tail, root: st.root) { reply += "\n\(p.name): \(f.title). \(f.detail)" }
+            reply += "\nLast output of \(p.name):\n" + tail.map { "  " + LogText.clean($0) }.joined(separator: "\n")
+        }
+        return reply
+    }
+
+    static func readLogs(_ a: [String: Any], _ env: Env) throws -> String {
+        let st = try stack(a, env), chosen = try parts(st, a)
+        let n = min(max(a.int("lines") ?? 80, 1), 500), errors = a.bool("errors_only")
+        var out: [String] = []
+        for p in chosen {
+            let path = StackRunner.logPath(st.root, p.name)
+            guard let h = FileHandle(forReadingAtPath: path) else { continue }
+            let size = (try? h.seekToEnd()) ?? 0
+            try? h.seek(toOffset: size > 256 * 1024 ? size - 256 * 1024 : 0)
+            let text = LogText.clean(String(decoding: h.readDataToEndOfFile(), as: UTF8.self)); try? h.close()
+            var lines = text.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
+            if errors { lines = lines.filter(LogErrors.isError) }
+            out.append("── \(p.name) (\(path))")
+            out.append(contentsOf: lines.suffix(n))
+            if lines.isEmpty { out.append(errors ? "(no errors)" : "(empty)") }
+        }
+        return out.isEmpty ? "\(st.name) has no output yet. Start it with start_project." : out.joined(separator: "\n")
+    }
+
+    static func findProblems(_ env: Env) -> String {
+        let s = Sampler(); _ = s.sample(); Thread.sleep(forTimeInterval: 0.7)
+        let procs = s.sample().procs
+        var out = Insights.find(procs, registry: env.registry(), tunnels: Tunnels.find(procs)).map { "• \($0.title): \($0.text)" }
+        let open = Set(procs.flatMap { $0.listeners.map(\.port) })
+        for st in env.stacks() {
+            for p in st.parts {
+                guard let port = p.port, !open.contains(port) else { continue }
+                let tail = StackRunner.tail(StackRunner.logPath(st.root, p.name), lines: 12)
+                if let f = StartDiagnosis.diagnose(tail, root: st.root) { out.append("• \(st.name) · \(p.name) didn't start: \(f.title). \(f.detail)") }
+            }
+        }
+        for c in SavedPorts.clashes(env.stacks()) {
+            out.append("• Port \(c.port) is saved for more than one project: " + c.owners.map { "\(($0.root as NSString).lastPathComponent) · \($0.part)" }.joined(separator: ", "))
+        }
+        return out.isEmpty ? "Nothing is wrong right now." : out.joined(separator: "\n")
+    }
+
+    // MARK: - Ports
+
+    static func listPorts(_ project: String?, _ env: Env) -> String {
+        let r = env.registry()
+        var rows = env.procs().flatMap { p in p.listeners.map { (p, $0) } }.sorted { $0.1.port < $1.1.port }
+        if let project { rows = rows.filter { $0.0.project?.lowercased() == project.lowercased() } }
+        var seen = Set<String>()
+        let lines = rows.compactMap { p, l -> String? in
+            guard seen.insert("\(l.port) \(p.key.pid)").inserted else { return nil }
+            let owner = r?.owner(l.port).map { " · registry: \($0)" } ?? ""
+            return ":\(l.port) \(l.address == "*" ? "all interfaces" : l.address) — \(p.label) (PID \(p.key.pid))\(p.project.map { " · project \($0)" } ?? "")\(owner)"
+        }
+        return lines.isEmpty ? "Nothing is listening\(project.map { " for \($0)" } ?? "")." : lines.joined(separator: "\n")
+    }
+
+    static func portOwner(_ port: UInt16, _ env: Env) -> String {
+        let f = env.procs().filter { $0.listeners.contains { $0.port == port } }
+        let reg = env.registry()?.owner(port).map { "The registry gives :\(port) to \($0)." } ?? "No project has :\(port) in the registry."
+        if f.isEmpty { return "Nothing is listening on :\(port). \(reg)" }
+        return f.map { "\($0.label) (PID \($0.key.pid))\n  project \($0.project ?? "-")\n  folder  \($0.cwd)\n  command \($0.command)" }.joined(separator: "\n") + "\n" + reg
+    }
+
+    static func freePort(_ a: [String: Any], _ env: Env) throws -> String {
+        let used = Set(env.procs().flatMap { $0.listeners.map(\.port) }), r = env.registry()
+        let saved = Set(env.stacks().flatMap { $0.parts.compactMap(\.port) })
+        let from = a.int("from").flatMap(UInt16.init(exactly:)) ?? (a.string("kind") == "backend" ? 8100 : 4000)
+        let avoid = DevtopPorts.own.union([5000, 7000]) // Devtop's own, and AirPlay Receiver
+        guard let p = (from...UInt16.max).first(where: { !used.contains($0) && !saved.contains($0) && !avoid.contains($0) && r?.owner($0) == nil }) else { throw ToolFailure("No free port above \(from).") }
+        return "\(p)" + (r == nil ? "" : " (free now and not in the developer's port registry; add it there when you use it)")
+    }
+
+    static func stopPort(_ port: UInt16, _ env: Env) throws -> String {
+        let f = env.procs().filter { $0.listeners.contains { $0.port == port } }
+        if f.isEmpty { return "Nothing is listening on :\(port)." }
+        if f.contains(where: DevServer.isContainerHost) { throw ToolFailure(":\(port) belongs to Docker. Stop its container instead, so the others keep running.") }
+        if let p = f.first(where: { $0.projectRoot == nil }) { throw ToolFailure(":\(port) is \(p.label) (PID \(p.key.pid)), which isn't in a project folder. Devtop leaves it alone; ask the developer.") }
+        for p in f { let r = Stop.signal(p.key, force: false); if r != .sent && r != .gone { throw ToolFailure("Couldn't stop \(p.label) (PID \(p.key.pid)).") } }
+        for _ in 0..<50 { if !f.contains(where: { Stop.alive($0.key) }) { return "Stopped " + f.map { "\($0.label) (PID \($0.key.pid))" }.joined(separator: ", ") + "." }; Thread.sleep(forTimeInterval: 0.1) }
+        throw ToolFailure("Still running after 5 seconds.")
+    }
+
+    // MARK: - Domains, requests, mail, git
+
+    static func listDomains(_ env: Env) -> String {
+        let routes = env.routes()
+        if routes.isEmpty { return "No local domains. The developer adds them on Devtop's Domains screen." }
+        return routes.map { r in
+            let up = r.localPort.map { SystemLookup.connects(host: "127.0.0.1", port: $0, timeout: 0.3) ? "answering" : "not running" } ?? "remote"
+            return "\(r.secure ? "https" : "http")://\(r.sampleHost) → \(r.target) · \(r.enabled ? up : "off")\(r.project.map { " · project \(($0 as NSString).lastPathComponent)" } ?? "")"
+        }.joined(separator: "\n")
+    }
+
+    static func recentRequests(_ a: [String: Any]) throws -> String {
+        let domain = a.string("domain").map(DomainName.normalize)
+        let all: [AccessEntry]
+        do { all = try DaemonClient().logs(limit: 200, domain: domain) } catch { throw ToolFailure("Devtop's local domains aren't running, so there are no requests to show.") }
+        let rows = a.bool("failed_only") ? all.filter { $0.status >= 400 || $0.error != nil } : all
+        if rows.isEmpty { return "No \(a.bool("failed_only") ? "failed " : "")requests\(domain.map { " to \($0)" } ?? "") yet." }
+        let f = DateFormatter(); f.dateFormat = "HH:mm:ss"
+        return rows.prefix(60).map { e in "\(f.string(from: e.time)) \(e.status) \(e.method) \(e.domain)\(e.path) \(e.millis) ms\(e.error.map { " — \($0)" } ?? "")" }.joined(separator: "\n")
+    }
+
+    static func readMail(_ a: [String: Any], _ env: Env) -> String {
+        let fm = FileManager.default
+        let files = ((try? fm.contentsOfDirectory(atPath: env.mail)) ?? []).filter { $0.hasSuffix(".eml") }.map { env.mail + "/" + $0 }
+        let dated = files.map { ($0, (try? fm.attributesOfItem(atPath: $0)[.modificationDate] as? Date) ?? .distantPast) }.sorted { $0.1 > $1.1 }
+        let to = a.string("to")?.lowercased(), n = min(max(a.int("count") ?? 5, 1), 20)
+        var out: [String] = []
+        for (path, date) in dated {
+            guard out.count < n, let raw = try? String(contentsOfFile: path, encoding: .utf8) else { continue }
+            let m = MailParser.parse(raw, id: (path as NSString).lastPathComponent, received: date)
+            if let to, !m.to.contains(where: { $0.lowercased().contains(to) }) { continue }
+            let body = m.text ?? m.html.map(stripTags) ?? ""
+            let links = links(in: (m.html ?? "") + "\n" + (m.text ?? ""))
+            var s = "From: \(m.from)\nTo: \(m.to.joined(separator: ", "))\nSubject: \(m.subject)\nReceived: \(ISO8601DateFormatter().string(from: date))"
+            if !links.isEmpty { s += "\nLinks:\n" + links.map { "  \($0)" }.joined(separator: "\n") }
+            s += "\n\n" + String(body.trimmingCharacters(in: .whitespacesAndNewlines).prefix(2000))
+            out.append(s)
+        }
+        if out.isEmpty { return "No mail\(to.map { " to \($0)" } ?? "") yet. Projects send to Devtop with MAIL_HOST=127.0.0.1 and MAIL_PORT=8135." }
+        return out.joined(separator: "\n\n────────\n\n")
+    }
+
+    static func links(in s: String) -> [String] {
+        guard let re = try? NSRegularExpression(pattern: #"https?://[^\s"'<>)\]]+"#) else { return [] }
+        var seen = Set<String>()
+        return re.matches(in: s, range: NSRange(s.startIndex..., in: s)).compactMap { Range($0.range, in: s).map { String(s[$0]).replacingOccurrences(of: "&amp;", with: "&") } }
+            .filter { seen.insert($0).inserted && !$0.contains("w3.org") }.prefix(15).map { $0 }
+    }
+    static func stripTags(_ html: String) -> String {
+        html.replacingOccurrences(of: "<style[\\s\\S]*?</style>", with: "", options: .regularExpression)
+            .replacingOccurrences(of: "<[^>]+>", with: " ", options: .regularExpression)
+            .replacingOccurrences(of: "[ \\t]+", with: " ", options: .regularExpression)
+            .replacingOccurrences(of: "\\n\\s*\\n+", with: "\n\n", options: .regularExpression)
+    }
+
+    static func checkpoint(_ a: [String: Any], _ env: Env) throws -> String {
+        let root: String
+        if a.string("project") == nil, let f = a.string("folder") { root = (f as NSString).expandingTildeInPath }
+        else { root = try stack(a, env).root }
+        let s = try Checkpoint.save(root, message: a.string("message") ?? "Checkpoint")
+        return "Saved \(s.files) changed files as \(s.ref) (commit \(s.commit.prefix(12))). Restore with: \(s.restoreCommand)"
+    }
+}

@@ -19,7 +19,7 @@ public struct Query {
             case "port": return v.isEmpty ? nil : UInt16(v).map(Term.port) ?? .text(s)
             case "pid": return v.isEmpty ? nil : Int32(v).map(Term.pid) ?? .text(s)
             case "project": return v.isEmpty ? nil : .project(v)
-            case "is": return ["server", "agent", "zombie", "exposed", "orphan", "mine"].contains(v) ? .kind(v) : v.isEmpty ? nil : .text(s)
+            case "is": return ["server", "agent", "zombie", "exposed", "orphan", "mine", "project"].contains(v) ? .kind(v) : v.isEmpty ? nil : .text(s)
             case "name": return v.isEmpty ? nil : .name(v)
             default: break
             }
@@ -43,6 +43,7 @@ public struct Query {
                 case "zombie": return p.zombie
                 case "exposed": return p.listeners.contains { !$0.address.hasPrefix("127.") && $0.address != "::1" }
                 case "orphan": return p.ppid == 1 && p.projectRoot != nil
+                case "project": return p.projectRoot != nil
                 default: return p.uid == getuid()
                 }
             case .port(let n): return p.listeners.contains { $0.port == n }

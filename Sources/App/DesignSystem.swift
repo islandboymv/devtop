@@ -4,28 +4,36 @@ import SwiftUI
 // The app's building blocks. Screens use these instead of styling things themselves,
 // so the same kind of thing always looks and behaves the same way.
 //
-// Liquid Glass (macOS 26+) is the app's one surface: cards, controls, panels, toolbar and sidebar.
+// One solid surface for everything Devtop draws (cards, segments, menus, floating panels) on one flat window colour.
+// No Liquid Glass: macOS still draws its own chrome (toolbar, menus), and nothing of Devtop's is translucent.
 
 enum Metrics {
-    static let page: CGFloat = 20      // screen edge padding
-    static let section: CGFloat = 20   // between sections of a screen
-    static let gap: CGFloat = 12       // between cards in a grid
-    static let inner: CGFloat = 10     // between rows inside a card
-    static let cardPadding: CGFloat = 14
+    /// View › Compact: tighter cards and rows, for more on screen. The window rebuilds its content when it changes.
+    static var compact: Bool { UserDefaults.standard.bool(forKey: "compactLayout") }
+    static let page: CGFloat = 24      // screen edge padding (the same when compact: the toolbar title lines up with it)
+    static var section: CGFloat { compact ? 18 : 24 }   // between sections of a screen
+    static var gap: CGFloat { compact ? 10 : 12 }       // between cards in a grid
+    static var inner: CGFloat { compact ? 8 : 10 }      // between rows inside a card
+    static var cardPadding: CGFloat { compact ? 12 : 16 }
+    /// A table row's padding above and below its content.
+    static var rowPadding: CGFloat { compact ? 6 : 9 }
     static let radius: CGFloat = 14
     static let icon: CGFloat = 18      // app and runtime icons in rows
     static let titleInset: CGFloat = 15 // the toolbar title's extra lead, so it starts where the screen's content does
+    static let control: CGFloat = 30   // buttons, fields, dropdowns and segments
+    static let smallControl: CGFloat = 24
+    /// Width of a table row's actions on the right (two small square buttons), shared by the rows and their column header.
+    static let rowActions: CGFloat = 66
+    static let controlRadius: CGFloat = 7
 }
 
 // MARK: Surfaces
 //
-// Liquid Glass throughout: the system draws it for the sidebar, toolbar, popovers, menus and controls; Devtop adds it
-// to cards, sheets, Settings and the palette, all over one soft backdrop that the glass refracts. Screens never style surfaces or controls themselves;
-// they use `card()`, `well()`, `primaryAction()`, `secondaryAction()`, `TextInput`, `MenuPicker` and `IconButton`.
-// The `compiler` checks let the project build with Xcode 16, whose SDK has no glass APIs.
+// Screens never style surfaces or controls themselves; they use `card()`, `well()`, `floatingSurface()`,
+// `primaryAction()`, `secondaryAction()`, `TextInput`, `MenuPicker`, `Segments`, `IconButton` and the parts below.
 
 extension View {
-    /// A content card: a material panel over the backdrop. Every card looks the same; state shows in its pills and
+    /// A content card: the solid surface. Every card looks the same; state shows in its pills and
     /// icons, not its outline. `tint` is accepted for older call sites and ignored. `fill` stretches it to match grid neighbours.
     func card(_ tint: NSColor? = nil, fill: Bool = false) -> some View {
         padding(Metrics.cardPadding)
@@ -33,26 +41,14 @@ extension View {
             .contentPanel(cornerRadius: Metrics.radius)
     }
 
-    /// The glass behind a card: Liquid Glass on macOS 26 (applied to the card itself, so its content stays on top),
-    /// a within-window material before that. It refracts Devtop's own backdrop, never the desktop, and is never tinted.
+    /// A card's surface: solid, one step up from the window, with a fine border (and a soft shadow in light mode).
     @ViewBuilder func contentPanel(cornerRadius: CGFloat) -> some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        modifier(Frosted(shape: shape))
+        modifier(Surface(radius: cornerRadius))
     }
 
-    /// A floating control surface (the ⌘K palette, the range control): Liquid Glass on macOS 26, a material before that.
-    @ViewBuilder func glassSurface(cornerRadius: CGFloat = 18, interactive: Bool = false) -> some View {
-        #if compiler(>=6.2)
-        if #available(macOS 26, *) {
-            glassEffect(interactive ? .regular.interactive() : .regular, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-        } else { materialSurface(cornerRadius) }
-        #else
-        materialSurface(cornerRadius)
-        #endif
-    }
-    fileprivate func materialSurface(_ r: CGFloat) -> some View {
-        background { ContentMaterial(material: .popover).clipShape(RoundedRectangle(cornerRadius: r, style: .continuous)) }
-            .overlay(RoundedRectangle(cornerRadius: r, style: .continuous).strokeBorder(Color.primary.opacity(0.12)))
+    /// Something that floats over the window (the ⌘K palette, the sidebar's stats): the card surface with a shadow.
+    func floatingSurface(cornerRadius: CGFloat = 18) -> some View {
+        modifier(Surface(radius: cornerRadius, floating: true))
     }
 
     /// A recessed area inside a card for text that scrolls: logs, command output.
@@ -60,197 +56,112 @@ extension View {
         background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
-    /// The main action of a card or sheet: the system's prominent glass button, capsule-shaped.
-    @ViewBuilder func primaryAction() -> some View {
-        #if compiler(>=6.2)
-        if #available(macOS 26, *) { buttonStyle(.glassProminent).buttonBorderShape(.capsule) } else { buttonStyle(.borderedProminent).buttonBorderShape(.capsule) }
-        #else
-        buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
-        #endif
-    }
-    /// Every other text button: the system's glass button, capsule-shaped.
-    @ViewBuilder func secondaryAction() -> some View {
-        #if compiler(>=6.2)
-        if #available(macOS 26, *) { buttonStyle(.glass).buttonBorderShape(.capsule) } else { buttonStyle(.bordered).buttonBorderShape(.capsule) }
-        #else
-        buttonStyle(.bordered).buttonBorderShape(.capsule)
-        #endif
-    }
+    /// The main action of a card or sheet: filled with the accent colour.
+    func primaryAction() -> some View { buttonStyle(DevtopButtonStyle(role: .primary)) }
+    /// Every other text button: outlined, with its icon beside its name.
+    func secondaryAction() -> some View { buttonStyle(DevtopButtonStyle(role: .normal)) }
+    /// Stopping or removing something: a red outline and red text, so it reads as the action with consequences.
+    func destructiveAction() -> some View { buttonStyle(DevtopButtonStyle(role: .destructive)) }
+    /// Starting something: filled green.
+    func startAction() -> some View { buttonStyle(DevtopButtonStyle(role: .start)) }
+    /// A dropdown: an outlined box the same height as the buttons and fields beside it.
+    func menuButton() -> some View { modifier(MenuButtonBox()) }
 
-    /// Stopping or removing something: glass tinted red, so it reads as the action with consequences.
-    @ViewBuilder func destructiveAction() -> some View { tintedAction(Tone.critical.color) }
-    /// Starting something: glass tinted green.
-    @ViewBuilder func startAction() -> some View { tintedAction(Tone.good.color) }
-    @ViewBuilder private func tintedAction(_ c: NSColor) -> some View {
-        #if compiler(>=6.2)
-        if #available(macOS 26, *) {
-            // The label carries the colour; the glass takes a little of it too (on its own it barely shows on small buttons).
-            buttonStyle(.glass(.regular.tint(Color(nsColor: c).opacity(0.18)))).buttonBorderShape(.capsule).foregroundStyle(Color(nsColor: c))
-        } else { buttonStyle(.bordered).buttonBorderShape(.capsule).tint(Color(nsColor: c)) }
-        #else
-        buttonStyle(.bordered).buttonBorderShape(.capsule).tint(Color(nsColor: c))
-        #endif
+    /// The one text field look: an outlined box (see `ControlBox`).
+    func inputField() -> some View {
+        textFieldStyle(.plain).padding(.horizontal, 9).frame(height: Metrics.control).modifier(ControlBox())
     }
-    /// A dropdown: a glass capsule that opens a Liquid Glass menu below it (not the old pop-up over the button).
-    @ViewBuilder func glassMenu() -> some View {
-        #if compiler(>=6.2)
-        if #available(macOS 26, *) {
-            // Real Liquid Glass on the control itself (a glass button style on a menu came out as a flat dark capsule),
-            // as tall as the sliding glass segments it sits beside, and lighting up under the pointer.
-            menuStyle(.button).buttonStyle(.borderless).menuIndicator(.visible)
-                .padding(.horizontal, 14).frame(height: 36)
-                .glassEffect(.regular.interactive(), in: .capsule)
-                .fixedSize()
-        }
-        else { menuStyle(.button).buttonStyle(.bordered).buttonBorderShape(.capsule).menuIndicator(.visible).fixedSize() }
-        #else
-        menuStyle(.button).buttonStyle(.bordered).buttonBorderShape(.capsule).menuIndicator(.visible).fixedSize()
-        #endif
-    }
-
-    /// The one text field look: the system's standard field.
-    func inputField() -> some View { textFieldStyle(.roundedBorder) }
 }
 
-/// Frosted glass: Liquid Glass with a light white frosting and a fine highlight along the top edge, so a card reads as a
-/// pane of frosted glass in both appearances. Before macOS 26, a within-window material with the same edge.
-struct Frosted: ViewModifier {
-    let shape: RoundedRectangle
-    @Environment(\.colorScheme) private var scheme
-    /// Settings › General › Glass: 0 is clear glass, 1 is fully frosted.
-    @AppStorage(GlassStyle.frostKey) private var frost = GlassStyle.defaultFrost
+/// The ⌄ menu's box: as tall as the buttons beside it, shorter at the small control size.
+struct MenuButtonBox: ViewModifier {
+    @Environment(\.controlSize) private var size
     func body(content: Content) -> some View {
-        // 0: a crystal-clear pane (the default). Up to 0.15: Apple's clear glass. Up to 0.3: plain regular glass. 0.3…1: a growing white frosting
-        // and a fine highlight along the top edge.
-        let dark = scheme == .dark, f = min(1, max(0, frost)), extra = max(0, (f - GlassStyle.plainFrost) / (1 - GlassStyle.plainFrost))
-        let edge = LinearGradient(colors: [Color.white.opacity((dark ? 0.22 : 0.75) * extra), Color.white.opacity((dark ? 0.04 : 0.2) * extra)], startPoint: .top, endPoint: .bottom)
-        #if compiler(>=6.2)
-        if #available(macOS 26, *) {
-            if f < 0.05 {
-                // The clearest end: a crystal pane with no frosting, just a faint wash and a bright glass edge.
-                let crystal = LinearGradient(colors: [Color.white.opacity(dark ? 0.32 : 0.8), Color.white.opacity(dark ? 0.06 : 0.25)], startPoint: .top, endPoint: .bottom)
-                // Light mode: white on a near-white backdrop disappears, so the pane is whiter, sits on a soft shadow
-                // and has a faint dark hairline under its bright edge.
-                content.background {
-                    shape.fill(Color.white.opacity(dark ? 0.035 : 0.6))
-                        .shadow(color: .black.opacity(dark ? 0 : 0.1), radius: 12, y: 4)
-                }
-                .overlay { if !dark { shape.strokeBorder(Color.black.opacity(0.1), lineWidth: 1) } }
-                .overlay(shape.strokeBorder(crystal, lineWidth: 1))
-            } else {
-                content.glassEffect(f < 0.15 ? .clear : .regular.tint(extra > 0 ? Color.white.opacity((dark ? 0.16 : 0.7) * extra) : nil), in: shape)
-                    .overlay { if !dark { shape.strokeBorder(Color.black.opacity(0.1), lineWidth: 1) } }
-                    .overlay(shape.strokeBorder(edge, lineWidth: 1))
-            }
-        } else { fallback(content, edge) }
-        #else
-        fallback(content, edge)
-        #endif
-    }
-    private func fallback(_ content: Content, _ edge: LinearGradient) -> some View {
-        content.background { ContentMaterial().clipShape(shape) }.overlay(shape.strokeBorder(edge, lineWidth: 1))
+        let small = size == .small || size == .mini
+        content.menuStyle(.button).buttonStyle(.borderless).menuIndicator(.visible)
+            .padding(.horizontal, small ? 8 : 10).frame(height: small ? Metrics.smallControl : Metrics.control)
+            .modifier(ControlBox(radius: small ? 6 : Metrics.controlRadius))
+            .fixedSize()
     }
 }
 
-/// The glass setting shared by the cards and the preview in Settings.
-enum GlassStyle {
-    static let frostKey = "glassFrost"
-    /// Where plain regular glass sits on the slider; frosting starts above it.
-    static let plainFrost = 0.3
-    /// The default: clear glass over the colourful background.
-    static let defaultFrost = 0.0
-    static let backdropKey = "backdrop", neutral = "neutral", colourful = "colourful", defaultBackdrop = colourful
-    /// How strong the colourful background's glows are: 0 subtle, 1 vivid. Light and dark each keep their own;
-    /// dark starts fully subtle, so the window is calm at night.
-    static let glowKey = "glow", defaultGlow = 0.6
-    static let glowDarkKey = "glowDark", defaultGlowDark = 0.0
-    static func glow(dark: Bool) -> Double {
-        let d = UserDefaults.standard
-        return dark ? d.object(forKey: glowDarkKey) as? Double ?? defaultGlowDark : d.object(forKey: glowKey) as? Double ?? defaultGlow
-    }
+/// Every text button: a rounded rectangle with a fine outline, the icon beside the name. Primary is filled with the
+/// accent colour; start and destructive take green or red for their text and outline. Small control size is shorter.
+struct DevtopButtonStyle: ButtonStyle {
+    var role: ActionRole = .normal
+    func makeBody(configuration c: Configuration) -> some View { DevtopButton(role: role, label: c.label, pressed: c.isPressed) }
 }
-
-/// Settings › General: how frosted the glass cards are, with a live preview over the app's backdrop.
-struct GlassSetting: View {
-    @AppStorage(GlassStyle.frostKey) private var frost = GlassStyle.defaultFrost
-    @AppStorage(GlassStyle.backdropKey) private var backdrop = GlassStyle.defaultBackdrop
-    @AppStorage(GlassStyle.glowKey) private var glowLight = GlassStyle.defaultGlow
-    @AppStorage(GlassStyle.glowDarkKey) private var glowDark = GlassStyle.defaultGlowDark
+private struct DevtopButton<L: View>: View {
+    let role: ActionRole, label: L, pressed: Bool
+    @Environment(\.controlSize) private var size
+    @Environment(\.isEnabled) private var enabled
     @Environment(\.colorScheme) private var scheme
-    /// The slider sets the background for the mode Devtop is showing now.
-    private var glow: Binding<Double> { scheme == .dark ? $glowDark : $glowLight }
-    private var isDefault: Bool {
-        abs(frost - GlassStyle.defaultFrost) < 0.01 && backdrop == GlassStyle.defaultBackdrop
-            && abs(glowLight - GlassStyle.defaultGlow) < 0.01 && abs(glowDark - GlassStyle.defaultGlowDark) < 0.01
-    }
+    @State private var hovering = false
     var body: some View {
-        SwiftUI.Section {
-            Picker("Background", selection: $backdrop) {
-                Text("Colourful").tag(GlassStyle.colourful)
-                Text("Neutral").tag(GlassStyle.neutral)
-            }
-            VStack(alignment: .leading, spacing: 12) {
-                ZStack {
-                    Backdrop()
-                    HStack(spacing: 10) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Label("Preview", systemImage: "square.stack.3d.up").font(.headline)
-                            Text("Cards look like this.").foregroundStyle(.secondary)
-                            Text(":4000 · shop-web").font(.system(.body, design: .monospaced))
-                        }.card()
-                        VStack(alignment: .leading, spacing: 4) {
-                            Label("Network", systemImage: "wifi").foregroundStyle(Color(nsColor: Tone.warning.color))
-                            Text("Running").foregroundStyle(Color(nsColor: Tone.good.color))
-                            Text("Public").foregroundStyle(Color(nsColor: Tone.critical.color))
-                        }.font(.callout.weight(.medium)).card()
-                    }.padding(14)
-                }
-                .frame(height: 140)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .accessibilityHidden(true)
-                HStack(spacing: 10) {
-                    Text("Clear").font(.caption).foregroundStyle(.secondary)
-                    Slider(value: $frost, in: 0...1) { Text("Glass") }.labelsHidden()
-                    Text("Frosted").font(.caption).foregroundStyle(.secondary)
-                }
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel("Glass")
-                HStack(spacing: 10) {
-                    Text("Subtle").font(.caption).foregroundStyle(.secondary)
-                    Slider(value: glow, in: 0...1) { Text("Glow") }.labelsHidden()
-                    Text("Vivid").font(.caption).foregroundStyle(.secondary)
-                }
-                .disabled(backdrop != GlassStyle.colourful)
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel("Background glow")
-                .accessibilityValue("\(Int((glow.wrappedValue * 100).rounded())) percent")
-                .accessibilityValue(frost < 0.1 ? "Clear" : abs(frost - GlassStyle.defaultFrost) < 0.01 ? "Default" : "\(Int((frost * 100).rounded())) percent")
-            }
-        } header: { Text("Glass and background") } footer: {
-            HStack {
-                Text("The first slider sets how clear the glass is, the second how strong the colourful background glows. Neutral keeps every card the same colour. Changes show straight away.").font(.caption).foregroundStyle(.secondary)
-                Spacer()
-                Button("Default") { frost = GlassStyle.defaultFrost; backdrop = GlassStyle.defaultBackdrop; glowLight = GlassStyle.defaultGlow; glowDark = GlassStyle.defaultGlowDark }.font(.caption).buttonStyle(.link)
-                    .disabled(isDefault)
-            }
+        let small = size == .small || size == .mini
+        let shape = RoundedRectangle(cornerRadius: small ? 6 : Metrics.controlRadius, style: .continuous)
+        let tint: Color? = switch role {
+        case .start: Color(nsColor: Tone.good.color)
+        case .destructive: Color(nsColor: Tone.critical.color)
+        default: nil
         }
-        // The widgets take the same look (Settings › General › Widgets).
-        .onChange(of: backdrop) { WidgetFeed.refresh() }
-        .onChange(of: frost) { WidgetFeed.refresh() }
-        .onChange(of: glowLight) { WidgetFeed.refresh() }
-        .onChange(of: glowDark) { WidgetFeed.refresh() }
+        let lift = enabled ? (pressed ? 0.08 : hovering ? 0.04 : 0) : 0
+        let fill: Color = switch role {
+        case .primary: Color.accentColor.opacity(pressed ? 0.8 : hovering ? 0.9 : 1)
+        case .start: (tint ?? .primary).opacity(pressed ? 0.8 : hovering ? 0.9 : 1)
+        case .destructive: (tint ?? .primary).opacity(0.16 + lift * 1.5)
+        case .normal: Color.primary.opacity((scheme == .dark ? 0.05 : 0.03) + lift)
+        }
+        let line: Color = switch role {
+        case .primary, .start: .clear
+        case .destructive: (tint ?? .primary).opacity(0.7)
+        case .normal: Color(nsColor: Theme.controlBorder)
+        }
+        label
+            .labelStyle(.titleAndIcon)
+            .font(small ? .callout.weight(.medium) : .body.weight(.medium))
+            .lineLimit(1)
+            .foregroundStyle(role == .primary || role == .start ? Color.white : tint ?? Color.primary)
+            .padding(.horizontal, small ? 8 : 12)
+            .frame(minHeight: small ? Metrics.smallControl : Metrics.control)
+            .background(fill, in: shape)
+            .overlay(shape.strokeBorder(line, lineWidth: 1))
+            .contentShape(shape)
+            .opacity(enabled ? 1 : 0.45)
+            .onHover { hovering = $0 }
+            .animation(Motion.content, value: hovering)
     }
 }
 
-/// A standard macOS material for the content layer, blended within the window so only the app's own backdrop shows through.
-struct ContentMaterial: NSViewRepresentable {
-    var material: NSVisualEffectView.Material = .contentBackground
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let v = NSVisualEffectView()
-        v.material = material; v.blendingMode = .withinWindow; v.state = .followsWindowActiveState
-        return v
+/// The outline every field, dropdown and segmented control shares: a slightly recessed fill and a fine border.
+struct ControlBox: ViewModifier {
+    var radius: CGFloat = Metrics.controlRadius
+    @Environment(\.colorScheme) private var scheme
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        content
+            .background(Color.primary.opacity(scheme == .dark ? 0.04 : 0.02), in: shape)
+            .overlay(shape.strokeBorder(Color(nsColor: Theme.controlBorder), lineWidth: 1))
     }
-    func updateNSView(_ v: NSVisualEffectView, context: Context) { v.material = material }
+}
+
+/// Devtop's one surface: a solid fill one step up from the window, a fine border, and in light mode a soft shadow so a
+/// white card still separates from the light window. Floating surfaces get a stronger shadow.
+struct Surface: ViewModifier {
+    let radius: CGFloat
+    var floating = false
+    var capsule = false
+    @Environment(\.colorScheme) private var scheme
+    func body(content: Content) -> some View {
+        let dark = scheme == .dark
+        let shape = RoundedRectangle(cornerRadius: capsule ? 999 : radius, style: .continuous)
+        content
+            .background {
+                shape.fill(Color(nsColor: Theme.card))
+                    .shadow(color: .black.opacity(floating ? (dark ? 0.45 : 0.14) : (dark ? 0 : 0.05)), radius: floating ? 18 : 3, y: floating ? 8 : 1)
+            }
+            .overlay(shape.strokeBorder(Color(nsColor: Theme.border), lineWidth: 1))
+    }
 }
 
 /// The one text field: the system's standard field, so it matches macOS everywhere.
@@ -267,61 +178,28 @@ struct TextInput: View {
     }
 }
 
-/// The one menu picker: the system's pop-up button (glass on macOS 26), sized to its content.
+/// The one menu picker: a pull-down with the choices checked inside, sized to its content.
 struct MenuPicker<T: Hashable>: View {
     let options: [T]
     @Binding var selection: T
     var label: (T) -> String
     var body: some View {
-        // A pull-down on glass with the choices checked inside, like the rest of macOS 26's menus.
         Menu {
             Picker("", selection: $selection) { ForEach(options, id: \.self) { Text(label($0)).tag($0) } }
                 .pickerStyle(.inline).labelsHidden()
         } label: { Text(label(selection)).lineLimit(1) }
-            .glassMenu()
+            .menuButton()
     }
 }
 
-/// The one background behind the whole window, sidebar included, for the glass to refract. Settings › General ›
-/// Background picks Neutral (colourless light and shade, so every card is the same colour) or Colourful (soft blue,
-/// purple and teal glows, which the glass picks up as a gentle, uneven tint).
+/// The window's background: one flat colour behind everything, sidebar included.
 struct Backdrop: View {
-    var body: some View {
-        BackdropFill()
-            .ignoresSafeArea()
-            .extendedUnderPanels()
-            .accessibilityHidden(true)
-    }
+    var body: some View { BackdropFill().ignoresSafeArea().accessibilityHidden(true) }
 }
 
-/// The backdrop's colours, filling whatever frame it's given.
+/// The background colour, filling whatever frame it's given.
 struct BackdropFill: View {
-    @Environment(\.colorScheme) private var scheme
-    @AppStorage(GlassStyle.backdropKey) private var style = GlassStyle.defaultBackdrop
-    @AppStorage(GlassStyle.glowKey) private var glowLight = GlassStyle.defaultGlow
-    @AppStorage(GlassStyle.glowDarkKey) private var glowDark = GlassStyle.defaultGlowDark
-    var body: some View {
-        let dark = scheme == .dark, g = min(1, max(0, dark ? glowDark : glowLight))
-        ZStack {
-            Color(nsColor: Theme.background)
-            if style == GlassStyle.colourful {
-                // Strong enough to give the clear glass real colour and contrast to show.
-                // Darker between the glows and stronger in them, for more contrast.
-                let o = dark ? 0.15 + 0.4 * g : 0.08 + 0.22 * g
-                if dark { Color.black.opacity(0.45) }
-                RadialGradient(colors: [Color(nsColor: Theme.cpu).opacity(o), .clear], center: UnitPoint(x: 0.1, y: 0.0), startRadius: 0, endRadius: 660)
-                RadialGradient(colors: [Color(nsColor: Theme.network).opacity(o), .clear], center: UnitPoint(x: 0.98, y: 0.3), startRadius: 0, endRadius: 600)
-                RadialGradient(colors: [Color(nsColor: Theme.cpu2).opacity(o * 0.8), .clear], center: UnitPoint(x: 0.35, y: 1.05), startRadius: 0, endRadius: 620)
-                RadialGradient(colors: [Color(nsColor: Theme.network2).opacity(o * 0.65), .clear], center: UnitPoint(x: 1.0, y: 1.0), startRadius: 0, endRadius: 500)
-            } else {
-                let light = Color.white.opacity(dark ? 0.07 : 0.7), shade = Color.black.opacity(dark ? 0.25 : 0.05)
-                LinearGradient(colors: [Color.white.opacity(dark ? 0.04 : 0.5), .clear], startPoint: .top, endPoint: .bottom)
-                RadialGradient(colors: [light, .clear], center: UnitPoint(x: 0.2, y: 0.1), startRadius: 0, endRadius: 520)
-                RadialGradient(colors: [light, .clear], center: UnitPoint(x: 0.85, y: 0.55), startRadius: 0, endRadius: 480)
-                RadialGradient(colors: [shade, .clear], center: UnitPoint(x: 0.45, y: 0.95), startRadius: 0, endRadius: 560)
-            }
-        }
-    }
+    var body: some View { Color(nsColor: Theme.background) }
 }
 
 /// The window's size, for drawing pieces of the one backdrop in place (see `WindowAlignedBackdrop`).
@@ -336,7 +214,7 @@ extension EnvironmentValues {
 /// The window's backdrop, drawn as the piece that falls behind this view: laid out at the window's full size and
 /// shifted by where this view sits in the window. Every surface that draws it (the sidebar, the content area, the
 /// window's own background) shows one continuous background, so the window reads as a single surface rather than a
-/// glass sidebar beside a separate content pane.
+/// sidebar beside a separate content pane.
 struct WindowAlignedBackdrop: View {
     @Environment(\.windowSize) private var window
     var body: some View {
@@ -371,7 +249,7 @@ private struct MeasuresWindow: ViewModifier {
 extension View {
     /// Full screen keeps the toolbar showing (macOS 15). The toolbar keeps its system background: hiding it
     /// (`toolbarBackground(.hidden, for: .windowToolbar)`) turned the corner over the sidebar dark in full screen, and the
-    /// window background below already shows through the toolbar's glass, in a window and in full screen.
+    /// window background below shows through the toolbar, in a window and in full screen.
     @ViewBuilder func toolbarInFullScreen() -> some View {
         if #available(macOS 15, *) {
             // The toolbar draws no background of its own, so the one window backdrop shows through it on every screen.
@@ -534,6 +412,17 @@ private struct ScreenTitle: View {
     }
 }
 
+extension ToolbarContent {
+    /// A toolbar item that draws its own controls, without the shared background macOS 26 puts behind toolbar items.
+    @ToolbarContentBuilder func plainToolbarItem() -> some ToolbarContent {
+        #if compiler(>=6.2)
+        if #available(macOS 26, *) { sharedBackgroundVisibility(.hidden) } else { self }
+        #else
+        self
+        #endif
+    }
+}
+
 enum ToolbarGap { case flexible, fixed }
 /// A gap between toolbar items (macOS 26). Earlier systems keep the system title, which already spaces them.
 @ToolbarContentBuilder func toolbarGap(_ kind: ToolbarGap) -> some ToolbarContent {
@@ -544,17 +433,6 @@ enum ToolbarGap { case flexible, fixed }
     #endif
 }
 
-extension View {
-    /// macOS 26: the backdrop continues under the sidebar and inspector, so they float as glass panels over it.
-    @ViewBuilder func extendedUnderPanels() -> some View {
-        #if compiler(>=6.2)
-        if #available(macOS 26, *) { backgroundExtensionEffect() } else { self }
-        #else
-        self
-        #endif
-    }
-}
-
 // MARK: Layout
 
 /// Every scrolling screen: same edge padding, same space between sections.
@@ -562,37 +440,31 @@ struct Screen<Content: View>: View {
     @ViewBuilder var content: Content
     var body: some View {
         ScrollView {
-            GlassGroup {
-                VStack(alignment: .leading, spacing: Metrics.section) { content }
-                    .padding(Metrics.page)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
+            VStack(alignment: .leading, spacing: Metrics.section) { content }
+                .padding(Metrics.page)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .softTopEdge()
+        .headerEdge()
         .defaultScrollAnchor(Tour.scene == "sessions" ? .bottom : nil) // the tour's session-chart scene starts at the bottom
     }
 }
 
 extension View {
+    /// The screen header's edge: content scrolling up stops at a solid band with a fine line under the title, instead of
+    /// running under it (macOS 26).
+    @ViewBuilder func headerEdge() -> some View {
+        #if compiler(>=6.2)
+        if #available(macOS 26, *) { scrollEdgeEffectStyle(.hard, for: .top) } else { self }
+        #else
+        self
+        #endif
+    }
     /// Content scrolling under the toolbar fades softly instead of meeting a hard edge (macOS 26).
     @ViewBuilder func softTopEdge() -> some View {
         #if compiler(>=6.2)
         if #available(macOS 26, *) { scrollEdgeEffectStyle(.soft, for: .top) } else { self }
         #else
         self
-        #endif
-    }
-}
-
-/// All the glass on a screen in one container, as Apple recommends: it renders faster, and neighbouring cards
-/// refract the same backdrop. Spacing 0 keeps cards separate; they never melt into each other.
-struct GlassGroup<Content: View>: View {
-    @ViewBuilder var content: Content
-    var body: some View {
-        #if compiler(>=6.2)
-        if #available(macOS 26, *) { GlassEffectContainer(spacing: 0) { content } } else { content }
-        #else
-        content
         #endif
     }
 }
@@ -612,10 +484,13 @@ struct Heading: View {
     var go: () -> Void = {}
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(title).font(.title3.weight(.semibold))
+            Text(title).font(.headline)
             if let count { Text("\(count)").foregroundStyle(.secondary).monospacedDigit() }
             Spacer()
-            if let link { Button(link, action: go).buttonStyle(.link) }
+            if let link {
+                Button(action: go) { HStack(spacing: 3) { Text(link); Image(systemName: "chevron.right").font(.caption.weight(.semibold)) } }
+                    .buttonStyle(.plain).foregroundStyle(Color.accentColor)
+            }
         }
     }
 }
@@ -666,19 +541,23 @@ typealias CardGrid = FillGrid
 
 // MARK: Small parts
 
-/// What a status means, and its colour: the system status colours, which adapt to light and dark mode and to
-/// Increase Contrast. Green is healthy, blue is information, orange needs a look, red is critical, grey is idle.
+/// What a status means, and its colour. Green is healthy, blue is information, orange needs a look, red is critical,
+/// grey is idle. Deep, saturated shades on white and bright ones on dark, so no state ever reads washed out.
 enum Tone {
     case good, neutral, info, warning, critical
     var color: NSColor {
         switch self {
-        case .good: .systemGreen
+        case .good: Theme.dyn(0x13823A, 0x34D17A)
         case .neutral: .secondaryLabelColor
-        case .info: .systemBlue
-        case .warning: .systemOrange
-        case .critical: .systemRed
+        case .info: Theme.dyn(0x1D5FD6, 0x5B9BFF)
+        case .warning: Theme.dyn(0xC24A06, 0xFF9F40)
+        case .critical: Theme.dyn(0xC9241B, 0xFF5F57)
         }
     }
+    /// The fill behind a tag in this tone.
+    var fill: Color { self == .neutral ? Color.primary.opacity(0.08) : Color(nsColor: color).opacity(0.18) }
+    /// The outline of a tag in this tone.
+    var line: Color { self == .neutral ? Color(nsColor: Theme.controlBorder) : Color(nsColor: color).opacity(0.6) }
 }
 
 /// Status in a capsule: Running, Stopped, Working, PHP 8.4…
@@ -688,7 +567,8 @@ struct Pill: View {
     init(_ text: String, _ tone: Tone) { self.text = text; color = tone.color }
     var body: some View {
         Text(text).font(.caption.weight(.medium)).foregroundStyle(Color(nsColor: color)).lineLimit(1)
-            .padding(.horizontal, 8).padding(.vertical, 2.5).background(Color(nsColor: color).opacity(0.15), in: Capsule())
+            .padding(.horizontal, 8).padding(.vertical, 2.5).background(Color(nsColor: color).opacity(0.18), in: Capsule())
+            .overlay(Capsule().strokeBorder(Color(nsColor: color).opacity(0.6), lineWidth: 1))
     }
 }
 
@@ -794,14 +674,14 @@ extension View {
     func fadesBetweenStates<V: Equatable>(_ phase: V) -> some View { animation(Motion.content, value: phase) }
 }
 
-/// A choice between a few options, in Liquid Glass: a glass track with the selected segment on the same tinted glass as
-/// the sidebar's current item. The glass slides to a new choice, and can be dragged from one segment to another and let
-/// go on the one wanted. Every segment is the same width, so the glass lands exactly on it.
-struct GlassSegments<T: Hashable, Item: View>: View {
+/// A choice between a few options: a track with the selected segment highlighted in the accent colour, like the
+/// sidebar's current item. The highlight slides to a new choice, and can be dragged from one segment to another and let
+/// go on the one wanted. Every segment is the same width, so the highlight lands exactly on it.
+struct Segments<T: Hashable, Item: View>: View {
     let options: [T]
     @Binding var selection: T
     var width: CGFloat = 64     // one segment
-    var height: CGFloat = 30
+    var height: CGFloat = Metrics.control - 6
     var help: (T) -> String = { _ in "" }
     @ViewBuilder var item: (T, Bool) -> Item
     @State private var dragX: CGFloat?
@@ -811,7 +691,7 @@ struct GlassSegments<T: Hashable, Item: View>: View {
         let maxX = width * CGFloat(max(0, options.count - 1))
         let x = dragX.map { min(max($0, 0), maxX) } ?? width * CGFloat(index)
         ZStack(alignment: .leading) {
-            SelectionGlass(lifted: dragX != nil)
+            SelectionHighlight(lifted: dragX != nil)
                 .frame(width: width, height: height)
                 .scaleEffect(dragX != nil ? 1.04 : 1)
                 .offset(x: x)
@@ -830,7 +710,7 @@ struct GlassSegments<T: Hashable, Item: View>: View {
             }
         }
         .padding(3)
-        .glassSurface(cornerRadius: 13)
+        .modifier(ControlBox(radius: Metrics.controlRadius + 1))
         // High priority: the segments are buttons, which would otherwise take the press and the drag never starts.
         // A click without movement still reaches the button.
         .highPriorityGesture(DragGesture(minimumDistance: 3)
@@ -843,7 +723,7 @@ struct GlassSegments<T: Hashable, Item: View>: View {
     }
 }
 
-extension GlassSegments where Item == AnyView {
+extension Segments where Item == AnyView {
     /// Text segments, such as time ranges.
     init(_ options: [T], selection: Binding<T>, width: CGFloat = 64, title: @escaping (T) -> String) {
         self.init(options: options, selection: selection, width: width) { o, on in
@@ -861,14 +741,47 @@ struct SummaryFigure: View {
     init(icon: String, title: String, value: String, _ detail: String, _ color: NSColor) {
         self.init(icon: icon, title: title, value: value, detail: detail, color: color)
     }
+    /// Colour means state, not category: a figure is tinted only when it is a warning or worse.
+    private var alarm: Bool { [Tone.critical.color, Tone.warning.color, Theme.critical].contains(color) }
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Label(title, systemImage: icon).font(.caption).foregroundStyle(Color(nsColor: color)).lineLimit(1)
-            Text(value).font(.system(size: 22, weight: .semibold, design: .rounded)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+            Label(title, systemImage: icon).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            Text(value).font(.system(size: 20, weight: .semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+                .foregroundStyle(alarm ? Color(nsColor: color) : .primary)
                 .contentTransition(.numericText()).animation(Motion.value, value: value)
             Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+extension SummaryFigure {
+    /// Click the figure to show only what it counts (the search field gets the filter); click again for everything.
+    /// An empty filter is the "everything" figure.
+    func filters(_ query: String, model: Model, what: String) -> some View {
+        FilterFigure(figure: self, query: query, model: model, what: what)
+    }
+}
+private struct FilterFigure: View {
+    let figure: SummaryFigure, query: String
+    @ObservedObject var model: Model
+    let what: String
+    @State private var hovering = false
+    var body: some View {
+        let on = !query.isEmpty && model.query == query
+        Button { model.query = on ? "" : query } label: {
+            figure.padding(.horizontal, 8).padding(.vertical, 6)
+                .background(RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous)
+                    .fill(Color.primary.opacity(on ? 0.08 : hovering ? 0.04 : 0)))
+                .overlay(RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous)
+                    .strokeBorder(on ? Color.accentColor : .clear, lineWidth: 1))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, -8).padding(.vertical, -6) // the highlight sits around the figure without moving it
+        .onHover { hovering = $0 }
+        .help(query.isEmpty ? "Show all \(what)" : on ? "Showing only \(what); click to show all" : "Show only \(what) (search \(query))")
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 
@@ -888,9 +801,24 @@ struct FillBar: View {
     }
 }
 
-struct Empty: View {
+/// Nothing to show yet: what would be here, why it isn't, and (optionally) the button that gets it there.
+struct Empty<Actions: View>: View {
     let title: String, icon: String, text: String
-    var body: some View { ContentUnavailableView(title, systemImage: icon, description: Text(text)).frame(maxWidth: .infinity, maxHeight: .infinity) }
+    @ViewBuilder var actions: Actions
+    var body: some View {
+        ContentUnavailableView {
+            // Explicit styles: the default vibrant ones wash out over the solid backdrop in dark mode.
+            Label(title, systemImage: icon).foregroundStyle(.primary)
+        } description: {
+            Text(text).foregroundStyle(.secondary).frame(maxWidth: 460)
+        } actions: {
+            actions
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+extension Empty where Actions == EmptyView {
+    init(title: String, icon: String, text: String) { self.init(title: title, icon: icon, text: text) { EmptyView() } }
 }
 
 /// A titled section: heading, then its content, with the same spacing everywhere.
@@ -956,7 +884,7 @@ extension Insight.Kind {
     }
 }
 
-/// Every sheet: title on top, content, then actions on the right. Sheets keep the system's own Liquid Glass background.
+/// Every sheet: title on top, content, then actions on the right, on the system's sheet background.
 struct SheetFrame<Content: View, Footer: View>: View {
     let title: String
     var symbol: String? = nil
@@ -973,25 +901,15 @@ struct SheetFrame<Content: View, Footer: View>: View {
             HStack(spacing: 8) { footer }.frame(maxWidth: .infinity, alignment: .trailing)
         }
         .padding(Metrics.page)
-        .glassSheet()
     }
 }
 
 extension View {
-    /// A sheet made of Liquid Glass (macOS 26): the system's opaque sheet background is cleared and the sheet's own
-    /// shape, concentric with its window corners, becomes glass over the dimmed window behind it.
-    @ViewBuilder func glassSheet() -> some View {
-        #if compiler(>=6.2)
-        if #available(macOS 26, *) {
-            presentationBackground(.clear).glassEffect(.regular, in: ConcentricRectangle())
-        } else { self }
-        #else
-        self
-        #endif
-    }
-    /// A Settings tab: its grouped form over the app's backdrop, so Settings has the same glass look as the window.
+    /// A Settings tab: its grouped form on the window's background, like the main window.
     func settingsPage() -> some View {
         scrollContentBackground(.hidden)   // the window's backdrop shows through
+            .buttonStyle(DevtopButtonStyle(role: .normal)) // Devtop's outlined buttons, not the system's, so Settings matches the app
+            .controlSize(.small)
     }
     /// Settings' title bar draws nothing of its own, so the backdrop runs up behind it like the main window's.
     @ViewBuilder func settingsTitleBar() -> some View {
@@ -1061,5 +979,665 @@ struct InspectorSection<Content: View>: View {
             Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
             content
         }
+    }
+}
+
+// MARK: Tags, actions and page parts
+
+/// A small capsule with an icon: one fact (HTTPS, a port, "Any subdomain"). Neutral ones are grey; a tone colours it.
+struct Chip: View {
+    let symbol: String, text: String, tone: Tone
+    var help = ""
+    init(_ symbol: String, _ text: String, _ tone: Tone, help: String = "") { self.symbol = symbol; self.text = text; self.tone = tone; self.help = help }
+    var body: some View {
+        Group { if symbol.isEmpty { Text(text) } else { Label(text, systemImage: symbol) } }.font(.caption.weight(.medium)).lineLimit(1)
+            .foregroundStyle(tone == .neutral ? Color.secondary : Color(nsColor: tone.color))
+            .padding(.horizontal, 7).padding(.vertical, 3)
+            .background(tone.fill, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(tone.line, lineWidth: 1))
+            .help(help)
+    }
+}
+
+/// Marks a `ChipRow` subview as the "+n" chip shown when n chips are left out.
+struct ChipOverflow: LayoutValueKey { static let defaultValue: Int? = nil }
+
+/// Chips on one line, at their natural widths, in order. When the line runs out, the next chip is shortened if at
+/// least `minimum` is left and the rest are left out, with the "+n" subview for how many (see `ChipOverflow`), so
+/// chips never squash into unreadable slivers and nothing goes missing without a sign.
+struct ChipRow: Layout {
+    var spacing: CGFloat = 8
+    var minimum: CGFloat = 64
+    private struct Plan { var widths: [CGFloat]; var more: Int? }
+    private func plan(_ width: CGFloat, _ subviews: Subviews) -> Plan {
+        let chips = subviews.filter { $0[ChipOverflow.self] == nil }
+        var more: [Int: CGFloat] = [:]
+        for v in subviews { if let k = v[ChipOverflow.self] { more[k] = v.sizeThatFits(.unspecified).width } }
+        let ideals = chips.map { $0.sizeThatFits(.unspecified).width }, n = chips.count
+        func tail(_ hidden: Int) -> CGFloat { hidden > 0 ? spacing + (more[hidden] ?? 0) : 0 }
+        for k in stride(from: n, through: 0, by: -1) {
+            let hidden = n - k
+            let base = ideals.prefix(k).reduce(0, +) + spacing * CGFloat(max(0, k - 1))
+            guard base + tail(hidden) - (k == 0 && hidden > 0 ? spacing : 0) <= width else { continue }
+            if hidden > 0 { // room to show the next one shortened?
+                let room = width - base - (k > 0 ? spacing : 0) - tail(hidden - 1)
+                if room >= minimum {
+                    let w = Array(ideals.prefix(k)) + [min(room, ideals[k])] + Array(repeating: 0, count: hidden - 1)
+                    return Plan(widths: w, more: hidden > 1 ? hidden - 1 : nil)
+                }
+            }
+            return Plan(widths: Array(ideals.prefix(k)) + Array(repeating: 0, count: hidden), more: hidden > 0 ? hidden : nil)
+        }
+        return Plan(widths: Array(repeating: 0, count: n), more: nil)
+    }
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? .infinity
+        let h = subviews.map { $0.sizeThatFits(.unspecified).height }.max() ?? 0
+        if width.isFinite { return CGSize(width: width, height: h) }
+        let p = plan(width, subviews)
+        return CGSize(width: p.widths.reduce(0, +) + spacing * CGFloat(max(0, p.widths.filter { $0 > 0 }.count - 1)), height: h)
+    }
+    func placeSubviews(in b: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let p = plan(b.width, subviews)
+        var x = b.minX, i = 0
+        let hide = CGPoint(x: -10_000, y: b.midY)
+        for v in subviews where v[ChipOverflow.self] == nil {
+            let w = p.widths[i]; i += 1
+            if w == 0 { v.place(at: hide, anchor: .leading, proposal: .zero); continue }
+            v.place(at: CGPoint(x: x, y: b.midY), anchor: .leading, proposal: ProposedViewSize(width: w, height: nil))
+            x += w + spacing
+        }
+        for v in subviews {
+            guard let k = v[ChipOverflow.self] else { continue }
+            if k == p.more { v.place(at: CGPoint(x: x, y: b.midY), anchor: .leading, proposal: .unspecified) }
+            else { v.place(at: hide, anchor: .leading, proposal: .zero) }
+        }
+    }
+}
+
+/// Chips that wrap onto more lines when there isn't room.
+struct FlowChips<Content: View>: View {
+    @ViewBuilder var content: Content
+    var body: some View { FlowLayout(spacing: 6) { content } }
+}
+struct FlowLayout: Layout {
+    var spacing: CGFloat = 6
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let w = proposal.width ?? .infinity
+        var x: CGFloat = 0, y: CGFloat = 0, row: CGFloat = 0, widest: CGFloat = 0
+        for v in subviews {
+            let s = v.sizeThatFits(.unspecified)
+            if x > 0, x + s.width > w { x = 0; y += row + spacing; row = 0 }
+            x += s.width + spacing; row = max(row, s.height); widest = max(widest, x - spacing)
+        }
+        return CGSize(width: min(widest, w), height: y + row)
+    }
+    func placeSubviews(in b: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = b.minX, y = b.minY, row: CGFloat = 0
+        for v in subviews {
+            let s = v.sizeThatFits(.unspecified)
+            if x > b.minX, x + s.width > b.maxX { x = b.minX; y += row + spacing; row = 0 }
+            v.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(s))
+            x += s.width + spacing; row = max(row, s.height)
+        }
+    }
+}
+
+/// A small card for one thing to do: an icon, a name, a line about it, and its action pinned to the bottom, so tiles
+/// side by side line their buttons up.
+struct ActionTile<Action: View>: View {
+    let icon: NSImage?, name: String, detail: String
+    @ViewBuilder var action: Action
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            if let icon { Image(nsImage: icon) }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(name).font(.callout.weight(.semibold))
+                Text(detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
+                action
+            }
+            .frame(maxHeight: .infinity, alignment: .topLeading)
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .card()
+    }
+}
+
+/// A status in a capsule with a dot: "● Running", "● Stopped". Pill is for labels; this is for state.
+struct StatusTag: View {
+    let text: String, tone: Tone
+    init(_ text: String, _ tone: Tone) { self.text = text; self.tone = tone }
+    var body: some View {
+        HStack(spacing: 5) {
+            Circle().fill(Color(nsColor: tone.color)).frame(width: 6, height: 6)
+            Text(text)
+        }
+        .font(.caption.weight(.medium)).lineLimit(1)
+        .foregroundStyle(tone == .neutral ? Color.secondary : Color(nsColor: tone.color))
+        .padding(.horizontal, 8).padding(.vertical, 2.5)
+        .background(tone.fill, in: Capsule())
+        .overlay(Capsule().strokeBorder(tone.line, lineWidth: 1))
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// A port in a small outlined box, monospaced: "4000", with a lock for HTTPS. `label` names what it is ("SMTP").
+struct PortTag: View {
+    let port: UInt16
+    var secure = false
+    var label: String? = nil
+    var body: some View {
+        HStack(spacing: 4) {
+            if secure { Image(systemName: "lock.shield").font(.system(size: 10, weight: .medium)) }
+            if let label { Text(label).font(.caption2.weight(.semibold)).foregroundStyle(.secondary) }
+            Text(verbatim: "\(port)").font(.caption.monospaced().weight(.medium))
+        }
+        .foregroundStyle(Color.primary)
+        .padding(.horizontal, 6).padding(.vertical, 2)
+        .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(Color(nsColor: Theme.controlBorder)))
+        .fixedSize()
+        .help(secure ? "Port \(port), HTTPS" : "Port \(port)")
+    }
+}
+
+/// What an action does to things, and so how it looks.
+enum ActionRole { case normal, primary, start, destructive }
+
+/// An action with its name next to its icon: "Open", "Logs", "Editor". The everyday button on cards and page headers;
+/// a bare `IconButton` is only for rows where the icon alone is obvious.
+struct ActionButton: View {
+    let title: String, symbol: String
+    var role: ActionRole = .normal
+    let action: () -> Void
+    init(_ title: String, symbol: String, role: ActionRole = .normal, action: @escaping () -> Void) {
+        self.title = title; self.symbol = symbol; self.role = role; self.action = action
+    }
+    @Environment(\.compactActions) private var compact
+    var body: some View {
+        let b = Button(action: action) {
+            if compact { Image(systemName: symbol).frame(minWidth: 16) } else { Label(title, systemImage: symbol).lineLimit(1).fixedSize() }
+        }
+        .help(compact ? title : "")
+        .accessibilityLabel(title)
+        return Group { switch role {
+        case .normal: b.secondaryAction()
+        case .primary: b.primaryAction()
+        case .start: b.startAction()
+        case .destructive: b.destructiveAction()
+        } }
+    }
+}
+
+private struct CompactActionsKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+    /// Set when a row of `ActionButton`s has no room for their labels: they show only their icons, named in help.
+    var compactActions: Bool {
+        get { self[CompactActionsKey.self] }
+        set { self[CompactActionsKey.self] = newValue }
+    }
+}
+
+/// "…": the rest of an item's actions, so a card shows only its main two or three.
+struct MoreMenu<Items: View>: View {
+    var help = "More"
+    @Environment(\.controlSize) private var size
+    @ViewBuilder var items: Items
+    var body: some View {
+        let small = size == .small || size == .mini
+        let side = small ? Metrics.smallControl : Metrics.control
+        Menu { items } label: { Image(systemName: "ellipsis").font(.callout.weight(.semibold)).foregroundStyle(.secondary) }
+            .menuStyle(.button).buttonStyle(.borderless).menuIndicator(.hidden)
+            .frame(width: side, height: side)
+            .modifier(ControlBox(radius: small ? 6 : Metrics.controlRadius))
+            .contentShape(Rectangle())
+            .help(help).accessibilityLabel(help)
+    }
+}
+
+/// An icon-only action in a square outlined box, for the end of a table row: stop, restart, open. The help text is
+/// its accessibility label.
+struct SquareIconButton: View {
+    let symbol: String, help: String
+    var tone: Tone? = nil
+    let action: () -> Void
+    init(_ symbol: String, _ help: String, tone: Tone? = nil, action: @escaping () -> Void) {
+        self.symbol = symbol; self.help = help; self.tone = tone; self.action = action
+    }
+    @Environment(\.controlSize) private var size
+    @State private var hovering = false
+    var body: some View {
+        let small = size == .small || size == .mini
+        let side = small ? Metrics.smallControl : Metrics.control
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: small ? 11 : 13, weight: .medium))
+                .foregroundStyle(tone.map { Color(nsColor: $0.color) } ?? (hovering ? Color.primary : Color.secondary))
+                .frame(width: side, height: side)
+                .background(Color.primary.opacity(hovering ? 0.06 : 0), in: RoundedRectangle(cornerRadius: small ? 6 : Metrics.controlRadius))
+                .modifier(ControlBox(radius: small ? 6 : Metrics.controlRadius))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).onHover { hovering = $0 }
+        .help(help).accessibilityLabel(help)
+    }
+}
+
+/// A search box inside a screen (the toolbar's is for the whole app): magnifier, text, and a clear button.
+struct SearchInput: View {
+    let prompt: String
+    @Binding var text: String
+    init(_ prompt: String, text: Binding<String>) { self.prompt = prompt; _text = text }
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField(prompt, text: $text).textFieldStyle(.plain)
+            if !text.isEmpty {
+                Button { text = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary) }
+                    .buttonStyle(.plain).help("Clear").accessibilityLabel("Clear")
+            }
+        }
+        .padding(.horizontal, 9).frame(height: Metrics.control)
+        .modifier(ControlBox())
+        .frame(maxWidth: 260)
+    }
+}
+
+/// The top of an item's own page: its icon, name and state, a line of facts as tags, and its actions in a row below.
+struct DetailHeader<Facts: View, Actions: View>: View {
+    var icon: NSImage? = nil
+    /// A second, smaller logo on the icon's corner: the other framework of a two-part project.
+    var badge: NSImage? = nil
+    var symbol: String? = nil
+    let title: String
+    var status: (String, Tone)? = nil
+    @ViewBuilder var facts: Facts
+    @ViewBuilder var actions: Actions
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .center, spacing: 14) {
+                if let icon { LogoStack(main: icon, badge: badge, side: 48) }
+                else if let symbol { Image(nsImage: Icons.symbolTile(symbol, side: 48, color: Tone.info.color)) }
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 10) {
+                        Text(title).font(.title2.weight(.semibold)).lineLimit(1)
+                        if let status { StatusTag(status.0, status.1) }
+                    }
+                    FlowChips { facts }
+                }
+                Spacer(minLength: 0)
+            }
+            Divider()
+            // Labels when they fit; on a narrow window, the same buttons as icons rather than cut-off words.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { actions }
+                HStack(spacing: 8) { actions }.environment(\.compactActions, true)
+            }
+        }
+        .card()
+    }
+}
+
+/// One line of an "At a glance" list: an icon, what it is, its value, and a chevron when it opens something.
+struct GlanceRow: View {
+    let symbol: String, title: String
+    var value: String? = nil
+    var tone: Tone? = nil
+    var action: (() -> Void)? = nil
+    var body: some View {
+        let row = HStack(spacing: 10) {
+            Image(systemName: symbol).foregroundStyle(.secondary).frame(width: 18)
+            Text(title)
+            Spacer(minLength: 8)
+            if let value {
+                if let tone { StatusTag(value, tone) } else { Text(value).foregroundStyle(.secondary).monospacedDigit() }
+            }
+            if action != nil { Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary) }
+        }
+        .font(.callout).padding(.vertical, 7).contentShape(Rectangle())
+        if let action { Button(action: action) { row }.buttonStyle(.plain) } else { row }
+    }
+}
+
+/// A list beside the details of its selected item: the list takes the room, the details a fixed column on the right.
+struct ListDetail<List: View, Detail: View>: View {
+    var detailWidth: CGFloat = 320
+    @ViewBuilder var list: List
+    @ViewBuilder var detail: Detail
+    var body: some View {
+        // Side by side when both fit; on a narrow window the details go under the list.
+        SideColumn(side: detailWidth, minMain: 440) {
+            list.frame(maxWidth: .infinity, alignment: .topLeading)
+            detail.frame(maxWidth: .infinity, alignment: .topLeading)
+        }
+    }
+}
+
+/// A card with a header row: its title, a grey count or detail, and a link on the right ("Manage services ›"), then a
+/// line and the content. Rows inside are separated with `RowDivider`.
+struct SectionCard<Content: View, Trailing: View>: View {
+    let title: String
+    var detail: String? = nil
+    var link: String? = nil
+    var go: () -> Void = {}
+    @ViewBuilder var trailing: Trailing
+    @ViewBuilder var content: Content
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(title).font(.headline)
+                if let detail { Text(detail).foregroundStyle(.secondary).monospacedDigit() }
+                Spacer(minLength: 8)
+                trailing
+                if let link {
+                    Button(action: go) { HStack(spacing: 3) { Text(link); Image(systemName: "chevron.right").font(.caption.weight(.semibold)) } }
+                        .buttonStyle(.plain).foregroundStyle(Color.accentColor)
+                }
+            }
+            .padding(.horizontal, Metrics.cardPadding).padding(.vertical, 12)
+            RowDivider()
+            content.frame(maxWidth: .infinity, alignment: .topLeading)
+        }
+        .contentPanel(cornerRadius: Metrics.radius)
+    }
+}
+extension SectionCard where Trailing == EmptyView {
+    init(_ title: String, detail: String? = nil, link: String? = nil, go: @escaping () -> Void = {}, @ViewBuilder content: () -> Content) {
+        self.title = title; self.detail = detail; self.link = link; self.go = go; trailing = EmptyView(); self.content = content()
+    }
+}
+
+/// The fine line between rows in a card and under the screen header.
+struct RowDivider: View {
+    var body: some View { Rectangle().fill(Color(nsColor: Theme.divider)).frame(height: 1) }
+}
+
+/// One column heading in a `ColumnHeader`: its title and the width it takes (nil fills the room left).
+struct ColumnSpec: Identifiable {
+    let title: String
+    var width: CGFloat? = nil
+    var alignment: Alignment = .leading
+    var id: String { title }
+}
+
+/// The heading row of a list laid out as a table: small grey column titles over a line.
+struct ColumnHeader: View {
+    let columns: [ColumnSpec]
+    var trailing: CGFloat = 0 // room for the row actions on the right
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                ForEach(columns) { c in
+                    Text(c.title).font(.caption.weight(.medium)).foregroundStyle(.secondary).lineLimit(1)
+                        .frame(maxWidth: c.width == nil ? .infinity : nil, alignment: c.alignment)
+                        .frame(width: c.width, alignment: c.alignment)
+                }
+                if trailing > 0 { Color.clear.frame(width: trailing, height: 1) }
+            }
+            .padding(.horizontal, Metrics.cardPadding).padding(.vertical, Metrics.rowPadding - 1)
+            RowDivider()
+        }
+    }
+}
+
+/// One row of a table-like list: highlighted on hover and when selected, with a line under it.
+struct HoverRow<Content: View>: View {
+    var selected = false
+    var last = false
+    var action: (() -> Void)? = nil
+    @ViewBuilder var content: Content
+    @State private var hovering = false
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) { content }
+                .padding(.horizontal, Metrics.cardPadding).padding(.vertical, Metrics.rowPadding)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.primary.opacity(selected ? 0.07 : hovering ? 0.035 : 0))
+                .contentShape(Rectangle())
+                .onTapGesture { action?() }
+                .onHover { hovering = $0 }
+            if !last { RowDivider() }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// Quiet supporting facts under a figure or row: "User 12% · System 6% · 10 cores".
+/// Labels are tertiary and values secondary, so the line adds detail without adding weight.
+struct FactLine: View {
+    let facts: [(String, String)]
+    init(_ facts: [(String, String)]) { self.facts = facts.filter { !$0.1.isEmpty } }
+    var body: some View {
+        // As many facts as fit, dropping from the end, so a narrow window never widens the row.
+        ViewThatFits(in: .horizontal) {
+            ForEach(Array(stride(from: facts.count, through: 1, by: -1)), id: \.self) { n in line(Array(facts.prefix(n))) }
+            Color.clear.frame(width: 0, height: 1)
+        }
+        .font(.caption)
+        .lineLimit(1)
+    }
+    private func line(_ shown: [(String, String)]) -> some View {
+        HStack(spacing: 10) {
+            ForEach(Array(shown.enumerated()), id: \.offset) { _, f in
+                HStack(spacing: 4) {
+                    if !f.0.isEmpty { Text(f.0).foregroundStyle(.tertiary) }
+                    Text(f.1).foregroundStyle(.secondary).monospacedDigit()
+                }
+                .fixedSize()
+            }
+        }
+    }
+}
+
+/// The main content beside a fixed side column, such as a page's "At a glance": side by side when there is room for
+/// both, the side column under the content on a narrow window. Two subviews: the content, then the column.
+struct SideColumn: Layout {
+    var side: CGFloat = 340
+    var minMain: CGFloat = 520
+    var spacing: CGFloat = Metrics.gap
+    private func wide(_ width: CGFloat) -> Bool { width >= minMain + side + spacing }
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard subviews.count == 2 else { return .zero }
+        let width = proposal.width ?? (minMain + side + spacing)
+        if wide(width) {
+            let m = subviews[0].sizeThatFits(.init(width: width - side - spacing, height: nil))
+            let s = subviews[1].sizeThatFits(.init(width: side, height: nil))
+            return CGSize(width: width, height: max(m.height, s.height))
+        }
+        let m = subviews[0].sizeThatFits(.init(width: width, height: nil))
+        let s = subviews[1].sizeThatFits(.init(width: width, height: nil))
+        return CGSize(width: width, height: m.height + spacing + s.height)
+    }
+    func placeSubviews(in b: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count == 2 else { return }
+        if wide(b.width) {
+            let mw = b.width - side - spacing
+            subviews[0].place(at: b.origin, proposal: .init(width: mw, height: nil))
+            subviews[1].place(at: CGPoint(x: b.minX + mw + spacing, y: b.minY), proposal: .init(width: side, height: nil))
+        } else {
+            let m = subviews[0].sizeThatFits(.init(width: b.width, height: nil))
+            subviews[0].place(at: b.origin, proposal: .init(width: b.width, height: nil))
+            subviews[1].place(at: CGPoint(x: b.minX, y: b.minY + m.height + spacing), proposal: .init(width: b.width, height: nil))
+        }
+    }
+}
+
+/// A menu button's label in a row of `ActionButton`s: its icon and title, or just the icon when the row is compact.
+struct ActionLabel: View {
+    let title: String, symbol: String
+    @Environment(\.compactActions) private var compact
+    var body: some View {
+        if compact { Image(systemName: symbol).frame(minWidth: 16).accessibilityLabel(title) } else { Label(title, systemImage: symbol).lineLimit(1).fixedSize() }
+    }
+}
+
+/// What a "Worth a look" note offers to do. `focus` is the screen's own (History shows that project).
+enum NoteAction: Equatable {
+    case project(String), processes, focus(String), reveal(String), copy(String)
+    var title: String {
+        switch self {
+        case .project: "Show Project"
+        case .processes: "Show Processes"
+        case .focus: "Show Its History"
+        case .reveal: "Show in Finder"
+        case .copy: "Copy Command"
+        }
+    }
+}
+
+/// One "Worth a look" note: its icon and text, and its action on the right when it has one. The same on every screen.
+struct NoteRow: View {
+    let note: ProjectAnalysis.Note
+    let model: Model
+    var focus: (String) -> Void = { _ in }
+    var body: some View {
+        HStack(spacing: 10) {
+            Label { Text(note.text).fixedSize(horizontal: false, vertical: true).help(note.detail ?? "") } icon: { Image(systemName: note.icon).foregroundStyle(Color(nsColor: note.tone.color)) }
+            Spacer(minLength: 8)
+            if let a = note.action {
+                Button(a.title) { run(a) }.secondaryAction().controlSize(.small)
+            }
+        }
+        .frame(minHeight: Metrics.smallControl)
+    }
+    private func run(_ a: NoteAction) {
+        switch a {
+        case .project(let root): model.openProject(root)
+        case .processes: model.show(.processes)
+        case .focus(let p): focus(p)
+        case .reveal(let path): NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+        case .copy(let text): Format.copy(text)
+        }
+    }
+}
+
+/// "Worth a look" on every screen: the same card as Overview's, one note to a row with its one action, a grey count,
+/// and a calm line when there is nothing to say.
+struct NotesCard: View {
+    let notes: [ProjectAnalysis.Note]
+    let model: Model
+    var focus: (String) -> Void = { _ in }
+    /// Shown above the notes while something is still being worked out ("Scanning…").
+    var working: String? = nil
+    var body: some View {
+        // "All is well" is not worth a card: it appears only when a note needs a look, or while still working it out.
+        if working != nil || notes.contains(where: { $0.tone != .good }) { card }
+    }
+    private var card: some View {
+        SectionCard("Worth a look", detail: notes.filter { $0.tone != .good }.isEmpty ? nil : "\(notes.filter { $0.tone != .good }.count)") {
+            VStack(spacing: 0) {
+                if let working {
+                    Label(working, systemImage: "magnifyingglass").foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, Metrics.cardPadding).padding(.vertical, Metrics.rowPadding)
+                    if notes.contains(where: { $0.tone != .good }) { RowDivider() }
+                }
+                if notes.isEmpty && working == nil {
+                    Label("Everything looks normal", systemImage: "checkmark.circle").foregroundStyle(Color(nsColor: Tone.good.color))
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(Metrics.cardPadding)
+                }
+                // An "all is well" line is never worth a row: the card is here for the others.
+                let shown = notes.filter { $0.tone != .good }
+                ForEach(shown) { n in
+                    NoteRow(note: n, model: model, focus: focus)
+                        .padding(.horizontal, Metrics.cardPadding).padding(.vertical, Metrics.rowPadding)
+                    if n.id != shown.last?.id { RowDivider() }
+                }
+            }
+        }
+    }
+}
+
+/// "Show All 42" under a list that is cut short, the same everywhere.
+struct ShowAllButton: View {
+    let count: Int
+    var expanded = false
+    let action: () -> Void
+    var body: some View {
+        Button { withAnimation(Motion.content) { action() } } label: {
+            Text(expanded ? "Show Fewer" : "Show All \(count)").frame(maxWidth: .infinity).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).foregroundStyle(Color.accentColor).padding(.vertical, 10)
+    }
+}
+
+extension View {
+    /// The same keys for every table: ↑ and ↓ move the selection, Return or Space opens the selected row, ⌫ runs the
+    /// row's delete or stop action (which asks first where that matters). Click the table, or Tab to it, to use them.
+    func tableKeys<ID: Hashable>(_ ids: [ID], selection: Binding<ID?>, open: ((ID) -> Void)? = nil, delete: ((ID) -> Void)? = nil) -> some View {
+        modifier(TableKeys(ids: ids, selection: selection, open: open, delete: delete))
+    }
+}
+private struct TableKeys<ID: Hashable>: ViewModifier {
+    let ids: [ID]
+    @Binding var selection: ID?
+    let open: ((ID) -> Void)?, delete: ((ID) -> Void)?
+    func body(content: Content) -> some View {
+        content
+            .focusable()
+            .focusEffectDisabled()
+            .onKeyPress(.downArrow) { move(1) }
+            .onKeyPress(.upArrow) { move(-1) }
+            .onKeyPress(.return) { run(open) }
+            .onKeyPress(.space) { run(open) }
+            .onKeyPress(.delete) { run(delete) }
+            .onKeyPress(.deleteForward) { run(delete) }
+    }
+    private func move(_ by: Int) -> KeyPress.Result {
+        guard !ids.isEmpty else { return .ignored }
+        let i = selection.flatMap { ids.firstIndex(of: $0) }
+        selection = ids[min(max(0, (i.map { $0 + by }) ?? (by > 0 ? 0 : ids.count - 1)), ids.count - 1)]
+        return .handled
+    }
+    private func run(_ f: ((ID) -> Void)?) -> KeyPress.Result {
+        guard let f, let s = selection, ids.contains(s) else { return .ignored }
+        f(s); return .handled
+    }
+}
+
+/// A column edge to drag: the pointer turns into a resize arrow over it, and the width stays between the bounds.
+struct ResizeHandle: View {
+    @Binding var width: Double
+    var range: ClosedRange<Double>
+    @State private var start: Double?
+    var body: some View {
+        Color.clear.frame(width: 8).contentShape(Rectangle())
+            .onHover { inside in if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() } }
+            .gesture(DragGesture(minimumDistance: 1)
+                .onChanged { g in
+                    let from = start ?? width
+                    start = from
+                    width = min(max(from + g.translation.width, range.lowerBound), range.upperBound)
+                }
+                .onEnded { _ in start = nil })
+            .help("Drag to resize")
+            .accessibilityHidden(true)
+    }
+}
+
+/// A logo tile, with a second logo on its lower corner when the project is made of two (Next.js with Laravel).
+struct LogoStack: View {
+    let main: NSImage
+    var badge: NSImage? = nil
+    let side: CGFloat
+    var body: some View {
+        Image(nsImage: main).resizable().interpolation(.high).frame(width: side, height: side)
+            .overlay(alignment: .bottomTrailing) {
+                if let badge {
+                    Image(nsImage: badge).resizable().interpolation(.high).frame(width: side * 0.5, height: side * 0.5)
+                        .padding(2).background(Color(nsColor: Theme.card), in: RoundedRectangle(cornerRadius: side * 0.16))
+                        .offset(x: side * 0.16, y: side * 0.16)
+                }
+            }
+            .padding(.trailing, badge == nil ? 0 : side * 0.1)
+    }
+    /// The first two different logos among a project's frameworks: the main one at full size, the second as a badge.
+    static func logos(_ fw: [Framework], side: CGFloat) -> (NSImage?, NSImage?) {
+        var slugs: [String] = []
+        for f in fw { if let l = f.logo, !slugs.contains(l) { slugs.append(l) } }
+        let main = slugs.first.flatMap { Icons.logoTile($0, side: side) }
+        let badge = main == nil ? nil : slugs.dropFirst().first.flatMap { Icons.logoTile($0, side: side / 2) }
+        return (main, badge)
     }
 }

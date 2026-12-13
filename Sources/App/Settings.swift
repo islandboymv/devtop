@@ -7,15 +7,15 @@ struct SettingsView: View {
     @State private var tab = "general"
     static let tabs: [(id: String, name: String, icon: String)] = [
         ("general", "General", "gearshape"), ("modules", "Modules", "square.grid.2x2"),
-        ("integrations", "Integrations", "puzzlepiece.extension"), ("data", "Data", "cylinder"),
+        ("integrations", "Integrations", "puzzlepiece.extension"), ("sharing", "Sharing", "globe"), ("data", "Data", "cylinder"),
     ]
     var body: some View {
         // Devtop's own tab bar: the same sliding, draggable glass as the sidebar, in place of the system toolbar tabs.
         VStack(spacing: 0) {
-            GlassSegments(options: Self.tabs.map(\.id), selection: $tab, width: 104, height: 50) { t, on in
+            Segments(options: Self.tabs.map(\.id), selection: $tab, width: 100, height: 40) { t, on in
                 let info = Self.tabs.first { $0.id == t }!
-                VStack(spacing: 3) {
-                    Image(systemName: info.icon).font(.system(size: 17))
+                VStack(spacing: 2) {
+                    Image(systemName: info.icon).font(.system(size: 14))
                     Text(info.name).font(.caption.weight(on ? .semibold : .regular))
                 }
                 .foregroundStyle(on ? Color.primary : .secondary)   // the sidebar's colours: readable on the tinted glass
@@ -25,6 +25,7 @@ struct SettingsView: View {
                 switch tab {
                 case "modules": Form { ModuleList(store: model.modules) }.formStyle(.grouped).settingsPage()
                 case "integrations": Apps().settingsPage()
+                case "sharing": SharingSettings(shares: model.shares).settingsPage()
                 case "data": DataTab(model: model).settingsPage()
                 default: General(model: model).settingsPage()
                 }
@@ -39,6 +40,7 @@ struct SettingsView: View {
         .navigationTitle(Self.tabs.first { $0.id == tab }?.name ?? "Settings")
         // One size for every tab: each tab is a grouped form that scrolls inside it.
         .frame(width: 560, height: 580)
+        .onAppear { if Demo.on, let t = UserDefaults.standard.string(forKey: "demoOpen"), t.hasPrefix("settings-") { tab = String(t.dropFirst(9)) } }
         .onReceive(NotificationCenter.default.publisher(for: Tour.open)) { n in
             if let t = n.object as? String, t.hasPrefix("settings-") { tab = String(t.dropFirst(9)) }
         }
@@ -48,36 +50,78 @@ struct SettingsView: View {
         @AppStorage("interval") private var interval = 2.0
         @AppStorage("menuBar") private var menuBar = true
         @AppStorage("notify") private var notify = false
+        @AppStorage("notifyCrashes") private var notifyCrashes = true
+        @AppStorage("notifyAgents") private var notifyAgents = true
+        @AppStorage("backupBeforeMigrate") private var backupBeforeMigrate = true
+        @AppStorage("snapshotOnBranchSwitch") private var snapshotOnBranchSwitch = true
+        @AppStorage("notifyMail") private var notifyMail = true
+        @AppStorage("cleanupReminder") private var cleanupReminder = true
+        @AppStorage("notifyHealth") private var notifyHealth = true
         @AppStorage("hotKey") private var hotKey = true
         @AppStorage("appearance") private var appearance = "system"
+        @AppStorage("compactLayout") private var compact = false
         @State private var login = SMAppService.mainApp.status == .enabled
         @State private var problem = ""
+        @AppStorage(Starters.key) private var startersRaw = ""
+        @State private var choosingStarters = false
         var body: some View {
             Form {
-                // Light, dark or follow the Mac: also in View › Appearance. The widgets follow it unless set apart below.
-                LabeledContent("Appearance") {
-                    GlassSegments(options: Appearance.options, selection: $appearance, width: 84) { o, on in
-                        Label(Appearance.title(o), systemImage: Appearance.symbol(o)).font(.callout.weight(on ? .semibold : .regular))
-                            .foregroundStyle(on ? Color.primary : .secondary)
+                SwiftUI.Section("General") {
+                    // Light, dark or follow the Mac: also in View › Appearance. The widgets follow it unless set apart below.
+                    LabeledContent("Appearance") {
+                        Segments(options: Appearance.options, selection: $appearance, width: 84) { o, on in
+                            Label(Appearance.title(o), systemImage: Appearance.symbol(o)).font(.callout.weight(on ? .semibold : .regular))
+                                .foregroundStyle(on ? Color.primary : .secondary)
+                        }
+                    }
+                    .onChange(of: appearance) { Appearance.apply() }
+                    Toggle("Compact layout", isOn: $compact).help("Tighter cards and table rows, for more on screen. Also View › Compact (⌥⌘0).")
+                    LabeledContent("Refresh every") { MenuPicker(options: [1.0, 2.0, 5.0], selection: $interval) { $0 == 1 ? "1 second" : "\(Int($0)) seconds" } }
+                    Toggle("Show in menu bar", isOn: $menuBar)
+                    Toggle("Open commands from anywhere with ⌃⌥Space", isOn: $hotKey)
+                    Toggle("Open at login", isOn: Binding(get: { login }, set: { on in
+                        do { if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }; problem = "" } catch { problem = "macOS did not allow this: \(error.localizedDescription)" }
+                        login = SMAppService.mainApp.status == .enabled
+                    }))
+                }
+                SwiftUI.Section("Notifications") {
+                    Toggle("Port conflicts, runaway processes, leaks and leftovers", isOn: Binding(get: { notify }, set: { on in
+                        if !on { notify = false } else { Notifier.enable { ok in notify = ok; problem = ok ? "" : "Allow notifications in System Settings first." } }
+                    }))
+                    Toggle("A project's server crashes", isOn: $notifyCrashes)
+                    Toggle("A running server stops answering", isOn: $notifyHealth)
+                    Toggle("A coding agent finishes its work", isOn: Binding(get: { notifyAgents }, set: { on in
+                        notifyAgents = on; if on { Notifier.enable { _ in } }
+                    }))
+                    if Module.mail.isOn {
+                        Toggle("A project sends an email", isOn: Binding(get: { notifyMail }, set: { on in notifyMail = on; if on { Notifier.enable { _ in } } }))
+                    }
+                    if Module.storage.isOn {
+                        Toggle("Once a month, when over 1 GB is safe to clean", isOn: $cleanupReminder)
+                            .help("Only a notification. Nothing is removed without asking.")
+                    }
+                    if !problem.isEmpty { Text(problem).font(.caption).foregroundStyle(Color(nsColor: Tone.critical.color)) }
+                }
+                SwiftUI.Section("New Project") {
+                    LabeledContent("Starters shown first") {
+                        HStack {
+                            Text(Starters.parse(startersRaw).map { ids in ids.isEmpty ? "None" : ProjectTemplate.all.filter { ids.contains($0.id) }.map(\.name).joined(separator: ", ") }
+                                 ?? "From your projects").lineLimit(1).truncationMode(.tail).foregroundStyle(.secondary)
+                            Button("Choose…") { choosingStarters = true }
+                        }
                     }
                 }
-                .onChange(of: appearance) { Appearance.apply() }
-                Picker("Refresh every", selection: $interval) { Text("1 second").tag(1.0); Text("2 seconds").tag(2.0); Text("5 seconds").tag(5.0) }
-                Toggle("Show in menu bar", isOn: $menuBar)
-                Toggle("Open commands from anywhere with ⌃⌥Space", isOn: $hotKey)
-                Toggle("Open at login", isOn: Binding(get: { login }, set: { on in
-                    do { if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }; problem = "" } catch { problem = "macOS did not allow this: \(error.localizedDescription)" }
-                    login = SMAppService.mainApp.status == .enabled
-                }))
-                Toggle("Notify me about port conflicts, runaway processes, leaks and leftovers", isOn: Binding(get: { notify }, set: { on in
-                    if !on { notify = false } else { Notifier.enable { ok in notify = ok; problem = ok ? "" : "Allow notifications in System Settings first." } }
-                }))
-                if !problem.isEmpty { Text(problem).font(.caption).foregroundStyle(.red) }
-                GlassSetting()
+                SwiftUI.Section("Databases") {
+                    Toggle("Back up before a migration runs", isOn: $backupBeforeMigrate)
+                        .help("Devtop pauses the migration for a moment, saves the databases its .env names, then lets it continue. Backups are in Services.")
+                    Toggle("Save a copy when the git branch changes", isOn: $snapshotOnBranchSwitch)
+                        .help("Each branch keeps its own copy of the data. Switch back and the notification offers to restore it.")
+                }
                 WidgetSettings()
                 UpdateSettings()
                 AboutSettings()
             }.formStyle(.grouped)
+            .sheet(isPresented: $choosingStarters) { StarterChooserSheet(model: model) }
         }
     }
     struct Apps: View {
@@ -86,12 +130,30 @@ struct SettingsView: View {
         @AppStorage("portsRegistry") private var registry = ""
         var body: some View {
             Form {
-                Picker("Editor", selection: Binding(get: { Integrations.editor?.bundle ?? "" }, set: { editor = $0 })) { ForEach(Integrations.editors) { Text($0.name).tag($0.bundle) } }
-                Picker("Terminal", selection: Binding(get: { Integrations.terminal?.bundle ?? "" }, set: { terminal = $0 })) { ForEach(Integrations.terminals) { Text($0.name).tag($0.bundle) } }
+                LabeledContent("Editor") {
+                    MenuPicker(options: Integrations.editors.map(\.bundle), selection: Binding(get: { Integrations.editor?.bundle ?? "" }, set: { editor = $0 })) { b in Integrations.editors.first { $0.bundle == b }?.name ?? b }
+                }
+                LabeledContent("Terminal") {
+                    MenuPicker(options: Integrations.terminals.map(\.bundle), selection: Binding(get: { Integrations.terminal?.bundle ?? "" }, set: { terminal = $0 })) { b in Integrations.terminals.first { $0.bundle == b }?.name ?? b }
+                }
                 LabeledContent("Also found", value: (Integrations.gitClients + Integrations.database + Integrations.others).map(\.name).joined(separator: ", "))
                 LabeledContent("Port registry") {
-                    Text((Model.registryPath as NSString).abbreviatingWithTildeInPath).lineLimit(1).truncationMode(.middle)
-                    Button("Choose…") { let p = NSOpenPanel(); p.showsHiddenFiles = true; if p.runModal() == .OK, let u = p.url { registry = u.path } }
+                    // A PORTS.md is optional: without one, Devtop keeps the list from your projects.
+                    let file = FileManager.default.fileExists(atPath: Model.registryPath)
+                    HStack(spacing: 10) {
+                        Text(file ? (Model.registryPath as NSString).abbreviatingWithTildeInPath : "Kept by Devtop from your projects")
+                            .lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
+                            .frame(maxWidth: 240, alignment: .trailing).help(file ? Model.registryPath : "Each saved project's ports. Choose a PORTS.md to use your own list instead.")
+                        Button("Choose…") { let p = NSOpenPanel(); p.showsHiddenFiles = true; p.allowedContentTypes = [.init(filenameExtension: "md")!]; if p.runModal() == .OK, let u = p.url { registry = u.path } }
+                        if !file {
+                            Button("Export…") {
+                                let p = NSSavePanel(); p.nameFieldStringValue = "PORTS.md"
+                                if p.runModal() == .OK, let u = p.url {
+                                    try? PortRegistry.markdown(StackFile.load()).write(to: u, atomically: true, encoding: .utf8)
+                                }
+                            }.help("Save Devtop's port list as a PORTS.md you can share or keep in your projects folder")
+                        }
+                    }
                 }
                 LabeledContent("Command line tool") {
                     Button("Copy Install Command") { Format.copy("sudo ln -sf '\(Bundle.main.bundlePath)/Contents/Helpers/devtop' /usr/local/bin/devtop") }
@@ -146,18 +208,23 @@ struct SettingsView: View {
                     place("History", "CPU, memory, builds and response times", Paths.support + "/history.sqlite")
                     place("Coding agent sessions", "What each session started and when it worked", Paths.support + "/agents.json")
                     place("Stacks", "Your saved stacks", Paths.support + "/stacks.json")
-                    place("Stack output", "Logs of the parts Devtop started", Paths.logs)
+                    place("Scheduled tasks", "Your tasks and their last 20 runs", Paths.support + "/task-runs.json")
+                    place("Agent fixes", "Each fix's changes, with .env files, readable only by you", Paths.support + "/fixes.json")
+                    place("Stack output", "Logs of the parts Devtop started and of task runs", Paths.logs)
+                    HStack {
+                        Spacer()
+                        Button(cleared ? "History Cleared" : "Clear History…") {
+                            let a = NSAlert(); a.messageText = "Clear all history?"; a.informativeText = "This can't be undone."
+                            a.addButton(withTitle: "Clear"); a.addButton(withTitle: "Cancel")
+                            if model.ask(a) { model.history?.clear(); cleared = true; sizes = [:] }
+                        }.disabled(cleared)
+                    }
                 }
-                SwiftUI.Section {
-                    Button(cleared ? "History Cleared" : "Clear History…") {
-                        let a = NSAlert(); a.messageText = "Clear all history?"; a.informativeText = "This can't be undone."
-                        a.addButton(withTitle: "Clear"); a.addButton(withTitle: "Cancel")
-                        if model.ask(a) { model.history?.clear(); cleared = true; sizes = [:] }
-                    }.disabled(cleared)
-                }
+                BackupSection(model: model)
             }
             .formStyle(.grouped)
-            .task { sizes = await Task.detached { Self.measure([Paths.support + "/history.sqlite", Paths.support + "/agents.json", Paths.support + "/stacks.json", Paths.logs]) }.value }
+            .task { sizes = await Task.detached { Self.measure([Paths.support + "/history.sqlite", Paths.support + "/agents.json", Paths.support + "/stacks.json",
+                                                                Paths.support + "/task-runs.json", Paths.support + "/fixes.json", Paths.logs]) }.value }
         }
     }
 }
@@ -168,7 +235,8 @@ struct SettingsView: View {
     static func symbol(_ o: String) -> String { o == "light" ? "sun.max" : o == "dark" ? "moon" : "circle.lefthalf.filled" }
     static func apply() {
         WidgetFeed.refresh() // the widgets follow the app's appearance
-        switch UserDefaults.standard.string(forKey: "appearance") {
+        // DEVTOP_APPEARANCE (checks and screenshots) wins over the saved choice, which it leaves alone.
+        switch ProcessInfo.processInfo.environment["DEVTOP_APPEARANCE"] ?? UserDefaults.standard.string(forKey: "appearance") {
         case "light": NSApp.appearance = NSAppearance(named: .aqua)
         case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
         default: NSApp.appearance = nil
@@ -183,12 +251,12 @@ struct WidgetSettings: View {
     @AppStorage(WidgetLook.appearanceKey) private var appearance = "system"
     var body: some View {
         SwiftUI.Section {
-            Picker("Background", selection: $backdrop) {
-                Text("Solid").tag("solid"); Text("Devtop colourful").tag("colourful"); Text("Devtop neutral").tag("neutral")
+            LabeledContent("Background") {
+                MenuPicker(options: ["solid", "colourful", "neutral"], selection: $backdrop) { ["solid": "Solid", "colourful": "Devtop colourful", "neutral": "Devtop neutral"][$0] ?? $0 }
             }
             Toggle("Same light or dark as Devtop", isOn: $match)
             if !match {
-                Picker("Appearance", selection: $appearance) { ForEach(Appearance.options, id: \.self) { Text(Appearance.title($0)).tag($0) } }
+                LabeledContent("Appearance") { MenuPicker(options: Appearance.options, selection: $appearance) { Appearance.title($0) } }
             }
         } header: { Text("Widgets") } footer: {
             Text("Add them from the desktop: right-click it and choose Edit Widgets. They show what Devtop last saw and refresh every few minutes, more often while Devtop is open. Solid stays clearest when macOS dims the desktop.")

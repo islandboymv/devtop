@@ -95,6 +95,13 @@ public enum Insights {
             let target = t.port.flatMap { port in procs.first { $0.key != t.key && $0.listeners.contains { $0.port == port } } }
             let what = target.map { p in p.project.map { "\(p.label) in \($0)" } ?? p.label }
             let forwards = what.map { " forwards it to \($0)" } ?? " forwards it"
+            // Through a proxy that routes by name (Devtop's local domains), only the named site is reachable.
+            if let host = t.host {
+                let site = target.flatMap(\.project).map { "\(host) (\($0))" } ?? host
+                return Insight(kind: .tunnel, title: t.url.map { "\(site) is public at \($0)" } ?? "\(site) is open to the internet",
+                               text: "\(t.name) sends \(host) only: other sites on port \(t.port.map(String.init) ?? "?") can't be reached through it. Stop the tunnel when you are done.",
+                               key: t.key, port: t.port ?? 0)
+            }
             switch (t.port, t.url) {
             case let (port?, url?):
                 return Insight(kind: .tunnel, title: "Port \(port) is public at \(url)",

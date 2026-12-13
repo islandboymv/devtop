@@ -1,0 +1,311 @@
+import Engine
+import SwiftUI
+
+/// The top of Overview: the path a request takes on this Mac. Each local address leads to the app that answers it,
+/// and each app leads to the databases its .env points at. Lines carry moving dots while the app is busy.
+struct FlowMap: View {
+    let model: Model
+    let digest: Digest
+    @ObservedObject var domains: DomainStore
+    /// The full map (Servers › Map): every app, localhost addresses for apps without a domain, and every database.
+    var full = false
+    /// One project's own map (its Traffic tab): its addresses, the app, and the data it uses.
+    var only: String? = nil
+    @State private var usage: [ProjectDB] = []
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    struct App: Identifiable {
+        let root: String, name: String
+        var servers: [Server]
+        var cpu: Double, memory: UInt64
+        var working: Bool
+        var id: String { root }
+    }
+    struct Address: Identifiable { let name: String, port: UInt16; var local = false; var url: URL? = nil; var id: String { name } }
+    struct Service: Identifiable { let name: String, port: UInt16, server: Server; var id: UInt16 { port } }
+    struct Edge: Hashable { let from: String, to: String, busy: Bool }
+
+
+    @Environment(\.windowSize) private var windowSize
+    /// Addresses and data narrow on a small window so the apps in the middle keep their names.
+    private var sideColumn: CGFloat { only != nil || windowSize.width > 0 && windowSize.width < 1100 ? 140 : 210 } // a project's map sits in a narrower card
+    var body: some View {
+        let apps = Self.apps(digest).filter { only == nil || $0.root == only }
+        let shown = full ? apps : Array(apps.prefix(6))
+        let services = Self.services(digest)
+        let addresses = addresses(shown)
+        let used = full ? services : services.filter { s in shown.contains { a in links(a, s) } }
+        let edges = edges(shown, addresses, used)
+        SectionCard("Request flow", detail: only == nil ? summary(apps, addresses, used) : nil, link: full ? nil : "Full map", go: { model.showMap() }) {
+            if apps.isEmpty {
+                Text("Start a dev server and its path appears here: the address you open, the app that answers, the databases it uses.")
+                    .foregroundStyle(.secondary).padding(Metrics.cardPadding)
+            } else {
+                HStack(alignment: .top, spacing: 40) {
+                    column("Addresses", count: addresses.count) {
+                        if addresses.isEmpty { hint("No local domains", "Add one in Domains") }
+                        ForEach(addresses) { a in addressNode(a).anchorPreference(key: NodeAnchors.self, value: .bounds) { ["a:" + a.name: $0] } }
+                    }
+                    .frame(width: sideColumn)
+                    column("Apps", count: apps.count) {
+                        ForEach(shown) { a in appNode(a).anchorPreference(key: NodeAnchors.self, value: .bounds) { ["p:" + a.root: $0] } }
+                        if apps.count > shown.count {
+                            Button("\(apps.count - shown.count) more on the full map") { model.showMap() }.buttonStyle(.link).font(.caption)
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    column("Data", count: used.count) {
+                        if used.isEmpty { hint("No databases in use", "Read from each project's .env") }
+                        ForEach(used) { s in serviceNode(s, users: shown.filter { links($0, s) }.count).opacity(shown.contains { links($0, s) } ? 1 : 0.6).anchorPreference(key: NodeAnchors.self, value: .bounds) { ["s:\(s.port)": $0] } }
+                    }
+                    .frame(width: sideColumn)
+                }
+                .padding(Metrics.cardPadding)
+                .overlayPreferenceValue(NodeAnchors.self) { anchors in
+                    GeometryReader { g in
+                        let lines = edges.compactMap { e -> (CGPoint, CGPoint, Bool)? in
+                            guard let a = anchors[e.from], let b = anchors[e.to] else { return nil }
+                            let ra = g[a], rb = g[b]
+                            return (CGPoint(x: ra.maxX, y: ra.midY), CGPoint(x: rb.minX, y: rb.midY), e.busy)
+                        }
+                        FlowLines(lines: lines, animate: !reduceMotion)
+                    }
+                    .allowsHitTesting(false)
+                }
+            }
+        }
+        .task(id: digest.projects.map(\.root)) { await loadUsage() }
+    }
+
+    /// Public links first (what the internet can reach), then local domains, then on the full map localhost for the rest.
+    private func addresses(_ shown: [App]) -> [Address] {
+        let links = PublicLinks.links(digest.tunnels, model.shares)
+        var out: [Address] = []
+        func add(_ a: Address) { if !out.contains(where: { $0.name == a.name }) { out.append(a) } }
+        for a in shown {
+            for p in Set(a.servers.map(\.port)).sorted() {
+                for l in links where l.port == p && (l.url != nil || !l.ours) { // a share still resolving isn't reachable yet
+                    let name: String = l.url?.host ?? "\(l.kind) · :\(p)"
+                    add(Address(name: name, port: p, url: l.url ?? URL(string: "about:blank")))
+                }
+            }
+        }
+        for a in shown {
+            for p in Set(a.servers.map(\.port)).sorted() {
+                // Devtop's own domains directly too: the shared list only picks them up on its next refresh.
+                let own = Module.domains.isOn ? model.localDomains.asLocalDomains.filter { $0.port == p } : []
+                let named = domains.on(p) + own.filter { o in !domains.on(p).contains { $0.name == o.name } }
+                for d in named { add(Address(name: d.name, port: p)) }
+                if named.isEmpty && (full || only != nil) { add(Address(name: "localhost:\(p)", port: p, local: true)) }
+            }
+        }
+        return out
+    }
+
+    // MARK: Columns and nodes
+
+    private func column<C: View>(_ title: String, count: Int, @ViewBuilder _ content: () -> C) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Text(title.uppercased()).font(.caption2.weight(.semibold)).tracking(0.8).foregroundStyle(.secondary)
+                Text("\(count)").font(.caption2.monospacedDigit()).foregroundStyle(.tertiary)
+            }
+            .padding(.leading, 2)
+            content()
+        }
+    }
+
+    private func hint(_ title: String, _ detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.callout).foregroundStyle(.secondary)
+            Text(detail).font(.caption).foregroundStyle(.tertiary)
+        }
+        .padding(10).frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Color(nsColor: Theme.border), style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+    }
+
+    private func node<C: View>(accent: Color, action: @escaping () -> Void, @ViewBuilder _ content: () -> C) -> some View {
+        Button(action: action) {
+            content().padding(.leading, 13).padding(.trailing, 10).padding(.vertical, 8).frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
+            .background(alignment: .leading) { accent.frame(width: 3) }
+            .background(Color.primary.opacity(0.035))
+            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Color(nsColor: Theme.controlBorder)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func addressNode(_ a: Address) -> some View {
+        if let u = a.url {
+            return AnyView(node(accent: Color(nsColor: Tone.critical.color), action: { if u.scheme == "https" { NSWorkspace.shared.open(u) } }) {
+                HStack(spacing: 8) {
+                    Image(systemName: "globe").font(.caption).foregroundStyle(Color(nsColor: Tone.critical.color))
+                    Text(a.name).font(.callout.weight(.medium)).lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength: 4)
+                    // On a narrow window the red globe and edge say it; the name keeps the room.
+                    if sideColumn > 160 { Text("Public").font(.caption2.weight(.semibold)).foregroundStyle(Color(nsColor: Tone.critical.color)) }
+                }
+            }
+            .help("Reachable from the internet, forwarded to :\(a.port). Stop it in Servers › Public links."))
+        }
+        return AnyView(localAddressNode(a))
+    }
+
+    private func localAddressNode(_ a: Address) -> some View {
+        node(accent: a.local ? Color(nsColor: Tone.neutral.color) : Color(nsColor: Tone.info.color), action: { URL(string: (a.local ? "http://" : "https://") + a.name).map { _ = NSWorkspace.shared.open($0) } }) {
+            HStack(spacing: 8) {
+                Image(systemName: a.local ? "laptopcomputer" : "lock.fill").font(.caption).foregroundStyle(a.local ? Color.secondary : Color(nsColor: Tone.good.color))
+                Text(a.name).font(.callout.weight(.medium)).lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 4)
+                Image(systemName: "arrow.up.right").font(.caption2).foregroundStyle(.tertiary)
+            }
+        }
+        .help(a.local ? "Open http://\(a.name). Add a domain in Domains for a name without a port." : "Open https://\(a.name), served by :\(a.port)")
+    }
+
+    private func appNode(_ a: App) -> some View {
+        // The app's own server, not the Vite asset server a Laravel or Rails app runs beside it.
+        let lead = a.servers.first { Frameworks.of($0.proc)?.name != "Vite" } ?? a.servers.first
+        let tone: Tone = a.servers.contains(where: \.exposed) ? .warning : .good
+        return node(accent: Color(nsColor: tone.color), action: { if let p = lead?.proc { model.inspect(p.key) } }) {
+            HStack(spacing: 10) {
+                if let p = lead?.proc { Image(nsImage: Icons.icon(p, side: 24)).resizable().interpolation(.high).frame(width: 24, height: 24) }
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(a.name).font(.callout.weight(.semibold)).lineLimit(1).layoutPriority(1)
+                        if let e = model.stacks.errors(a.root) {
+                            Text("\(e.count)").font(.caption2.weight(.bold)).monospacedDigit().foregroundStyle(.white)
+                                .padding(.horizontal, 5).padding(.vertical, 1).background(Capsule().fill(Color(nsColor: Tone.critical.color))).fixedSize()
+                                .help("\(e.count) \(e.count == 1 ? "error" : "errors") in its log: \(e.last)")
+                        }
+                        if a.working {
+                            Image(systemName: "sparkles").font(.caption2).foregroundStyle(Color(nsColor: Theme.disk)).help("A coding agent is working here")
+                        }
+                    }
+                    Text(lead.map { Frameworks.of($0.proc)?.name ?? $0.proc.label } ?? "").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }.layoutPriority(1)
+                Spacer(minLength: 8)
+                // Load and ports when there's room; on a narrow window, the first port only.
+                let ports = Array(Set(a.servers.map(\.port)).sorted().prefix(3))
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        FactLine([("", "\(Format.cpu(a.cpu)) · \(Format.memory(a.memory))")])
+                        HStack(spacing: 4) { ForEach(ports, id: \.self) { PortTag(port: $0) } }
+                    }
+                    HStack(spacing: 4) { ForEach(ports, id: \.self) { PortTag(port: $0) } }
+                    HStack(spacing: 4) { ForEach(ports.prefix(1), id: \.self) { PortTag(port: $0) } }
+                }
+                .help("\(Format.cpu(a.cpu)) CPU · \(Format.memory(a.memory))")
+            }
+        }
+        .help(a.root)
+    }
+
+    private func serviceNode(_ s: Service, users: Int) -> some View {
+        node(accent: Color(nsColor: Theme.memory), action: { model.show(.databases) }) {
+            HStack(spacing: 8) {
+                Image(nsImage: Icons.icon(s.server.proc, side: 20)).resizable().interpolation(.high).frame(width: 20, height: 20)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(s.name).font(.callout.weight(.medium)).lineLimit(1)
+                    Text("\(users) \(users == 1 ? "app" : "apps")").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                if sideColumn > 160 { PortTag(port: s.port) } // on a narrow window the port is in the help
+            }
+        }
+        .help("\(s.name) on :\(s.port)")
+    }
+
+    private func summary(_ apps: [App], _ addresses: [Address], _ used: [Service]) -> String {
+        let busy = apps.filter { $0.cpu >= 1 }.count
+        return "\(apps.count) \(apps.count == 1 ? "app" : "apps")" + (busy > 0 ? " · \(busy) busy" : "") + " · \(addresses.count) \(addresses.count == 1 ? "address" : "addresses")"
+    }
+
+    // MARK: Data
+
+    private func links(_ a: App, _ s: Service) -> Bool {
+        usage.contains { u in u.project == a.name && (u.port == s.port || (u.port == nil && s.name.lowercased().hasPrefix(u.engine.prefix(5)))) }
+    }
+
+    private func edges(_ apps: [App], _ addresses: [Address], _ services: [Service]) -> [Edge] {
+        var out: [Edge] = []
+        for a in apps {
+            let busy = a.cpu >= 1 || a.working
+            let ports = Set(a.servers.map(\.port))
+            for d in addresses where ports.contains(d.port) { out.append(Edge(from: "a:" + d.name, to: "p:" + a.root, busy: busy)) }
+            for s in services where links(a, s) { out.append(Edge(from: "p:" + a.root, to: "s:\(s.port)", busy: busy)) }
+        }
+        return out
+    }
+
+    /// Running projects with servers, busiest first.
+    static func apps(_ d: Digest) -> [App] {
+        d.projects.compactMap { p -> App? in
+            let servers = d.servers.filter { $0.proc.projectRoot == p.root }
+            guard !servers.isEmpty else { return nil }
+            let working = d.agents.contains { $0.projectRoot == p.root && $0.working }
+            return App(root: p.root, name: p.name, servers: servers, cpu: p.cpu, memory: p.memory, working: working)
+        }
+        .sorted { ($0.working ? 1 : 0, $0.cpu) > ($1.working ? 1 : 0, $1.cpu) }
+    }
+
+    /// Databases and caches listening on this Mac, one per process.
+    static func services(_ d: Digest) -> [Service] {
+        var seen = Set<Int32>()
+        return d.servers.filter { $0.proc.projectRoot == nil }.sorted { $0.port < $1.port }.compactMap { s in
+            guard let f = Frameworks.of(s.proc), ["MySQL", "PostgreSQL", "Redis", "MongoDB", "MariaDB", "Elasticsearch", "Memcached"].contains(f.name),
+                  seen.insert(s.proc.pid).inserted else { return nil }
+            return Service(name: f.name, port: s.port, server: s)
+        }
+    }
+
+    private func loadUsage() async {
+        if Demo.on { usage = Demo.projectDBs; return }
+        guard Module.databases.isOn else { return }
+        let roots = digest.projects.map(\.root)
+        usage = await Task.detached { roots.flatMap { ProjectDB.read($0) } }.value
+    }
+}
+
+private struct NodeAnchors: PreferenceKey {
+    static let defaultValue: [String: Anchor<CGRect>] = [:]
+    static func reduce(value: inout [String: Anchor<CGRect>], nextValue: () -> [String: Anchor<CGRect>]) { value.merge(nextValue()) { $1 } }
+}
+
+/// The connecting lines: soft curves, with dots travelling along the ones whose app is busy.
+private struct FlowLines: View {
+    let lines: [(CGPoint, CGPoint, Bool)]
+    let animate: Bool
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: !animate || !lines.contains { $0.2 })) { t in
+            Canvas { ctx, _ in
+                let phase = t.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.4) / 2.4
+                for (a, b, busy) in lines {
+                    let a = CGPoint(x: a.x + 2, y: a.y), b = CGPoint(x: b.x - 2, y: b.y)
+                    let mid = (b.x - a.x) / 2
+                    var path = Path()
+                    path.move(to: a)
+                    path.addCurve(to: b, control1: CGPoint(x: a.x + mid, y: a.y), control2: CGPoint(x: b.x - mid, y: b.y))
+                    let tone = Color(nsColor: busy ? Tone.good.color : Tone.neutral.color)
+                    ctx.stroke(path, with: .color(tone.opacity(busy ? 0.55 : 0.3)), lineWidth: 1.5)
+                    ctx.fill(Path(ellipseIn: CGRect(x: a.x - 3, y: a.y - 3, width: 6, height: 6)), with: .color(tone.opacity(0.8)))
+                    ctx.fill(Path(ellipseIn: CGRect(x: b.x - 3, y: b.y - 3, width: 6, height: 6)), with: .color(tone.opacity(0.8)))
+                    guard busy, animate else { continue }
+                    // Two dots a half-cycle apart, so a busy line always shows movement.
+                    for offset in [0.0, 0.5] {
+                        let u = CGFloat((phase + offset).truncatingRemainder(dividingBy: 1))
+                        let p = Self.point(on: a, path.currentPoint ?? b, c1: CGPoint(x: a.x + mid, y: a.y), c2: CGPoint(x: b.x - mid, y: b.y), u)
+                        ctx.fill(Path(ellipseIn: CGRect(x: p.x - 2.5, y: p.y - 2.5, width: 5, height: 5)), with: .color(tone))
+                    }
+                }
+            }
+        }
+    }
+    static func point(on a: CGPoint, _ b: CGPoint, c1: CGPoint, c2: CGPoint, _ t: CGFloat) -> CGPoint {
+        let m = 1 - t
+        let x = m * m * m * a.x + 3 * m * m * t * c1.x + 3 * m * t * t * c2.x + t * t * t * b.x
+        let y = m * m * m * a.y + 3 * m * m * t * c1.y + 3 * m * t * t * c2.y + t * t * t * b.y
+        return CGPoint(x: x, y: y)
+    }
+}

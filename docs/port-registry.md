@@ -9,6 +9,10 @@ When several projects each want port 3000, things break in confusing ways. A por
 
 Devtop only reads the file; it never edits it.
 
+## Without a PORTS.md
+
+You don't need one. Without a file, Devtop keeps the list from your saved projects: each part's port, under the project's name. New projects get free ports from 4100 to 4999 (front ends) and 8100 to 8999 (back ends), away from ports in use, ports other projects own and ports macOS keeps (5000 and 7000). **Settings › Port Registry › Export…** writes the list as a PORTS.md, if you want one to share or edit.
+
 ## Where Devtop looks
 
 The file chosen in **Settings › Integrations**, otherwise the first of:

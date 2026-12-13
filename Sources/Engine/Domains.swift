@@ -3,7 +3,7 @@ import Foundation
 /// A local name such as `shop.local` or `mail.test` and the port it ends up at on this Mac.
 /// Found in the hosts file, in a reverse proxy's routes (Caddy, Traefik, Herd) and in the Docker labels those proxies read.
 public struct LocalDomain: Sendable, Hashable, Identifiable {
-    public enum Via: String, Sendable { case hosts, caddy, traefik, herd }
+    public enum Via: String, Sendable { case hosts, caddy, traefik, herd, devtop }
     public let name: String
     public let via: Via
     /// The port on this Mac the name reaches in the end, when it is published or a local process.
@@ -29,6 +29,7 @@ public struct LocalDomain: Sendable, Hashable, Identifiable {
         case .caddy: container == nil ? "Caddy" : "Caddy label on \(container!)"
         case .traefik: container == nil ? "Traefik" : "Traefik label on \(container!)"
         case .herd: "Herd proxy"
+        case .devtop: secure ? "Devtop, HTTPS" : "Devtop"
         }
     }
     public init(name: String, via: Via, port: UInt16? = nil, proxyPort: UInt16? = nil, container: String? = nil, secure: Bool = false, resolves: Bool = true, ours: Bool = false) {
@@ -103,7 +104,7 @@ public enum Domains {
     }
     public static func resolves(_ name: String, hosts: Set<String>, tlds: Set<String>) -> Bool {
         let n = name.lowercased()
-        return hosts.contains(n) || n == "localhost" || n.hasSuffix(".localhost") || tlds.contains { n.hasSuffix("." + $0) }
+        return hosts.contains(n) || n == "localhost" || n.hasSuffix(".localhost") || tlds.contains { n == $0 || n.hasSuffix("." + $0) }
     }
 
     // MARK: Docker labels

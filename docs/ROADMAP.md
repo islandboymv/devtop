@@ -22,6 +22,7 @@ Ideas welcome: vote or add yours in [Discussions › Ideas](https://github.com/i
 
 ## Done
 
+- [x] Local domains with trusted HTTPS (`https://shop.test`), from LocalDock, in 1.0.0
 - [x] Desktop widgets: Devtop, Servers, Projects, Agents and Worth a Look, in every size, in 1.0.0
 - [x] Screens grouped by what you're looking for (Work, Running, This Mac), each with a summary and notes worth knowing, in 1.0.0
 - [x] Homebrew services (`brew services`), in 0.5.7

@@ -29,10 +29,4 @@ import SwiftUI
     }
     .background { Backdrop() }
 }
-
-#Preview("Glass and background settings", traits: .fixedLayout(width: 560, height: 520)) {
-    Form { GlassSetting() }
-        .formStyle(.grouped)
-        .settingsPage()
-}
 #endif

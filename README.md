@@ -35,12 +35,13 @@ Activity Monitor tells you a process called `node` is using 4 GB. Devtop tells y
 Most screens open with a summary strip and notes worth knowing. **Overview** brings it all together: CPU, memory, network and disk, every dev server as a card, and things worth a look.
 
 **Work**
-- **Projects**: each running project with CPU and memory, ports, git status, coding agents and notes such as memory above its normal. Saved **stacks** start a whole project with one click; suggested from `package.json`, Laravel, `Procfile` and compose files.
+- **Projects**: each running project with CPU and memory, ports, git status, coding agents and notes such as memory above its normal. Saved **stacks** start a whole project with one click, or when you log in; suggested from `package.json`, Laravel, Go, Rails, `Procfile`, compose files and a project's own `.devtop.yaml`. Stacks can keep other environments, including Kubernetes port-forwards.
 - **Agents**: terminal coding agents such as Codex, Gemini CLI and Aider: what each session started, a timeline, and anything left running after it ended.
 
 **Running**
 - **Servers**: every listening port and who owns it, whether your network can reach it, and public tunnels (ngrok, cloudflared, Expose, localtunnel). Docker containers, Laravel Herd sites and your `PORTS.md` [port registry](docs/port-registry.md) are here too.
-- **Services**: database servers from DBngin, Homebrew or started by hand, their sizes and which projects use them, and other `brew services` with start, stop, restart and logs.
+- **Domains**: real addresses for your projects, such as `https://shop.test` instead of `localhost:4000`, with HTTPS that Safari and Chrome trust. Wildcards, paths to other ports, WebSockets, any target (a container, your network, a staging server) and a live request log. Works beside Herd, Valet and Caddy. See [docs/local-domains.md](docs/local-domains.md).
+- **Services**: new database servers of any PostgreSQL, MySQL, MariaDB or Redis version, side by side on their own ports; servers from DBngin, Homebrew or started by hand; their sizes and which projects use them; and other `brew services` with start, stop, restart and logs.
 
 **This Mac**
 - **Network**: traffic per process, your projects and agents first, and who each one talks to.
@@ -52,7 +53,7 @@ Most screens open with a summary strip and notes worth knowing. **Overview** bri
 
 **Diagnose** (⇧⌘D) explains in plain language why your Mac feels slow. The **command palette** (⌘K, or **⌃⌥Space** from anywhere) finds anything: type `3000` to see what's on port 3000.
 
-**Modules.** Overview, Projects, Servers, Processes and Diagnose are always on. Everything else is a module: stacks, coding agents, git status, the port registry, Docker, Laravel Herd, databases, Homebrew services, local model servers (Ollama), network, history, storage and alerts. A module that is off has no screen and does **no background work**. Pick yours on first launch or in **Settings › Modules**. See [docs/modules.md](docs/modules.md).
+**Modules.** Overview, Projects, Servers, Processes and Diagnose are always on. Everything else is a module: stacks, local domains, coding agents, git status, the port registry, Docker, Laravel Herd, databases, Homebrew services, local model servers (Ollama), network, history, storage and alerts. A module that is off has no screen and does **no background work**. Pick yours on first launch or in **Settings › Modules**. See [docs/modules.md](docs/modules.md).
 
 **Command-line tool**
 
@@ -61,7 +62,17 @@ devtop who 3000        # what is listening on port 3000
 devtop stop 3000       # stop it (asks first)
 devtop free 4000       # next free port, skipping registered ones
 devtop agents --json   # running coding agents, for scripts
+devtop domains add shop.test 4000   # https://shop.test for port 4000
+devtop mcp             # Devtop's tools for coding agents (MCP over stdio)
 ```
+
+**Hand a problem to an agent.** When a part crashes, **Fix with Agent** gives Claude Code, Codex, Gemini CLI or OpenCode the log and the project, shows each step, then lists every file it changed with the diff. Keep the changes or undo them in one click.
+
+**PHP, without the setup.** `dump()` lands on the project's Dumps tab with the request and line it came from; Xdebug switches on for one part at a time from its ⋯ menu. Neither changes a file in the project.
+
+**Tasks, servers and backups.** Scheduled tasks on each project's Jobs tab (with catch-up after sleep and the output of every run), the servers in `~/.ssh/config` with tunnels that start with your project, and one file with all your settings for another Mac.
+
+**Coding agents run your projects.** On **Agents**, connect Claude Code, Codex, Cursor, Gemini CLI, Windsurf or VS Code to Devtop in one click. They can then start and stop your saved projects, read their logs, find problems, pick a free port from your registry, read the mail your projects send and save a git checkpoint, the way you set things up in Devtop. Each app asks you before anything that changes something.
 
 ## Fast and light
 
@@ -99,7 +110,7 @@ To put the command-line tool on your PATH, use **Settings › Integrations › C
 
 ### Build from source
 
-Needs Xcode 16 or later (macOS 26+ shows the Liquid Glass design).
+Needs Xcode 16 or later.
 
 ```sh
 git clone https://github.com/islandboymv/devtop.git
@@ -126,4 +137,4 @@ Sponsorship pays for an Apple Developer ID, so releases can be signed and notari
 
 ## License
 
-[MIT](LICENSE) © 2026 Mifzaal Abdul Bari (islandboymv) and Devtop contributors. Devtop includes [Sparkle](https://sparkle-project.org) for updates; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Devtop is not affiliated with Apple.
+[MIT](LICENSE) © 2026 Mifzaal Abdul Bari (islandboymv) and Devtop contributors. Local domains are based on [LocalDock](https://github.com/aseelsharyf/localdock) by Aseel Shareef. Devtop includes [Sparkle](https://sparkle-project.org) for updates and Apple's SwiftNIO packages for local domains; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Devtop is not affiliated with Apple.

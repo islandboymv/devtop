@@ -84,14 +84,14 @@ enum WidgetLook {
     static let matchKey = "widgetMatch", backdropKey = "widgetBackdrop", appearanceKey = "widgetAppearance"
     static var current: WidgetSnapshot.Style {
         let d = UserDefaults.standard
-        let frost = d.object(forKey: GlassStyle.frostKey) as? Double ?? GlassStyle.defaultFrost
         // A solid background by default: macOS's own (Liquid Glass) widget background went pale and lost its text when
         // macOS dimmed the desktop or switched spaces. Devtop's colourful or neutral backdrop is a choice.
         let backdrop = d.string(forKey: backdropKey) ?? "solid"
         let appearance = d.object(forKey: matchKey) as? Bool ?? true ? d.string(forKey: "appearance") ?? "system" : d.string(forKey: appearanceKey) ?? "system"
         // The glow for the mode the widgets show (a widget following the system uses the Mac's current mode).
         let dark = appearance == "dark" || (appearance == "system" && NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua)
-        return .init(appearance: appearance, backdrop: backdrop, glow: GlassStyle.glow(dark: dark), frost: frost)
+        // Devtop's window has no glass or glows any more; a widget that picks its colourful backdrop gets the default glow.
+        return .init(appearance: appearance, backdrop: backdrop, glow: dark ? 0 : 0.6, frost: 0)
     }
 }
 

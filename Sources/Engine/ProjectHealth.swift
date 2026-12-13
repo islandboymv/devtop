@@ -1,0 +1,123 @@
+import Foundation
+
+/// What a project needs before it runs, checked from its files: an .env with every setting the example names,
+/// installed dependencies and a Laravel app key. Each problem comes with the command or step that fixes it.
+public enum ProjectHealth {
+    public enum Fix: Sendable, Equatable {
+        case command(String)          // run in the project folder
+        case createEnv(from: String)  // copy the example
+        case addKeys(example: String, keys: [String])
+    }
+    public struct Check: Sendable, Equatable, Identifiable {
+        public let id: String
+        public var title: String
+        public var detail: String
+        public var ok: Bool
+        public var fix: Fix?
+        public init(id: String, title: String, detail: String, ok: Bool, fix: Fix? = nil) { self.id = id; self.title = title; self.detail = detail; self.ok = ok; self.fix = fix }
+    }
+
+    /// Values parsed from a .env file.
+    public static func values(_ text: String) -> [String: String] {
+        var out: [String: String] = [:]
+        for raw in text.split(whereSeparator: \.isNewline) {
+            let l = raw.trimmingCharacters(in: .whitespaces)
+            guard !l.hasPrefix("#"), let eq = l.firstIndex(of: "=") else { continue }
+            let k = l[..<eq].replacingOccurrences(of: "export ", with: "").trimmingCharacters(in: .whitespaces)
+            var v = l[l.index(after: eq)...].trimmingCharacters(in: .whitespaces)
+            if v.count >= 2, let f = v.first, (f == "\"" || f == "'"), v.last == f { v = String(v.dropFirst().dropLast()) }
+            out[k] = v
+        }
+        return out
+    }
+    /// Keys whose value is still the example's placeholder ("your-api-key", "changeme", "xxx", "<token>").
+    public static func placeholders(env: String, example: String) -> [String] {
+        let e = values(env), x = values(example)
+        let looks = try! NSRegularExpression(pattern: #"^(your[-_ ]|change[-_ ]?me|xxx+|replace[-_ ]?me|todo|<.+>|\.\.\.|sk_test_x+|insert[-_ ])"#, options: .caseInsensitive)
+        return EnvCheck.keys(example).filter { k in
+            guard let v = e[k], let ex = x[k], !v.isEmpty, v == ex else { return false }
+            return looks.firstMatch(in: v, range: NSRange(v.startIndex..., in: v)) != nil
+        }
+    }
+    /// Keys set differently in two .env files, ignoring ports, addresses and keys only one of them has a value for.
+    public static func drift(_ a: String, _ b: String) -> [String] {
+        let x = values(a), y = values(b)
+        let local = try! NSRegularExpression(pattern: #"(PORT|_URL|_HOST|URL$|DOMAIN|ORIGIN|STATEFUL)"#)
+        return x.keys.sorted().filter { k in
+            guard let v = x[k], let w = y[k], v != w else { return false }
+            return local.firstMatch(in: k, range: NSRange(k.startIndex..., in: k)) == nil
+        }
+    }
+    /// For a linked worktree, the main checkout's folder.
+    static func mainWorktree(_ root: String) -> String? {
+        guard let t = try? String(contentsOfFile: root + "/.git", encoding: .utf8), t.hasPrefix("gitdir: ") else { return nil }
+        let gitdir = t.dropFirst(8).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let r = gitdir.range(of: "/.git/worktrees/") else { return nil }
+        return String(gitdir[..<r.lowerBound])
+    }
+
+    public static func files(_ root: String, env: EnvCheck.Report) -> [Check] {
+        let fm = FileManager.default
+        func has(_ p: String) -> Bool { fm.fileExists(atPath: root + "/" + p) }
+        var out: [Check] = []
+
+        if let ex = env.example {
+            if !env.hasEnv {
+                out.append(Check(id: "env", title: ".env", detail: "Missing; \(ex) shows what it needs", ok: false, fix: .createEnv(from: ex)))
+            } else if !env.missing.isEmpty {
+                let k = env.missing
+                out.append(Check(id: "env", title: ".env", detail: "\(k.count) \(k.count == 1 ? "setting" : "settings") from \(ex) missing: " + k.prefix(3).joined(separator: ", ") + (k.count > 3 ? "…" : ""),
+                                 ok: false, fix: .addKeys(example: ex, keys: k)))
+            } else {
+                out.append(Check(id: "env", title: ".env", detail: "Has every setting \(ex) names", ok: true))
+            }
+            if env.hasEnv, let e = try? String(contentsOfFile: root + "/.env", encoding: .utf8), let x = try? String(contentsOfFile: root + "/" + ex, encoding: .utf8) {
+                let left = placeholders(env: e, example: x)
+                if !left.isEmpty {
+                    out.append(Check(id: "env-values", title: "Settings to fill in",
+                                     detail: left.prefix(3).joined(separator: ", ") + (left.count > 3 ? " and \(left.count - 3) more" : "") + " still \(left.count == 1 ? "has its" : "have their") example value",
+                                     ok: false))
+                }
+            }
+        }
+        // A branch preview (a worktree) whose .env has drifted from the main copy's.
+        if let main = mainWorktree(root), let a = try? String(contentsOfFile: root + "/.env", encoding: .utf8), let b = try? String(contentsOfFile: main + "/.env", encoding: .utf8) {
+            let d = drift(a, b)
+            out.append(Check(id: "env-drift", title: "Settings compared with \((main as NSString).lastPathComponent)",
+                             detail: d.isEmpty ? "The same apart from ports and addresses" : "Different: " + d.prefix(4).joined(separator: ", ") + (d.count > 4 ? "…" : ""), ok: true))
+        }
+
+        if has("package.json") {
+            let tool = has("pnpm-lock.yaml") ? "pnpm" : has("yarn.lock") ? "yarn" : has("bun.lockb") || has("bun.lock") ? "bun" : "npm"
+            let ok = has("node_modules")
+            out.append(Check(id: "node", title: "JavaScript packages", detail: ok ? "Installed" : "node_modules is missing", ok: ok, fix: ok ? nil : .command("\(tool) install")))
+        }
+        if has("composer.json") {
+            let ok = has("vendor/autoload.php")
+            out.append(Check(id: "composer", title: "PHP packages", detail: ok ? "Installed" : "vendor is missing", ok: ok, fix: ok ? nil : .command("composer install")))
+        }
+        if has("requirements.txt") || has("pyproject.toml") {
+            let ok = has(".venv") || has("venv")
+            let cmd = has("uv.lock") ? "uv sync" : has("poetry.lock") ? "poetry install"
+                : has("requirements.txt") ? "python3 -m venv .venv && .venv/bin/pip install -r requirements.txt" : "python3 -m venv .venv && .venv/bin/pip install -e ."
+            out.append(Check(id: "python", title: "Python environment", detail: ok ? "Virtual environment present" : "No .venv yet", ok: ok, fix: ok ? nil : .command(cmd)))
+        }
+        if has("Gemfile") {
+            let ok = !has("Gemfile.lock") || has("vendor/bundle") || has(".bundle")
+            out.append(Check(id: "ruby", title: "Ruby gems", detail: ok ? "Installed" : "Not installed for this project", ok: ok, fix: ok ? nil : .command("bundle install")))
+        }
+        if has("artisan"), env.hasEnv {
+            let text = (try? String(contentsOfFile: root + "/.env", encoding: .utf8)) ?? ""
+            let key = text.components(separatedBy: "\n").first { $0.hasPrefix("APP_KEY=") }?.dropFirst(8).trimmingCharacters(in: .whitespaces) ?? ""
+            let ok = !key.isEmpty
+            out.append(Check(id: "appkey", title: "Laravel app key", detail: ok ? "Set" : "APP_KEY is empty, so every request fails", ok: ok, fix: ok ? nil : .command("php artisan key:generate")))
+        }
+        for v in env.versions {
+            let fix = v.ok ? nil : Runtimes.installCommand(v.tool, v.wanted).map(Fix.command)
+            out.append(Check(id: "version-" + v.tool, title: (["php": "PHP", "node": "Node.js", "python": "Python", "ruby": "Ruby", "go": "Go", "java": "Java"][v.tool.lowercased()] ?? v.tool.capitalized) + " version",
+                             detail: v.ok ? "\(v.found ?? "?") matches \(v.file)\(Runtimes.best(v.tool, v.wanted) != nil ? ", used for this project" : "")"
+                                          : "\(v.file) wants \(v.wanted), found \(v.found ?? "none")", ok: v.ok, fix: fix))
+        }
+        return out
+    }
+}

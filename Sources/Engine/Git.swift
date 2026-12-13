@@ -18,6 +18,27 @@ public struct GitInfo: Sendable, Equatable {
 
 public enum Git {
     /// Read-only: no optional locks, no fsmonitor hooks, never fetches.
+    /// The checked-out branch, read from .git/HEAD without running git (worktrees included). Nil when detached.
+    public static func branch(_ root: String) -> String? {
+        var gitDir = root + "/.git"
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: gitDir, isDirectory: &isDir) else { return nil }
+        if !isDir.boolValue, let t = try? String(contentsOfFile: gitDir, encoding: .utf8), t.hasPrefix("gitdir: ") {
+            let p = t.dropFirst(8).trimmingCharacters(in: .whitespacesAndNewlines)
+            gitDir = p.hasPrefix("/") ? p : root + "/" + p
+        }
+        guard let head = try? String(contentsOfFile: gitDir + "/HEAD", encoding: .utf8), head.hasPrefix("ref: refs/heads/") else { return nil }
+        return head.dropFirst(16).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// When the checked-out commit was made, and its subject line.
+    public static func lastCommit(_ root: String) -> (date: Date, subject: String)? {
+        guard let out = run(["-C", root, "log", "-1", "--format=%ct%x09%s"]) else { return nil }
+        let p = out.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "\t", maxSplits: 1)
+        guard p.count == 2, let t = Double(p[0]) else { return nil }
+        return (Date(timeIntervalSince1970: t), String(p[1]))
+    }
+
     public static func info(_ root: String) -> GitInfo? {
         guard FileManager.default.fileExists(atPath: root + "/.git"),
               let out = run(["-C", root, "-c", "core.fsmonitor=false", "status", "--porcelain=v2", "--branch"]) else { return nil }

@@ -8,6 +8,11 @@ import Engine
     @Published private(set) var all: [LocalDomain] = []
     /// A Caddy with its admin API on 127.0.0.1:2019 is running, so routes can be added straight away.
     @Published private(set) var caddyAPI = false
+    /// Devtop's own domains (devtopd), merged in with the ones found elsewhere.
+    var devtop: () -> [LocalDomain] = { [] }
+    /// Devtop's local domains are set up, so a new name goes to devtopd, with HTTPS.
+    var devtopReady: () -> Bool = { false }
+    var addDevtop: (String, UInt16, @escaping (String?) -> Void) -> Void = { _, _, done in done("Local domains aren't set up.") }
     private var last = Date.distantPast, busy = false
     private var hostsText = ""
     private var procs: [Proc] = [], containers: [Container] = []
@@ -31,6 +36,7 @@ import Engine
         let docked: [UInt16] = containers.filter { $0.running && $0.image.lowercased().contains("traefik") }
             .compactMap { $0.published[8080] }
         let traefik = Set(native + docked)
+        let mine = devtop()
         Task {
             let (text, files) = await Task.detached {
                 let text = (try? String(contentsOfFile: Hosts.path, encoding: .utf8)) ?? ""
@@ -38,7 +44,7 @@ import Engine
                     + Domains.herdProxies(NSHomeDirectory() + "/.config/valet/Nginx")
                 return (text, files)
             }.value
-            var routes = files
+            var routes = files + mine
             if caddy, let d = await get(CaddyAdmin.address + "/config/") { routes += Domains.caddyConfig(d) }
             for p in traefik.sorted() {
                 guard let r = await get("http://127.0.0.1:\(p)/api/http/routers"), let s = await get("http://127.0.0.1:\(p)/api/http/services") else { continue }
@@ -66,10 +72,11 @@ import Engine
 
     // MARK: Adding and removing
 
-    enum Plan { case caddy, labels(String, file: String?, proxy: String), hosts }
+    enum Plan { case devtop, caddy, labels(String, file: String?, proxy: String), hosts }
 
     /// How a name for this port would be set up, given what is running.
     func plan(_ name: String, server: Server, container: Container?, containers: [Container]) -> Plan {
+        if devtopReady() { return .devtop }
         if caddyAPI { return .caddy }
         let n = name.lowercased(), running = containers.filter(\.running)
         let inner = container.flatMap { c in c.published.first { $0.value == server.port }?.key }
@@ -101,6 +108,11 @@ import Engine
         let n = name.lowercased()
         guard Hosts.valid(n) else { return "\(name) isn't a valid host name." }
         if Demo.on { return "Demo mode: domains can't be changed." }
+        if devtopReady() {
+            let e: String? = await withCheckedContinuation { k in addDevtop(n, port) { k.resume(returning: $0) } }
+            reload()
+            return e
+        }
         if !resolves(n) {
             let text = (try? String(contentsOfFile: Hosts.path, encoding: .utf8)) ?? hostsText
             if let e = await Self.writeHosts(Hosts.adding(n, port: port, to: text), reason: "add \(n) to /etc/hosts") { return e }
@@ -154,7 +166,7 @@ import Engine
         let tlds = Hosts.local(hostsText).keys.compactMap { $0.split(separator: ".").last.map(String.init) }
         var counts: [String: Int] = [:]
         for t in tlds { counts[t, default: 0] += 1 }
-        let tld = counts.max { $0.value < $1.value }?.key ?? "localhost"
+        let tld = devtopReady() ? "test" : counts.max { $0.value < $1.value }?.key ?? "localhost"
         return (base.isEmpty ? "app" : base) + "." + tld
     }
 }
@@ -184,7 +196,7 @@ struct DomainSheet: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Add a domain").font(.headline)
                 HStack {
-                    TextInput("shop.local", text: $name, onSubmit: add)
+                    TextInput(store.devtopReady() ? "shop.test" : "shop.local", text: $name, onSubmit: add)
                     Button(busy ? "Adding…" : "Add", action: add).primaryAction().disabled(!Hosts.valid(name) || busy)
                 }
                 plan(container)
@@ -205,10 +217,11 @@ struct DomainSheet: View {
                 if !d.resolves { Text("This Mac doesn't resolve this name yet.").font(.caption).foregroundStyle(Color(nsColor: Tone.warning.color)) }
             }
             Spacer()
-            if !d.resolves {
+            if !d.resolves && d.via != .devtop {
                 Button("Add to hosts") { run { await Self.fix(d, store) } }.secondaryAction().controlSize(.small).disabled(busy)
             }
-            if d.ours { Button("Remove") { run { await store.remove(d) } }.destructiveAction().controlSize(.small).disabled(busy) }
+            if d.ours && d.via != .devtop { Button("Remove") { run { await store.remove(d) } }.destructiveAction().controlSize(.small).disabled(busy) }
+            if d.via == .devtop { Button("Manage") { dismiss(); model.show(.domains) }.secondaryAction().controlSize(.small) }
         }
     }
     private static func fix(_ d: LocalDomain, _ store: DomainStore) async -> String? {
@@ -223,6 +236,8 @@ struct DomainSheet: View {
         let n = Hosts.valid(name) ? name.lowercased() : "the name"
         let hosts = Hosts.valid(name) && store.resolves(name) ? "" : "Adds \(n) to /etc/hosts (macOS asks for your password). "
         switch store.plan(name, server: server, container: container, containers: model.docker.containers) {
+        case .devtop:
+            caption("Devtop answers \(n) itself and sends it to :\(server.port), with HTTPS: https://\(n). Manage it in Domains.")
         case .caddy:
             caption(hosts + "Adds a route in the running Caddy, so http://\(n) opens :\(server.port). The route lasts until Caddy reloads its own config file.")
         case .hosts:

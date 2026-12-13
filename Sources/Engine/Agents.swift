@@ -8,7 +8,10 @@ public struct AgentSession: Identifiable, Sendable {
     public var id: ProcKey { proc.key }
     public var cpu: Double { children.reduce(proc.cpu ?? 0) { $0 + ($1.cpu ?? 0) } }
     public var memory: UInt64 { children.reduce(proc.memory ?? 0) { $0 + ($1.memory ?? 0) } }
-    public var ports: [UInt16] { Set(children.flatMap(\.listeners).map(\.port)).sorted() }
+    public var ports: [UInt16] { Set(children.flatMap(\.listeners).map(\.port)).filter(Self.served).sorted() }
+    /// A port someone opens: not one of the temporary ports macOS hands out (49152 and up), which language servers,
+    /// debuggers and test runners take for themselves.
+    public static func served(_ port: UInt16) -> Bool { port < 49152 }
     public var working: Bool { cpu > 3 }
     /// The agent's own project; when it runs outside one (started from the home folder, say), the project most of its processes run in;
     /// failing that, the folder it was started in, as a terminal names its tab.

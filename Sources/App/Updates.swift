@@ -124,20 +124,21 @@ struct UpdatedNote: View {
     var body: some View {
         Group {
             if shown {
-                HStack(spacing: 12) {
-                    Image(systemName: "sparkles").foregroundStyle(Color(nsColor: Theme.cpu)).accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Devtop updated to \(Self.current)").fontWeight(.semibold)
-                        Text("If it helps you, a star on GitHub helps other developers find it.").foregroundStyle(.secondary)
-                    }
+                HStack(spacing: 10) {
+                    Image(systemName: "sparkles").foregroundStyle(Color.accentColor).accessibilityHidden(true)
+                    Text("Devtop updated to \(Self.current)").fontWeight(.medium)
+                    Text("A star on GitHub helps other developers find it.").foregroundStyle(.secondary).lineLimit(1)
                     Spacer(minLength: 8)
-                    Link("What's New", destination: Project.release(Self.current)).controlSize(.small)
-                    Link(destination: Project.repo) { Label("Star on GitHub", systemImage: "star") }.controlSize(.small)
+                    Link("What's New", destination: Project.release(Self.current))
+                    Link(destination: Project.repo) { Label("Star on GitHub", systemImage: "star") }
                     IconButton("xmark", "Dismiss") {
                         withAnimation(Motion.content) { if Self.demoShow { demoDismissed = true } else { last = Self.current } }
                     }
                 }
-                .card()
+                .font(.callout)
+                .padding(.horizontal, Metrics.cardPadding).padding(.vertical, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentPanel(cornerRadius: Metrics.radius)
                 .transition(.opacity)
             }
         }

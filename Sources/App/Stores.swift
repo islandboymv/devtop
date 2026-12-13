@@ -32,6 +32,18 @@ import UserNotifications
     @Published var busy: Set<String> = []
     @Published var error: String?
     func container(_ s: Server) -> Container? { DevServer.isContainerHost(s.proc) ? containers.first { $0.running && $0.ports.contains(s.port) } : nil }
+    /// Docker Desktop is paused: its ports stay open, but nothing behind them answers and its API refuses to list.
+    @Published var paused = false
+    /// The container last seen on each port, kept across pauses and launches, so a paused port still has a name.
+    private(set) var lastNames: [UInt16: String] = (UserDefaults.standard.dictionary(forKey: "dockerPortNames") as? [String: String] ?? [:])
+        .reduce(into: [:]) { d, kv in if let p = UInt16(kv.key) { d[p] = kv.value } }
+    private func remember(_ list: [Container]) {
+        var n: [UInt16: String] = [:]
+        for c in list where c.running { for p in c.ports { n[p] = c.name } }
+        guard !n.isEmpty, n != lastNames else { return }
+        lastNames = n
+        UserDefaults.standard.set(Dictionary(uniqueKeysWithValues: n.map { (String($0.key), $0.value) }), forKey: "dockerPortNames")
+    }
     let client = DockerClient(paths: ProcessInfo.processInfo.environment["DEVTOP_DOCKER"].map { [$0] })
     private let queue = DispatchQueue(label: "docker", qos: .utility)
     private var loading = false, last = Date.distantPast
@@ -44,8 +56,13 @@ import UserNotifications
             DispatchQueue.main.async { MainActor.assumeIsolated {
                 self.loading = false
                 switch r {
-                case .success(let c): if self.available != true { self.available = true }; if c != self.containers { self.containers = c }
-                case .failure: if self.available != false { self.available = false }; if !self.containers.isEmpty { self.containers = [] }
+                case .success(let c):
+                    if self.available != true { self.available = true }; if self.paused { self.paused = false }
+                    if c != self.containers { self.containers = c; self.remember(c) }
+                case .failure(let e):
+                    if self.available != false { self.available = false }; if !self.containers.isEmpty { self.containers = [] }
+                    let paused: Bool = { if case DockerClient.Failure.http(_, let m) = e { return m.lowercased().contains("paused") }; return false }()
+                    if paused != self.paused { self.paused = paused }
                 }
             } }
         }
@@ -103,10 +120,55 @@ import UserNotifications
         guard !finding else { return }
         finding = true; cleanupNote = nil
         DispatchQueue.global(qos: .utility).async {
-            let items = Cleanup.suggest(projects: projects) + (docker.map { Cleanup.docker($0) } ?? [])
+            let days = max(14, UserDefaults.standard.integer(forKey: "cleanupDays")) // 30, 60 or 90; 90 until chosen
+            let items = Cleanup.suggest(projects: projects, days: UserDefaults.standard.object(forKey: "cleanupDays") == nil ? 90 : days) + (docker.map { Cleanup.docker($0) } ?? [])
             DispatchQueue.main.async { MainActor.assumeIsolated { self.cleanup = items; self.finding = false } }
         }
     }
+    /// The monthly look for what's safe to clean, when the reminder is on (it is by default).
+    func remindIfDue(projects: String?) {
+        let d = UserDefaults.standard
+        guard !Demo.on, d.object(forKey: "cleanupReminder") as? Bool ?? true, Module.storage.isOn else { return }
+        let last = d.object(forKey: "cleanupRemindedAt") as? Date ?? .distantPast
+        guard Date().timeIntervalSince(last) > 30 * 86400 else { return }
+        if last == .distantPast { d.set(Date(), forKey: "cleanupRemindedAt"); return } // first launch: start counting
+        d.set(Date(), forKey: "cleanupRemindedAt")
+        let days = d.object(forKey: "cleanupDays") == nil ? 90 : max(14, d.integer(forKey: "cleanupDays"))
+        DispatchQueue.global(qos: .background).async {
+            let items = Cleanup.suggest(projects: projects, days: days)
+            let total = items.compactMap(\.bytes).reduce(0, +)
+            guard total > 1 << 30 else { return }
+            DispatchQueue.main.async { MainActor.assumeIsolated { Notifier.cleanupReminder(bytes: total, items: items.count) } }
+        }
+    }
+
+    /// Every project folder in the list to the Bin at once, after one question with the total.
+    func trashAllFolders(ask: (NSAlert) -> Bool) {
+        let items = (cleanup ?? []).filter { if case .trash = $0.action { true } else { false } }
+        guard !items.isEmpty else { return }
+        let total = items.compactMap(\.bytes).reduce(0, +)
+        let a = NSAlert()
+        a.messageText = "Move \(items.count) folders (\(Format.bytes(total))) to the Bin?"
+        a.informativeText = "Dependency and build folders in projects you haven't touched for a while. They come back with the project's install command, and you can put them back from the Bin."
+        a.addButton(withTitle: "Move to Bin"); a.addButton(withTitle: "Cancel")
+        guard ask(a) else { return }
+        if Demo.on { cleanupNote = "Demo mode: nothing was removed."; return }
+        removing.formUnion(items.map(\.id))
+        DispatchQueue.global(qos: .userInitiated).async {
+            var done: [String] = [], freed: UInt64 = 0
+            for i in items {
+                if case .trash(let p) = i.action, (try? FileManager.default.trashItem(at: URL(fileURLWithPath: p), resultingItemURL: nil)) != nil {
+                    done.append(i.id); freed += i.bytes ?? 0
+                }
+            }
+            DispatchQueue.main.async { MainActor.assumeIsolated {
+                self.removing.subtract(items.map(\.id))
+                self.cleanup?.removeAll { done.contains($0.id) }
+                self.cleanupNote = "Moved \(done.count) folders (\(Format.bytes(freed))) to the Bin." + (done.count < items.count ? " \(items.count - done.count) couldn't be moved." : "")
+            } }
+        }
+    }
+
     /// Folders go to the Bin, so they can be put back. Docker only removes stopped containers and untagged images.
     func remove(_ i: CleanupItem, docker: DockerClient, ask: (NSAlert) -> Bool) {
         let a = NSAlert()
@@ -159,10 +221,185 @@ struct ServerEvent: Identifiable {
     }
 }
 
-/// Off unless the user turns it on in Settings.
+/// Problem alerts are off unless the user turns them on in Settings; crash alerts for stacks are on unless turned off.
 @MainActor enum Notifier {
     private static var sent: Set<String> = []
-    static var available: Bool { Bundle.main.bundleIdentifier != nil }
+    static var available: Bool { Bundle.main.bundleIdentifier != nil && !Demo.on }
+
+    /// Sets up the Restart and Show Logs buttons on crash alerts, and what clicking them does. Called once at launch.
+    static func setUp() {
+        guard Bundle.main.bundleIdentifier != nil else { return }
+        let restart = UNNotificationAction(identifier: "restart", title: "Restart")
+        let logs = UNNotificationAction(identifier: "logs", title: "Show Logs", options: [.foreground])
+        let restore = UNNotificationAction(identifier: "restore", title: "Restore", options: [.destructive])
+        UNUserNotificationCenter.current().setNotificationCategories([
+            UNNotificationCategory(identifier: "crash", actions: [restart, logs], intentIdentifiers: []),
+            UNNotificationCategory(identifier: "branch", actions: [restore], intentIdentifiers: []),
+        ])
+        UNUserNotificationCenter.current().delegate = Responder.shared
+    }
+    /// Asks for permission the first time a stack is started, so the first crash alert can be shown.
+    static func askOnce() {
+        guard available, crashAlerts, !UserDefaults.standard.bool(forKey: "askedNotify") else { return }
+        UserDefaults.standard.set(true, forKey: "askedNotify")
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+    }
+    static var crashAlerts: Bool { UserDefaults.standard.object(forKey: "notifyCrashes") as? Bool ?? true }
+    /// Once a month at most: how much is safe to clean. Only a reminder; nothing is removed.
+    static func cleanupReminder(bytes: UInt64, items: Int) {
+        guard available else { return }
+        let c = UNMutableNotificationContent()
+        c.title = "\(Format.bytes(bytes)) is safe to clean"
+        c.body = "\(items) build folders and caches in projects you haven't touched for a while. Review them in Storage; nothing is removed without asking."
+        c.userInfo = ["kind": "storage"]
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "cleanup|\(Int(Date().timeIntervalSince1970))", content: c, trigger: nil))
+    }
+    /// Something that finished in the background; clicking it opens the screen named by `kind`.
+    static func post(title: String, body: String, kind: String) {
+        guard available else { return }
+        let c = UNMutableNotificationContent()
+        c.title = title; c.body = body; c.userInfo = ["kind": kind]
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "\(kind)|\(UUID().uuidString)", content: c, trigger: nil))
+    }
+    static func mailCaught(_ m: CaughtMail) {
+        guard available, UserDefaults.standard.object(forKey: "notifyMail") as? Bool ?? true else { return }
+        let c = UNMutableNotificationContent()
+        c.title = "Mail to \(m.to.first ?? "someone")"
+        c.body = m.subject
+        c.userInfo = ["kind": "mail"]
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "mail|\(m.id)", content: c, trigger: nil))
+    }
+    static func crash(project: String, part: String, root: String, what: String, last: String?) {
+        guard available, crashAlerts else { return }
+        let c = UNMutableNotificationContent()
+        c.title = "\(project) · \(part) stopped"
+        c.body = [what, last].compactMap { $0 }.joined(separator: "\n")
+        c.sound = .default
+        c.categoryIdentifier = "crash"
+        c.userInfo = ["root": root, "part": part]
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "crash|\(root)|\(part)", content: c, trigger: nil))
+    }
+
+    static func unhealthy(project: String, part: String, root: String, port: UInt16, what: String) {
+        guard available else { return }
+        let c = UNMutableNotificationContent()
+        c.title = "\(project) · \(part) isn't answering"
+        c.body = "\(what) on port \(port). It's still running; its log may say why."
+        c.sound = .default
+        c.categoryIdentifier = "crash"
+        c.userInfo = ["root": root, "part": part]
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "health|\(root)|\(part)", content: c, trigger: nil))
+    }
+
+    /// The first new error in a part's output, once until it is looked at. Off with crash alerts.
+    static func firstError(_ key: String, line: String) {
+        guard available, crashAlerts else { return }
+        let bits = key.split(separator: "|", maxSplits: 1).map(String.init)
+        guard bits.count == 2 else { return }
+        let c = UNMutableNotificationContent()
+        c.title = "\((bits[0] as NSString).lastPathComponent) · \(bits[1]) logged an error"
+        c.body = String(line.prefix(200))
+        c.categoryIdentifier = "crash"
+        c.userInfo = ["root": bits[0], "part": bits[1]]
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "error|\(key)", content: c, trigger: nil))
+    }
+    /// After a migration was paused for a backup: which databases were saved, and where to restore them.
+    static func migrationBackup(project: String, kind: String, done: [String], failed: [String]) {
+        guard available else { return }
+        let c = UNMutableNotificationContent()
+        c.title = done.isEmpty ? "\(project): no backup before \(kind)" : "\(project): backed up before \(kind)"
+        c.body = (done.isEmpty ? "" : "Saved \(done.joined(separator: ", ")). Restore it in Services if the migration goes wrong.")
+            + (failed.isEmpty ? "" : (done.isEmpty ? "" : " ") + "Couldn't back up \(failed.joined(separator: ", ")); the migration carried on.")
+        c.userInfo = ["kind": "databases"]
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "migrate|\(project)|\(Int(Date().timeIntervalSince1970))", content: c, trigger: nil))
+    }
+    /// "shop: saved the database as it was on feature/cart", with Restore when the branch you're on has a snapshot.
+    static func branchSnapshot(project: String, root: String, left: String, now: String, saved: [String], restore: [[String: String]]) {
+        guard available, !saved.isEmpty || !restore.isEmpty else { return }
+        let c = UNMutableNotificationContent()
+        c.title = "\(project): switched to \(now)"
+        c.body = (saved.isEmpty ? "" : "Saved \(saved.joined(separator: ", ")) as it was on \(left). ")
+            + (restore.isEmpty ? "" : "There's a snapshot from when you left \(now); press Restore to go back to it.")
+        c.userInfo = ["kind": "branch", "root": root, "restore": restore]
+        if !restore.isEmpty { c.categoryIdentifier = "branch" }
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "branch|\(root)|\(Int(Date().timeIntervalSince1970))", content: c, trigger: nil))
+    }
+    static var agentAlerts: Bool { UserDefaults.standard.object(forKey: "notifyAgents") as? Bool ?? true }
+    /// "shop-web: Codex finished" with how long it worked and what it left uncommitted.
+    static func agentFinished(_ s: AgentSession, worked: TimeInterval, exited: Bool) {
+        guard available, agentAlerts else { return }
+        let root = s.projectRoot
+        let name = s.project ?? root.map { ($0 as NSString).lastPathComponent } ?? s.tool
+        let git = root.flatMap { Delegate.current?.model.git.info[$0] }
+        let c = UNMutableNotificationContent()
+        c.title = "\(name): \(s.tool) \(exited ? "finished and closed" : "is done")"
+        var body = ["Worked \(AgentAnalysis.span(worked))"]
+        if let g = git, g.dirty { body.append("\(g.changed + g.untracked) \(g.changed + g.untracked == 1 ? "file" : "files") changed on \(g.branch)") }
+        c.body = body.joined(separator: " · ")
+        c.sound = .default
+        c.userInfo = ["kind": "agent", "root": root ?? ""]
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "agent|\(s.proc.pid)|\(Int(Date().timeIntervalSince1970))", content: c, trigger: nil))
+    }
+
+    final class Responder: NSObject, UNUserNotificationCenterDelegate, @unchecked Sendable {
+        static let shared = Responder()
+        // Shown even while Devtop is the frontmost app.
+        func userNotificationCenter(_ c: UNUserNotificationCenter, willPresent n: UNNotification) async -> UNNotificationPresentationOptions { [.banner, .sound] }
+        func userNotificationCenter(_ c: UNUserNotificationCenter, didReceive r: UNNotificationResponse) async {
+            let info = r.notification.request.content.userInfo
+            if info["kind"] as? String == "databases" {
+                await MainActor.run { Delegate.current?.model.show(.databases); NSApp.activate() }
+                return
+            }
+            if info["kind"] as? String == "branch" {
+                let list = info["restore"] as? [[String: String]] ?? [], root = info["root"] as? String ?? ""
+                if r.actionIdentifier == "restore" {
+                    // A copy of what's there now is taken first, so this can be undone from the database's Restore menu.
+                    let procs = await MainActor.run { Delegate.current?.model.live.snapshot?.procs ?? [] }
+                    await Task.detached {
+                        let servers = DBControl.all(procs: procs).databases
+                        for item in list {
+                            guard let s = servers.first(where: { $0.id == item["server"] }), let db = item["db"], let path = item["path"],
+                                  let b = DBTools.backups(s, db).first(where: { $0.path == path }) else { continue }
+                            try? DBTools.restore(s, db, from: b)
+                        }
+                    }.value
+                } else {
+                    await MainActor.run { Delegate.current?.model.openProject(root, tab: .jobs); NSApp.activate() }
+                }
+                return
+            }
+            if info["kind"] as? String == "storage" {
+                await MainActor.run { Delegate.current?.model.show(.storage); NSApp.activate() }
+                return
+            }
+            if info["kind"] as? String == "mail" {
+                await MainActor.run { Delegate.current?.model.show(.mail); NSApp.activate() }
+                return
+            }
+            if let k = info["kind"] as? String, k.hasPrefix("tasks|") {
+                let root = String(k.dropFirst(6))
+                await MainActor.run { Delegate.current?.model.openProject(root); NSApp.activate() }
+                return
+            }
+            if info["kind"] as? String == "agent" {
+                await MainActor.run { Delegate.current?.model.show(.agents); NSApp.activate() }
+                return
+            }
+            guard let root = info["root"] as? String, let part = info["part"] as? String else { return }
+            let action = r.actionIdentifier
+            await MainActor.run {
+                guard let model = Delegate.current?.model else { return }
+                let name = (root as NSString).lastPathComponent
+                if action == "restart" { model.stacks.restart(root: root, part: part, procs: model.live.snapshot?.procs ?? []) }
+                else {
+                    model.show(.projects)
+                    model.showLogs("\(name) · \(part)", extra: [LogSource(name: "Output of \(part)", path: StackRunner.logPath(root, part))])
+                    NSApp.activate()
+                }
+            }
+        }
+    }
     static func enable(_ done: @escaping @MainActor (Bool) -> Void) {
         guard available else { done(false); return }
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { ok, _ in DispatchQueue.main.async { MainActor.assumeIsolated { done(ok) } } }

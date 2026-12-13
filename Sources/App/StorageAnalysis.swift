@@ -16,13 +16,15 @@ enum StorageAnalysis {
                 out.append(Note(tone: .warning, icon: "externaldrive", text: "\(Format.bytes(diskFree)) free (\(Int((share * 100).rounded()))%); worth clearing some space"))
             }
         }
-        if let c = cleanup, !c.isEmpty {
+        // "Safe to clean" has its own figure and list; it is a note only when space is short and that list is the answer.
+        if let c = cleanup, !c.isEmpty, out.contains(where: { $0.tone == .critical || $0.tone == .warning }) {
             let total = c.compactMap(\.bytes).reduce(0, +)
             out.append(Note(tone: .info, icon: "sparkles", text: "\(total > 0 ? Format.bytes(total) : "Some space") can be freed safely: \(c.count) \(c.count == 1 ? "item" : "items") below"))
         }
         // The biggest cache, with the tool's own way to clear it.
         if let big = items.filter({ $0.kind == "Cache" }).max(by: { $0.bytes < $1.bytes }), big.bytes >= 5 * gb {
-            out.append(Note(tone: .info, icon: "archivebox", text: "\(big.name): \(Format.bytes(big.bytes)). " + (big.hint.isEmpty ? "It is rebuilt when needed" : "Clear it with \(big.hint)")))
+            out.append(Note(tone: .info, icon: "archivebox", text: "\(big.name): \(Format.bytes(big.bytes)). " + (big.hint.isEmpty ? "It is rebuilt when needed" : "Clear it with \(big.hint)"),
+                            action: big.hint.isEmpty ? .reveal(big.path) : .copy(big.hint)))
         }
         // Dependencies installed in every project add up.
         let modules = items.filter { $0.kind == "Project" && $0.path.hasSuffix("/node_modules") }

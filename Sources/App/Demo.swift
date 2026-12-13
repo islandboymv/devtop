@@ -43,8 +43,7 @@ enum Demo {
         for m in Module.allCases { args["module." + m.rawValue] = true }
         // The look and layout start from Devtop's defaults, not what this Mac's user saved, so demos and recordings are
         // the same everywhere. Anything passed at launch (such as -appearance light) still wins.
-        let look: [String: Any] = [GlassStyle.frostKey: GlassStyle.defaultFrost, GlassStyle.backdropKey: GlassStyle.defaultBackdrop,
-                                   GlassStyle.glowKey: GlassStyle.defaultGlow, GlassStyle.glowDarkKey: GlassStyle.defaultGlowDark, "agentsTimelineMinutes": 360, "sidebarFolded": "",
+        let look: [String: Any] = ["agentsTimelineMinutes": 360, "sidebarFolded": "",
                                    "dismissed": "", "appearance": "system"]
         for (k, v) in look where args[k] == nil { args[k] = v }
         UserDefaults.standard.setVolatileDomain(args, forName: UserDefaults.argumentDomain)
@@ -52,6 +51,33 @@ enum Demo {
         StackFile.save(stacks)
         seedHistory()
         seedAgents()
+        seedLogs()
+    }
+
+    /// Output from earlier runs of two sample stacks, so the project log view has something real to show.
+    static func seedLogs() {
+        let t = { (m: Int) in Date(timeIntervalSinceNow: Double(-m * 60)).formatted(.iso8601.time(includingFractionalSeconds: false)) }
+        let out: [(String, String, [String])] = [
+            (api, "app", ["── php artisan serve --port=8100 ──", "   INFO  Server running on [http://127.0.0.1:8100].", "  Press Ctrl+C to stop the server",
+                          "  \(t(14)) /api/products ........................... ~ 12ms", "  \(t(13)) /api/cart ............................... ~ 8ms",
+                          "[\(t(9))] local.ERROR: Undefined array key \"sku\" {\"exception\":\"[object] (ErrorException(code: 0): Undefined array key \\\"sku\\\" at app/Http/Controllers/CartController.php:48)\"}",
+                          "#0 app/Services/Pricing.php(112): App\\Http\\Controllers\\CartController->add()",
+                          "  \(t(8)) /api/cart ............................... ~ 41ms", "  \(t(3)) /api/checkout ........................... ~ 96ms"]),
+            (api, "queue", ["── php artisan queue:work ──", "  \(t(12)) App\\Jobs\\SendReceipt ................. RUNNING", "  \(t(12)) App\\Jobs\\SendReceipt ........... 210ms DONE",
+                            "  \(t(6)) App\\Jobs\\SyncStock ................... RUNNING", "  \(t(6)) App\\Jobs\\SyncStock .................... FAIL",
+                            "  Warning: stock feed answered slowly (4.2s) in app/Jobs/SyncStock.php:31"]),
+            (api, "vite", ["── npm run dev ──", "  VITE v7.1.4  ready in 412 ms", "  ➜  Local:   http://localhost:5173/", "  ➜  LARAVEL v12.4.0  plugin v2.0.1",
+                           "\(t(5)) [vite] hmr update /resources/js/pages/Cart.vue", "\(t(4)) [vite] Internal server error: resources/js/pages/Cart.vue:27:14: Unexpected token",
+                           "\(t(2)) [vite] hmr update /resources/js/pages/Cart.vue (x2)"]),
+            (ml, "worker", ["── celery -A app.worker worker ──", "celery worker starting", "Traceback (most recent call last):",
+                            "  File \"\(ml)/app/worker.py\", line 22, in <module>", "    broker.ensure_connection()",
+                            "redis.exceptions.ConnectionError: Error 61 connecting to localhost:6380. Connection refused."]),
+        ]
+        for (root, part, lines) in out {
+            let path = StackRunner.logPath(root, part)
+            try? FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+            try? (lines.joined(separator: "\n") + "\n").write(toFile: path, atomically: true, encoding: .utf8)
+        }
     }
 
     // MARK: Sample machine
@@ -148,7 +174,7 @@ enum Demo {
         HerdSite(name: "docs", path: dev + "/docs", tld: "test", linked: false, secure: false, php: "8.3"),
     ]
     static let databases: [(DBServer, DBInfo)] = [
-        (DBServer(id: "pg", name: "dev-postgres", type: "PostgreSQL", version: "17.0", port: 5432, running: true, managed: true),
+        ({ var s = DBServer(id: "devtop:postgresql-17-5432", name: "PostgreSQL 17", type: "PostgreSQL", version: "17.6", port: 5432, running: true, managed: true); s.source = .devtop; s.formula = "postgresql@17"; return s }(),
          DBInfo(databases: [.init(name: "ml", bytes: 1_340 << 20), .init(name: "shop", bytes: 412 << 20), .init(name: "billing", bytes: 96 << 20), .init(name: "admin_development", bytes: 54 << 20), .init(name: "postgres", bytes: 8 << 20)], connections: 14)),
         (DBServer(id: "my", name: "dev-mysql", type: "MySQL", version: "8.4", port: 3306, running: true, managed: true),
          DBInfo(databases: [.init(name: "blog", bytes: 64 << 20), .init(name: "wordpress_old", bytes: 220 << 20)], connections: 2)),
@@ -158,7 +184,25 @@ enum Demo {
     static let projectDBs = [ProjectDB(project: "shop-api", engine: "postgresql", port: 5432, database: "shop"), ProjectDB(project: "billing", engine: "postgresql", port: 5432, database: "billing"),
                              ProjectDB(project: "blog", engine: "mysql", port: 3306, database: "blog"), ProjectDB(project: "shop-api", engine: "redis", port: 6379, database: nil),
                              ProjectDB(project: "ml-api", engine: "postgresql", port: 5432, database: "ml"), ProjectDB(project: "ml-api", engine: "redis", port: 6379, database: nil),
-                             ProjectDB(project: "admin", engine: "postgresql", port: 5432, database: "admin_development"), ProjectDB(project: "admin", engine: "redis", port: 6379, database: nil)]
+                             ProjectDB(project: "admin", engine: "postgresql", port: 5432, database: "admin_dev"), ProjectDB(project: "admin", engine: "redis", port: 6379, database: nil)]
+    /// Sample setup checks: shop-api is missing two settings and runs a newer Node than it asks for.
+    static func envReport(_ project: String) -> EnvCheck.Report {
+        var r = EnvCheck.Report(example: ".env.example", hasEnv: true)
+        switch project {
+        case "shop-api":
+            r.missing = ["STRIPE_SECRET", "MEILISEARCH_KEY"]
+            r.versions = [.init(tool: "node", wanted: "20", file: ".nvmrc", found: "22.11.0"), .init(tool: "php", wanted: "^8.2", file: "composer.json", found: "8.3.14")]
+        case "admin": r.hasEnv = false
+        default: r.versions = [.init(tool: "node", wanted: ">=20", file: "package.json", found: "22.11.0")]
+        }
+        return r
+    }
+    /// Sample backups for the project page.
+    static func backups(_ db: String) -> [DBTools.Backup] {
+        [(2, 412 << 20), (26, 405 << 20), (170, 388 << 20)].map { h, b in
+            DBTools.Backup(path: "\(home)/Library/Application Support/Devtop/Backups/\(db)-\(h).dump", database: db, date: Date(timeIntervalSinceNow: Double(-h * 3600)), bytes: UInt64(b))
+        }
+    }
     static let storage = [
         StorageItem(name: "Xcode derived data", path: home + "/Library/Developer/Xcode/DerivedData", bytes: 18_400_000_000, kind: "Cache", hint: "Xcode › Settings › Locations"),
         StorageItem(name: "npm cache", path: home + "/.npm", bytes: 4_100_000_000, kind: "Cache", hint: "npm cache clean --force"),
@@ -175,12 +219,34 @@ enum Demo {
         StorageItem(name: "shop-api › vendor", path: api + "/vendor", bytes: 310_000_000, kind: "Project", hint: ""),
         StorageItem(name: "blog › node_modules", path: blog + "/node_modules", bytes: 640_000_000, kind: "Project", hint: ""),
     ]
+    static var mails: [CaughtMail] {
+        let now = Date()
+        func mail(_ i: Int, _ to: String, _ subject: String, _ from: String, _ body: String, ago: Double) -> CaughtMail {
+            MailParser.parse("From: \(from)\r\nTo: \(to)\r\nSubject: \(subject)\r\nContent-Type: text/html; charset=utf-8\r\n\r\n\(body)", id: "demo-\(i)", received: now.addingTimeInterval(-ago))
+        }
+        let style = "<div style='font-family:-apple-system,Helvetica;max-width:520px;margin:24px auto;color:#1d1d1f'>"
+        return [
+            mail(1, "ana@example.com", "Your order #1042 is confirmed", "Shop <orders@example.com>",
+                 style + "<h2 style='color:#2f6fe4'>Thanks, Ana!</h2><p>We've received your order <b>#1042</b> and will let you know when it ships.</p><table style='width:100%;border-collapse:collapse'><tr><td style='padding:8px 0;border-bottom:1px solid #eee'>Linen shirt × 2</td><td style='text-align:right'>$84.00</td></tr><tr><td style='padding:8px 0;border-bottom:1px solid #eee'>Shipping</td><td style='text-align:right'>$6.00</td></tr><tr><td style='padding:8px 0'><b>Total</b></td><td style='text-align:right'><b>$90.00</b></td></tr></table><p><a style='background:#2f6fe4;color:white;padding:10px 16px;border-radius:6px;text-decoration:none' href='#'>View your order</a></p></div>", ago: 40),
+            mail(2, "sam@example.com", "Reset your password", "Shop <no-reply@example.com>",
+                 style + "<p>Someone asked to reset the password for your account.</p><p><a href='#'>Choose a new password</a></p><p style='color:#888'>This link expires in 60 minutes.</p></div>", ago: 600),
+            mail(3, "team@example.com", "Weekly sales report", "Reports <reports@example.com>",
+                 style + "<h3>Week 49</h3><p>Orders: 312 · Revenue: $18,420 · Refunds: 4</p></div>", ago: 7200),
+            mail(4, "lee@example.com", "Welcome to the shop", "Shop <hello@example.com>",
+                 style + "<h2>Welcome, Lee</h2><p>Your account is ready.</p></div>", ago: 86000),
+        ]
+    }
     static let cleanup = [
         CleanupItem(title: "old-landing › node_modules", detail: "Project untouched for 214 days. It can be rebuilt from the lock file.", bytes: 880_000_000, action: .trash(dev + "/old-landing/node_modules")),
         CleanupItem(title: "Device support 17.2", detail: "Debug symbols for an older iOS version. Xcode downloads them again if a device needs them.", bytes: 3_900_000_000, action: .trash("")),
         CleanupItem(title: "3 unavailable simulators", detail: "Simulators for iOS 16 and 17, whose runtimes are no longer installed.", bytes: 8_600_000_000, action: .trash("")),
         CleanupItem(title: "Container old-cache", detail: "redis:7 · Exited (0) 4 days ago", bytes: nil, action: .container("c4")),
     ]
+    static func portMove(_ old: UInt16, _ new: UInt16) -> [PortMove.Change] {
+        [PortMove.Change(file: ".env", line: 4, before: "SERVER_PORT=\(old)", after: "SERVER_PORT=\(new)"),
+         PortMove.Change(file: ".env", line: 5, before: "APP_URL=http://localhost:\(old)", after: "APP_URL=http://localhost:\(new)"),
+         PortMove.Change(file: "package.json", line: 6, before: "    \"dev\": \"next dev -p \(old)\",", after: "    \"dev\": \"next dev -p \(new)\",")]
+    }
     static let stacks = [
         Stack(root: shop, parts: [StackPart(name: "web", command: "npm run dev -- -p 4000", port: 4000), StackPart(name: "search", command: "docker compose up meilisearch")]),
         Stack(root: api, parts: [StackPart(name: "app", command: "php artisan serve --port=8100", port: 8100), StackPart(name: "queue", command: "php artisan queue:work"), StackPart(name: "vite", command: "npm run dev")]),
@@ -313,12 +379,13 @@ extension Demo {
         billing: ["go.mod", "cmd/billing/main.go"], mobile: ["package.json", "app.json"], admin: ["Gemfile", "log/development.log"],
         ml: ["pyproject.toml", "app/main.py"], edge: ["Cargo.toml", "target/debug/edge"],
     ]
-    /// Local names for the sample servers: a Caddy route, a Docker label route, a Herd proxy and a hosts-file name Devtop added.
+    /// Local names for the sample servers: Devtop's own (the same as the Domains screen's samples), a Docker label route on
+    /// Caddy and a Herd proxy.
     static let domains: [LocalDomain] = [
-        LocalDomain(name: "shop.local", via: .caddy, port: 4000, proxyPort: 80, ours: true),
+        LocalDomain(name: "shop.test", via: .devtop, port: 4000, proxyPort: 443, secure: true, ours: true),
         LocalDomain(name: "mail.local", via: .caddy, port: 8025, proxyPort: 80, container: "mailpit"),
         LocalDomain(name: "blog.test", via: .herd, port: 4001, proxyPort: 443, secure: true),
-        LocalDomain(name: "api.shop.local", via: .hosts, port: 8100, ours: true),
+        LocalDomain(name: "api.test", via: .devtop, port: 8100, proxyPort: 443, secure: true, ours: true),
     ]
 }
 
@@ -477,6 +544,13 @@ extension Demo {
                     front() // every still shows an active window
                     print("STILL \(sec.rawValue.lowercased())"); fflush(stdout); await wait(2.5)
                     await TourShot.save(sec.rawValue.lowercased(), dir)
+                    if sec == .domains { // and its other views
+                        for t in ["HTTPS", "Setup", "Activity"] {
+                            UserDefaults.standard.set(t, forKey: "domainsTab"); await wait(2.0)
+                            front(); print("STILL domains-\(t.lowercased())"); fflush(stdout); await wait(2.5)
+                        }
+                        UserDefaults.standard.set("Domains", forKey: "domainsTab")
+                    }
                     if sec == .processes { // and with the inspector closed: the toolbar keeps a full search field
                         model.inspector = false; await wait(2.0)
                         front(); print("STILL processes-closed"); fflush(stdout); await wait(2.5)

@@ -77,10 +77,16 @@ final class Cell: NSTableCellView {
     override func accessibilityValue() -> Any? { value }
 }
 
+/// Keys, the same as every table in the app: arrows move, Return or Space opens the details, ⌫ stops (after asking).
 final class ActionOutline: NSOutlineView {
     var onDelete: (() -> Void)?
+    var onOpen: (() -> Void)?
     override func keyDown(with e: NSEvent) {
-        if e.keyCode == 51 || e.keyCode == 117 { onDelete?() } else { super.keyDown(with: e) }
+        switch e.keyCode {
+        case 51, 117: onDelete?()
+        case 36, 76, 49 where selectedRow >= 0: onOpen?()
+        default: super.keyDown(with: e)
+        }
     }
 }
 
@@ -122,6 +128,10 @@ struct ProcessTable: NSViewRepresentable {
         outline.autoresizesOutlineColumn = false
         outline.target = self; outline.doubleAction = #selector(doubleClick)
         outline.onDelete = { [weak self] in self?.selectedNode.map { self?.stop($0, force: false) } }
+        outline.onOpen = { [weak self] in
+            guard let self, let n = selectedNode else { return }
+            if outline.isExpandable(n) { outline.isItemExpanded(n) ? outline.collapseItem(n) : outline.expandItem(n) } else { model.inspector.toggle() }
+        }
         let menu = NSMenu(); menu.delegate = self; menu.autoenablesItems = false
         outline.menu = menu
         let s = NSScrollView()
@@ -148,6 +158,8 @@ struct ProcessTable: NSViewRepresentable {
     }
 
     /// Name takes whatever width the other columns leave.
+    private var diskActive = false
+
     @objc private func fit() {
         guard let clip = outline.enclosingScrollView?.contentView, clip.bounds.width > 0 else { return }
         let gap = outline.intercellSpacing.width, total = clip.bounds.width - 40
@@ -158,7 +170,8 @@ struct ProcessTable: NSViewRepresentable {
         for id in ["command", "disk", "user"] {
             guard let c = col(id) else { continue }
             let need = (id == "command" ? 220 : c.width) + gap
-            let show = spare >= need
+            // Disk is empty for almost every row, so it shows only while some process is reading or writing.
+            let show = spare >= need && (id != "disk" || diskActive)
             if c.isHidden == show { c.isHidden = !show }
             if show { spare -= need }
         }
@@ -177,7 +190,7 @@ struct ProcessTable: NSViewRepresentable {
         for c in outline.tableColumns where c !== nameColumn { outline.removeTableColumn(c) }
         // Built step by step: one long `+` chain is too slow for some Swift compilers to type-check.
         typealias Column = (String, String, CGFloat)
-        var spec: [Column] = [("name", "Name", 200), ("project", "Project", 140), ("ports", "Ports", 80)]
+        var spec: [Column] = [("name", "Name", 200), ("project", "Project", 140), ("ports", "Ports", 110)]
         spec += [("cpu", "CPU", 72), ("memory", "Memory", 82), ("uptime", "Uptime", 72), ("pid", "PID", 56), ("user", "User", 90)] as [Column]
         spec += [("disk", "Disk", 92), ("command", "Command", 240)] as [Column]
         for (id, title, w) in spec {
@@ -235,6 +248,8 @@ struct ProcessTable: NSViewRepresentable {
         }
         nodes = live
         roots = sort(top)
+        let active = s.procs.contains { ($0.diskRead ?? 0) + ($0.diskWrite ?? 0) > 0 }
+        if active != diskActive { diskActive = active; fit() }
 
         let same = !reset && flatten(roots) == before && live.allSatisfy { oldKids[$0.key] == $0.value.children.map(\.id) }
         if same { refreshVisible(); return }

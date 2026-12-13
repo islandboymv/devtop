@@ -1,0 +1,182 @@
+import XCTest
+@testable import Engine
+
+final class MCPServerTests: XCTestCase {
+    let server = MCPServer(version: "1.0", instructions: "Hi", tools: [
+        MCPTool("echo", "Says it back", properties: ["text": ["type": "string"]], required: ["text"]) { a in a.string("text") ?? "" },
+        MCPTool("broken", "Fails", changes: true) { _ in throw ToolFailure("No such project.") },
+    ])
+    func reply(_ s: String) -> [String: Any]? {
+        server.handle(s).flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
+    }
+
+    func testInitializeAgreesOnAVersion() {
+        let r = reply(#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}"#)?["result"] as? [String: Any]
+        XCTAssertEqual(r?["protocolVersion"] as? String, "2025-03-26")
+        XCTAssertEqual((r?["serverInfo"] as? [String: Any])?["name"] as? String, "devtop")
+        XCTAssertNotNil((r?["capabilities"] as? [String: Any])?["tools"])
+        let newer = reply(#"{"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocolVersion":"2099-01-01"}}"#)?["result"] as? [String: Any]
+        XCTAssertEqual(newer?["protocolVersion"] as? String, MCPServer.versions[0])
+    }
+
+    func testNotificationsGetNoReply() {
+        XCTAssertNil(server.handle(#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#))
+        XCTAssertNil(server.handle(""))
+    }
+
+    func testListsToolsWithSchemasAndHints() {
+        let tools = (reply(#"{"jsonrpc":"2.0","id":"a","method":"tools/list"}"#)?["result"] as? [String: Any])?["tools"] as? [[String: Any]]
+        XCTAssertEqual(tools?.map { $0["name"] as? String }, ["echo", "broken"])
+        XCTAssertEqual((tools?[0]["inputSchema"] as? [String: Any])?["required"] as? [String], ["text"])
+        XCTAssertEqual((tools?[1]["annotations"] as? [String: Any])?["readOnlyHint"] as? Bool, false)
+    }
+
+    func testCallsAToolAndReportsItsFailureAsAnAnswer() {
+        let ok = reply(#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"echo","arguments":{"text":"hello"}}}"#)?["result"] as? [String: Any]
+        XCTAssertEqual(((ok?["content"] as? [[String: Any]])?.first)?["text"] as? String, "hello")
+        XCTAssertEqual(ok?["isError"] as? Bool, false)
+        let bad = reply(#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"broken","arguments":{}}}"#)?["result"] as? [String: Any]
+        XCTAssertEqual(bad?["isError"] as? Bool, true)
+        XCTAssertEqual(((bad?["content"] as? [[String: Any]])?.first)?["text"] as? String, "No such project.")
+    }
+
+    func testUnknownThingsAreProtocolErrors() {
+        XCTAssertEqual((reply(#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"nope"}}"#)?["error"] as? [String: Any])?["code"] as? Int, -32602)
+        XCTAssertEqual((reply(#"{"jsonrpc":"2.0","id":6,"method":"resources/list"}"#)?["error"] as? [String: Any])?["code"] as? Int, -32601)
+        XCTAssertEqual((reply("not json")?["error"] as? [String: Any])?["code"] as? Int, -32700)
+    }
+}
+
+final class DevtopToolsTests: XCTestCase {
+    let shop = Stack(root: "/w/shop", parts: [StackPart(name: "web", command: "npm run dev", port: 4100), StackPart(name: "api", folder: "api", command: "php artisan serve", port: 8100)])
+    func proc(_ pid: Int32, root: String?, ports: [UInt16]) -> Proc {
+        Proc(key: .init(pid: pid, start: 1), ppid: 1, uid: 501, name: "node", label: "Vite dev", cwd: root ?? "/", projectRoot: root,
+             listeners: ports.map { Listener(port: $0, address: "127.0.0.1") })
+    }
+    func env(procs: [Proc]) -> DevtopTools.Env {
+        var e = DevtopTools.Env()
+        let s = shop
+        e.stacks = { [s] }; e.procs = { procs }; e.routes = { [] }; e.registry = { nil }; e.wait = 0.2
+        return e
+    }
+
+    func testFindsTheProjectByNameOrFolder() throws {
+        let e = env(procs: [])
+        XCTAssertEqual(try DevtopTools.stack(["project": "Shop"], e).root, "/w/shop")
+        XCTAssertEqual(try DevtopTools.stack(["folder": "/w/shop/api/app"], e).root, "/w/shop")
+        XCTAssertThrowsError(try DevtopTools.stack(["folder": "/w/other"], e))
+        XCTAssertThrowsError(try DevtopTools.parts(shop, ["part": "worker"]))
+    }
+
+    func testListsSavedAndUnsavedProjectsWithoutTemporaryPorts() {
+        let text = DevtopTools.listProjects(env(procs: [proc(1, root: "/w/shop", ports: [4100]), proc(2, root: "/w/blog", ports: [4005, 52000]), proc(3, root: "/w/quiet", ports: [61000])]))
+        XCTAssertTrue(text.contains("shop (running)"))
+        XCTAssertTrue(text.contains("web :4100 running"))
+        XCTAssertTrue(text.contains("api :8100 not running"))
+        XCTAssertTrue(text.contains("blog — /w/blog · :4005"))
+        XCTAssertFalse(text.contains("52000"))
+        XCTAssertFalse(text.contains("quiet"))
+    }
+
+    func testStartAsksTheAppAndWaitsForThePorts() throws {
+        var e = env(procs: [proc(1, root: "/w/shop", ports: [4100])])
+        let asked = Box()
+        e.ask = { asked.urls.append($0); return true }
+        XCTAssertEqual(try DevtopTools.control("start", ["project": "shop", "part": "web"], e), "shop · web is running on :4100.")
+        XCTAssertEqual(asked.urls.first?.absoluteString, "devtop://start?root=/w/shop&part=web")
+        // The api never opens its port: the answer says so.
+        XCTAssertTrue(try DevtopTools.control("start", ["project": "shop"], e).contains("hasn't opened :8100"))
+    }
+
+    func testFreePortSkipsUsedSavedAndAirPlayPorts() throws {
+        let e = env(procs: [proc(1, root: "/w/x", ports: [4999])])
+        XCTAssertEqual(try DevtopTools.freePort(["from": 4999], e), "5001")
+        XCTAssertEqual(try DevtopTools.freePort(["from": 4100], e), "4101")   // 4100 is saved for shop
+        XCTAssertEqual(try DevtopTools.freePort(["kind": "backend"], e), "8101")
+    }
+
+    func testStopPortLeavesThingsOutsideProjectsAlone() {
+        XCTAssertThrowsError(try DevtopTools.stopPort(5432, env(procs: [proc(9, root: nil, ports: [5432])]))) {
+            XCTAssertTrue($0.localizedDescription.contains("isn't in a project folder"))
+        }
+    }
+
+    func testMailComesWithItsLinks() throws {
+        let dir = NSTemporaryDirectory() + "mail-\(UUID().uuidString)"
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        let raw = "From: Shop <a@shop.test>\r\nTo: ana@example.com\r\nSubject: Reset your password\r\nContent-Type: text/html\r\n\r\n<p>Hi</p><a href=\"https://shop.test/reset?token=abc&amp;email=ana\">Reset</a>\r\n"
+        try raw.write(toFile: dir + "/1.eml", atomically: true, encoding: .utf8)
+        var e = env(procs: []); e.mail = dir
+        let text = DevtopTools.readMail(["to": "ana"], e)
+        XCTAssertTrue(text.contains("Subject: Reset your password"))
+        XCTAssertTrue(text.contains("https://shop.test/reset?token=abc&email=ana"))
+        XCTAssertTrue(DevtopTools.readMail(["to": "bob"], e).hasPrefix("No mail to bob"))
+    }
+}
+
+final class Box: @unchecked Sendable { var urls: [URL] = [] }
+
+final class AssistantLinkTests: XCTestCase {
+    var home = ""
+    override func setUp() { home = NSTemporaryDirectory() + "home-\(UUID().uuidString)"; try? FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true) }
+    func app(_ id: String) -> AssistantApp { AssistantApp.all.first { $0.id == id }! }
+    let bin = "/Applications/Devtop.app/Contents/Helpers/devtop"
+
+    func testJSONKeepsTheOtherServers() throws {
+        let cursor = app("cursor"), path = cursor.path(home: home)
+        XCTAssertEqual(AssistantLink.state(cursor, binary: bin, home: home), .notInstalled)
+        try FileManager.default.createDirectory(atPath: home + "/.cursor", withIntermediateDirectories: true)
+        try #"{"mcpServers":{"db":{"command":"db-mcp"}},"theme":"dark"}"#.write(toFile: path, atomically: true, encoding: .utf8)
+        XCTAssertEqual(AssistantLink.state(cursor, binary: bin, home: home), .available)
+        try AssistantLink.connect(cursor, binary: bin, home: home)
+        XCTAssertEqual(AssistantLink.state(cursor, binary: bin, home: home), .connected)
+        let o = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: path))) as! [String: Any]
+        XCTAssertEqual(o["theme"] as? String, "dark")
+        XCTAssertNotNil((o["mcpServers"] as? [String: Any])?["db"])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: path + ".before-devtop"))
+        XCTAssertEqual(AssistantLink.state(cursor, binary: "/elsewhere/devtop", home: home), .elsewhere(bin))
+        try AssistantLink.disconnect(cursor, home: home)
+        XCTAssertEqual(AssistantLink.state(cursor, binary: bin, home: home), .available)
+        XCTAssertNotNil(((try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: path))) as! [String: Any])["mcpServers"] as? [String: Any])?["db"])
+    }
+
+    func testVSCodeEntriesAreTyped() throws {
+        let code = app("vscode")
+        try AssistantLink.connect(code, binary: bin, home: home)
+        let o = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: code.path(home: home)))) as! [String: Any]
+        XCTAssertEqual(((o["servers"] as? [String: Any])?["devtop"] as? [String: Any])?["type"] as? String, "stdio")
+    }
+
+    func testFilesWithCommentsAreLeftAlone() throws {
+        let gemini = app("gemini"), path = gemini.path(home: home)
+        try FileManager.default.createDirectory(atPath: home + "/.gemini", withIntermediateDirectories: true)
+        try "{ // mine\n }".write(toFile: path, atomically: true, encoding: .utf8)
+        XCTAssertThrowsError(try AssistantLink.connect(gemini, binary: bin, home: home))
+        XCTAssertEqual(try String(contentsOfFile: path, encoding: .utf8), "{ // mine\n }")
+    }
+
+    func testTOMLAddsAndRemovesOnlyItsOwnTables() throws {
+        let codex = app("codex"), path = codex.path(home: home)
+        try FileManager.default.createDirectory(atPath: home + "/.codex", withIntermediateDirectories: true)
+        let before = "model = \"x\"\n\n[mcp_servers.other]\ncommand = \"o\"\n\n[desktop]\nfoo = 1\n"
+        try before.write(toFile: path, atomically: true, encoding: .utf8)
+        try AssistantLink.connect(codex, binary: bin, home: home)
+        try AssistantLink.connect(codex, binary: bin, home: home) // twice: still one table
+        let text = try String(contentsOfFile: path, encoding: .utf8)
+        XCTAssertEqual(text.components(separatedBy: "[mcp_servers.devtop]").count, 2)
+        XCTAssertEqual(AssistantLink.state(codex, binary: bin, home: home), .connected)
+        try AssistantLink.disconnect(codex, home: home)
+        let after = try String(contentsOfFile: path, encoding: .utf8)
+        XCTAssertFalse(after.contains("devtop"))
+        XCTAssertTrue(after.contains("[mcp_servers.other]") && after.contains("[desktop]\nfoo = 1"))
+    }
+
+    func testClaudeCodeUsesItsOwnCommand() throws {
+        let cc = app("claude-code")
+        try FileManager.default.createDirectory(atPath: home + "/.local/bin", withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: home + "/.local/bin/claude", contents: Data("#!/bin/sh\n".utf8), attributes: [.posixPermissions: 0o755])
+        var calls: [[String]] = []
+        try AssistantLink.connect(cc, binary: bin, home: home) { _, a in calls.append(a); return (0, "") }
+        XCTAssertEqual(calls, [["mcp", "add", "--scope", "user", "devtop", "--", bin, "mcp"]])
+    }
+}

@@ -16,11 +16,15 @@ struct DatabasesScreen: View {
     @State private var loaded = false
     @State private var busy: Set<String> = []
     @State private var problem: String?
+    @State private var selection: String?
+    @State private var newServer = false
     var body: some View {
         Group {
             if !loaded { Loading(text: "Looking for services…") }
             else if servers.isEmpty && other.isEmpty {
-                Empty(title: "No services yet", icon: "gearshape.2", text: "Database servers (from DBngin, Homebrew or started by hand) and Homebrew services such as nginx or dnsmasq appear here, with start, stop and their logs.")
+                Empty(title: "No database servers yet", icon: "cylinder.split.1x2", text: "Make one here: PostgreSQL, MySQL, MariaDB or Redis, any version, with its own port and data. Servers from DBngin or Homebrew, and Homebrew services such as nginx, show up here too.") {
+                    Button("New Database Server…") { newServer = true }.primaryAction()
+                }
             } else {
                 let q = model.query.lowercased()
                 let shown = servers.filter { s in q.isEmpty || "\(s.type) \(s.name) \(s.port) \(s.source.rawValue)".lowercased().contains(q) || (info[s.id]?.databases.contains { $0.name.lowercased().contains(q) } ?? false) }
@@ -28,34 +32,64 @@ struct DatabasesScreen: View {
                 Screen {
                     if let problem { Notice(symbol: "exclamationmark.triangle", tone: .critical, title: "Something went wrong", text: problem).card(Theme.critical) }
                     summary
-                    Block(title: "Worth knowing") {
-                        VStack(alignment: .leading, spacing: 8) {
-                            ForEach(DatabaseAnalysis.notes(servers: servers, info: info, usage: usage, services: other)) { n in
-                                Label { Text(n.text) } icon: { Image(systemName: n.icon).foregroundStyle(Color(nsColor: n.tone.color)) }
-                            }
-                            Text("Project links come from the DB_* and DATABASE_URL settings in each project's .env.").font(.caption).foregroundStyle(.tertiary)
-                        }.card()
-                    }
-                    if !shown.isEmpty {
-                        Block(title: "Databases", count: shown.count) {
-                            CardGrid(count: shown.count, minimum: 420, maximum: 760) {
-                                ForEach(shown) { s in
-                                    DatabaseCard(server: s, info: info[s.id], usage: usage.filter { DatabaseAnalysis.uses($0, s) }, busy: busy.contains(s.id),
-                                                 proc: live.snapshot?.procs.first { p in p.listeners.contains { $0.port == s.port } }, tablePlus: tablePlus(s), model: model,
-                                                 logs: { model.showLogs(s.name, extra: logs(s)) }, start: { perform(s, start: true) }, stop: { stop(s, usage.filter { DatabaseAnalysis.uses($0, s) }) })
+                    NotesCard(notes: DatabaseAnalysis.notes(servers: servers, info: info, usage: usage, services: other), model: model)
+                    if !shown.isEmpty || !others.isEmpty {
+                        // One table of every service beside the details of the chosen one.
+                        let ids = shown.map(\.id) + others.map(\.id)
+                        let current = selection.flatMap { ids.contains($0) ? $0 : nil } ?? ids.first
+                        ListDetail(detailWidth: 380) {
+                            SectionCard(title: "Services", detail: "\(shown.filter(\.running).count + others.filter(\.running).count) of \(ids.count) running") {
+                                if Module.databases.isOn { ActionButton("New Server…", symbol: "plus") { newServer = true }.controlSize(.small).help("A PostgreSQL, MySQL, MariaDB or Redis server of its own, any version Homebrew has") }
+                            } content: {
+                                ColumnHeader(columns: [ColumnSpec(title: "Service"), ColumnSpec(title: "Status", width: 120), ColumnSpec(title: "Port", width: 110)], trailing: Metrics.rowActions)
+                                ForEach(Array(shown.enumerated()), id: \.element.id) { i, d in
+                                    HoverRow(selected: current == d.id, last: i == shown.count - 1 && others.isEmpty, action: { selection = d.id }) {
+                                        serviceCells(icon: DatabaseCard.logo(d.engine, side: 22), name: d.type, detail: d.version,
+                                                     status: busy.contains(d.id) ? ("Working…", .info) : d.running ? ("Running", .good) : ("Stopped", .neutral),
+                                                     ports: [d.port])
+                                        HStack(spacing: 6) {
+                                            if d.managed {
+                                                if d.running { SquareIconButton("stop.fill", "Stop") { stop(d, usage.filter { DatabaseAnalysis.uses($0, d) }) } }
+                                                else { SquareIconButton("play.fill", "Start", tone: .good) { perform(d, start: true) } }
+                                            }
+                                            MoreMenu {
+                                                Button("Logs") { model.showLogs(d.name, extra: logs(d)) }
+                                                Button("Show on Servers") { model.show(.ports, query: "port:\(d.port)") }
+                                            }
+                                        }.controlSize(.small).frame(width: Metrics.rowActions, alignment: .trailing).disabled(busy.contains(d.id))
+                                    }
+                                }
+                                ForEach(Array(others.enumerated()), id: \.element.id) { i, b in
+                                    let ports = ServiceRow.ports(b, live.snapshot?.procs ?? [])
+                                    HoverRow(selected: current == b.id, last: i == others.count - 1, action: { selection = b.id }) {
+                                        serviceCells(icon: Icons.logoTile(b.name.split(separator: "@").first.map(String.init) ?? b.name, side: 22), name: b.name, detail: "Homebrew",
+                                                     status: busy.contains(b.id) ? ("Working…", .info) : b.running ? ("Running", .good) : b.failed ? ("Failed", .critical) : (ServiceRow.status(b), .neutral),
+                                                     ports: ports)
+                                        HStack(spacing: 6) {
+                                            if b.running { SquareIconButton("stop.fill", "Stop") { act(b, .stop) } }
+                                            else { SquareIconButton("play.fill", "Start", tone: .good) { act(b, .start) } }
+                                            MoreMenu {
+                                                Button("Restart") { act(b, .restart) }.disabled(!b.running)
+                                                Button("Logs") { model.showLogs(b.name, extra: ServiceRow.logSources(b)) }
+                                            }
+                                        }.controlSize(.small).frame(width: Metrics.rowActions, alignment: .trailing).disabled(busy.contains(b.id) || b.asRoot)
+                                    }
                                 }
                             }
-                        }
-                    }
-                    if !others.isEmpty {
-                        Block(title: "Other services", count: others.count) {
-                            VStack(spacing: 0) {
-                                ForEach(others) { b in
-                                    ServiceRow(service: b, procs: live.snapshot?.procs ?? [], busy: busy.contains(b.id), model: model,
-                                               act: { act(b, $0) })
-                                    if b.id != others.last?.id { Divider() }
-                                }
-                            }.card()
+                            // ↑ ↓ choose a service, Return opens its logs.
+                            .tableKeys(ids, selection: Binding(get: { current }, set: { selection = $0 }), open: { id in
+                                if let d = shown.first(where: { $0.id == id }) { model.showLogs(d.name, extra: logs(d)) }
+                                else if let b = others.first(where: { $0.id == id }) { model.showLogs(b.name, extra: ServiceRow.logSources(b)) }
+                            })
+                        } detail: {
+                            if let d = shown.first(where: { $0.id == current }) {
+                                DatabaseCard(server: d, info: info[d.id], usage: usage.filter { DatabaseAnalysis.uses($0, d) }, busy: busy.contains(d.id),
+                                             proc: live.snapshot?.procs.first { p in p.listeners.contains { $0.port == d.port } }, tablePlus: tablePlus(d), model: model,
+                                             logs: { model.showLogs(d.name, extra: logs(d)) }, start: { perform(d, start: true) }, stop: { stop(d, usage.filter { DatabaseAnalysis.uses($0, d) }) },
+                                             changed: { Task { await load() } }, remove: { remove(d, usage.filter { DatabaseAnalysis.uses($0, d) }) })
+                            } else if let b = others.first(where: { $0.id == current }) {
+                                ServiceDetail(service: b, procs: live.snapshot?.procs ?? [], busy: busy.contains(b.id), model: model, act: { act(b, $0) })
+                            }
                         }
                     }
                 }
@@ -63,6 +97,20 @@ struct DatabasesScreen: View {
         }
         .fadesBetweenStates(loaded)
         .task { while !Task.isCancelled { await load(); try? await Task.sleep(for: .seconds(15)) } }
+        .onReceive(model.$newDBServer) { if $0 { newServer = true; model.newDBServer = false } }
+        .sheet(isPresented: $newServer) { NewDBServerSheet(model: model, existing: servers) { Task { await load() } } }
+    }
+
+    /// A row's cells: icon, name and version, status, ports.
+    @ViewBuilder private func serviceCells(icon: NSImage?, name: String, detail: String, status: (String, Tone), ports: [UInt16]) -> some View {
+        HStack(spacing: 10) {
+            if let icon { Image(nsImage: icon).resizable().interpolation(.high).frame(width: 22, height: 22) }
+            else { Image(systemName: "gearshape").foregroundStyle(.secondary).frame(width: 22, height: 22) }
+            Text(name).fontWeight(.medium).lineLimit(1)
+            if !detail.isEmpty { Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+        }.frame(maxWidth: .infinity, alignment: .leading)
+        StatusTag(status.0, status.1).frame(width: 120, alignment: .leading)
+        HStack(spacing: 4) { ForEach(ports.prefix(2), id: \.self) { PortTag(port: $0) } }.frame(width: 110, alignment: .leading)
     }
 
     /// The services at a glance, like Overview's figures.
@@ -76,11 +124,10 @@ struct DatabasesScreen: View {
         let all = servers.count + other.count, up = running.count + other.filter(\.running).count
         return HStack(spacing: 0) {
             SummaryFigure(icon: "gearshape.2", title: "Running", value: "\(up) of \(all)", "services", Theme.disk)
-            SummaryFigure(icon: "tablecells", title: "Databases", value: "\(dbs.count)", "on running servers", Theme.cpu)
-            SummaryFigure(icon: "internaldrive", title: "Size", value: size > 0 ? Format.memory(size) : "–", "in total", Theme.memory)
+            SummaryFigure(icon: "tablecells", title: "Databases", value: "\(dbs.count)", size > 0 ? "\(Format.memory(size)) in total" : "on running servers", Theme.cpu)
             SummaryFigure(icon: "link", title: "Connections", value: "\(connections)", "open now", Theme.network)
-            SummaryFigure(icon: "folder", title: "Projects", value: "\(projects.count)", "use these servers", Theme.cpu2)
-            SummaryFigure(icon: "tray.full", title: "Not in any .env", value: "\(unused)", unused == 1 ? "database" : "databases", Tone.neutral.color)
+            SummaryFigure(icon: "folder", title: "Projects", value: "\(projects.count)", unused > 0 ? "use them · \(unused) \(unused == 1 ? "database" : "databases") unused" : "use these servers", Theme.cpu2)
+                .help("Read from the DB_* and DATABASE_URL settings in each project's .env")
         }.card()
     }
 
@@ -95,7 +142,7 @@ struct DatabasesScreen: View {
             let brew = brewOn && Brew.installed ? Brew.services() ?? [] : []
             // With the Databases module off, Homebrew's database formulas are listed as plain services.
             guard dbOn else { return ([], brew, brew, [:], []) }
-            let merged = ServiceCatalog.merge(dbngin: DBngin.servers() ?? [], brew: brew, procs: procs)
+            let merged = DBControl.all(procs: procs, brew: brew)
             var info: [String: DBInfo] = [:]
             for s in merged.databases where s.running { info[s.id] = DBProbe.info(s) }
             return (merged.databases, merged.other, brew, info, ProjectDB.scan(scope))
@@ -113,6 +160,7 @@ struct DatabasesScreen: View {
         }
     }
     private func logs(_ s: DBServer) -> [LogSource] {
+        if let own = OwnServers.server(s) { return [LogSource(name: "server.log", path: OwnServers.log(own))] }
         if s.source == .homebrew, let b = s.formula.flatMap({ brew[$0] }) { return ServiceRow.logSources(b) }
         let folder = s.engine == "postgresql" ? "postgresql" : s.engine
         let d = NSHomeDirectory() + "/Library/Application Support/com.tinyapp.DBngin/Engines/\(folder)/\(s.id)"
@@ -142,14 +190,29 @@ struct DatabasesScreen: View {
         a.addButton(withTitle: "Stop"); a.addButton(withTitle: "Cancel")
         if model.ask(a) { perform(s, start: false) }
     }
+    /// Deletes one of Devtop's own servers: stopped, then its folder, data included, goes to the Trash.
+    private func remove(_ s: DBServer, _ users: [ProjectDB]) {
+        guard let own = OwnServers.server(s) else { return }
+        if Demo.on { problem = "Demo mode: database servers can't be changed."; return }
+        let a = NSAlert(); a.messageText = "Delete \(own.name)?"
+        a.informativeText = "It stops, and its folder with every database in it moves to the Trash. You can put it back from there until the Trash is emptied."
+            + (users.isEmpty ? "" : "\n\nUsed by \(Set(users.map(\.project)).sorted().joined(separator: ", ")).")
+        a.addButton(withTitle: "Move to Trash"); a.addButton(withTitle: "Cancel")
+        a.buttons.first?.hasDestructiveAction = true
+        guard model.ask(a) else { return }
+        busy.insert(s.id); problem = nil
+        Task {
+            let err = await Task.detached { OwnServers.remove(own) }.value
+            busy.remove(s.id)
+            if let err { problem = "\(own.name): \(err)" }
+            await load(); model.tick(full: true)
+        }
+    }
     private func perform(_ s: DBServer, start: Bool) {
         if Demo.on { problem = "Demo mode: database servers can't be changed."; return }
         busy.insert(s.id); problem = nil
         Task {
-            let err = await Task.detached { () -> String? in
-                if s.source == .homebrew, let f = s.formula { return Brew.perform(start ? .start : .stop, f) }
-                return start ? DBngin.start(s.id) : DBngin.stop(s.id)
-            }.value
+            let err = await Task.detached { start ? DBControl.start(s) : DBControl.stop(s) }.value
             busy.remove(s.id)
             if let err { problem = "\(s.type): \(err)" }
             await load(); model.tick(full: true)
@@ -167,6 +230,8 @@ struct DatabaseCard: View {
     let tablePlus: URL?
     let model: Model
     let logs: () -> Void, start: () -> Void, stop: () -> Void
+    var changed: () -> Void = {}
+    var remove: () -> Void = {}
     @State private var all = false
     var body: some View {
         let s = server
@@ -182,9 +247,9 @@ struct DatabaseCard: View {
                     Text(([s.version] + [source]).filter { !$0.isEmpty }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 8)
-                VStack(alignment: .trailing, spacing: 0) {
-                    Pill(busy ? "Working…" : s.running ? "Running" : "Stopped", busy ? .info : s.running ? .good : .neutral)
-                    Text(verbatim: ":\(s.port)").font(.system(size: 20, weight: .semibold, design: .monospaced))
+                HStack(spacing: 6) {
+                    PortTag(port: s.port)
+                    StatusTag(busy ? "Working…" : s.running ? "Running" : "Stopped", busy ? .info : s.running ? .good : .neutral)
                 }
             }
             if s.running {
@@ -219,7 +284,7 @@ struct DatabaseCard: View {
                             }
                         }
                         if dbs.count > 5 {
-                            Button(all ? "Show Fewer" : "Show All \(dbs.count)") { withAnimation(Motion.content) { all.toggle() } }.buttonStyle(.link).font(.caption)
+                            ShowAllButton(count: dbs.count, expanded: all) { all.toggle() }
                         }
                     }
                 }
@@ -230,15 +295,24 @@ struct DatabaseCard: View {
             }
             Spacer(minLength: 0)
             CardActions {
-                if let u = tablePlus, s.running { IconButton("tablecells", "Open in TablePlus") { NSWorkspace.shared.open(u) } }
-                if s.managed { IconButton("text.alignleft", "Logs") { logs() } }
-                Menu {
+                if let u = tablePlus, s.running { ActionButton("TablePlus", symbol: "tablecells") { NSWorkspace.shared.open(u) } }
+                if s.managed { ActionButton("Logs", symbol: "doc.text") { logs() } }
+                MoreMenu(help: "More actions") {
+                    if ["postgresql", "mysql", "mariadb"].contains(s.engine) { Button("New Database…") { model.dbSetup = DBSetupRequest(server: s) } }
                     Button("Copy Connection URL") { Format.copy(connectionURL) }
                     Button("Copy Command-Line Client Command") { Format.copy(clientCommand) }
                     Divider()
                     Button("Show on Servers") { model.show(.ports, query: "port:\(s.port)") }
-                } label: { Image(systemName: "ellipsis.circle").foregroundStyle(.secondary) }
-                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("More actions").accessibilityLabel("More actions")
+                    if let own = OwnServers.server(s) {
+                        Divider()
+                        Toggle("Start at Login", isOn: Binding(get: { own.atLogin }, set: { on in
+                            let t = OwnServers.setAtLogin(own, on)
+                            OwnServers.save(OwnServers.load().map { $0.id == t.id ? t : $0 }); changed()
+                        }))
+                        Button("Show Data in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: OwnServers.data(own))]) }
+                        Button("Delete Server…", role: .destructive) { remove() }
+                    }
+                }
             } trailing: {
                 if s.managed {
                     if s.running { Button("Stop…") { stop() }.destructiveAction() }
@@ -252,15 +326,19 @@ struct DatabaseCard: View {
     /// How it runs, so it is clear how it starts and stops.
     private var source: String {
         switch server.source {
+        case .devtop: "Devtop · \(server.formula ?? server.name)"
         case .dbngin: "via DBngin · \(server.name)"
         case .homebrew: server.managed ? "via Homebrew · \(server.formula ?? server.name)" : "via Homebrew (started with sudo)"
         case .manual: "started by hand"
         }
     }
     @ViewBuilder private var logo: some View {
-        let slug = ["postgresql": "postgresql", "mariadb": "mariadb", "redis": "redis", "mongodb": "mongodb"][server.engine]
-        if let slug, let tile = Icons.logoTile(slug, side: 32) { Image(nsImage: tile).resizable().interpolation(.high) }
-        else { Image(systemName: "cylinder.split.1x2").font(.system(size: 18)).foregroundStyle(Color(nsColor: NSColor(srgbRed: 0x44 / 255, green: 0x79 / 255, blue: 0xA1 / 255, alpha: 1))) }
+        if let tile = Self.logo(server.engine, side: 32) { Image(nsImage: tile).resizable().interpolation(.high) }
+    }
+    /// The engine's logo tile; MySQL, which has no logo of its own here, gets a cylinder in its blue.
+    static func logo(_ engine: String, side: CGFloat) -> NSImage? {
+        if let slug = ["postgresql": "postgresql", "mariadb": "mariadb", "redis": "redis", "mongodb": "mongodb"][engine], let t = Icons.logoTile(slug, side: side) { return t }
+        return Icons.symbolTile("cylinder.split.1x2", side: side, color: NSColor(srgbRed: 0x44 / 255, green: 0x79 / 255, blue: 0xA1 / 255, alpha: 1))
     }
     /// What an app's .env or a database tool takes.
     private var connectionURL: String {
@@ -295,6 +373,7 @@ struct NetworkScreen: View {
     @ObservedObject var live: Live
     @State private var open: Int32?
     @State private var all = false
+    @Environment(\.windowSize) private var windowSize
     var body: some View {
         let byPid = Dictionary((live.snapshot?.procs ?? []).map { ($0.pid, $0) }, uniquingKeysWith: { a, _ in a })
         let agents = Set(model.digests.digest.agents.map(\.proc.pid))
@@ -310,13 +389,7 @@ struct NetworkScreen: View {
                 Screen {
                     summary(rows, mine, label)
                     chart
-                    Block(title: "Worth knowing") {
-                        VStack(alignment: .leading, spacing: 8) {
-                            ForEach(NetworkAnalysis.notes(rows, label: label)) { n in
-                                Label { Text(n.text) } icon: { Image(systemName: n.icon).foregroundStyle(Color(nsColor: n.tone.color)) }
-                            }
-                        }.card()
-                    }
+                    NotesCard(notes: NetworkAnalysis.notes(rows, label: label), model: model)
                     if !mine.isEmpty { list("Your projects and agents", mine, byPid, label) }
                     if !rest.isEmpty { list("Apps and macOS", all ? rest : Array(rest.prefix(12)), byPid, label, more: all ? 0 : max(0, rest.count - 12)) }
                 }
@@ -334,11 +407,8 @@ struct NetworkScreen: View {
         return HStack(spacing: 0) {
             SummaryFigure(icon: "arrow.down", title: "Download", value: Format.rate(s.down), "now", Theme.network)
             SummaryFigure(icon: "arrow.up", title: "Upload", value: Format.rate(s.up), "now", Theme.network2)
-            SummaryFigure(icon: "app.connected.to.app.below.fill", title: "Using it", value: "\(active)", active == 1 ? "app moving data" : "apps moving data", Theme.cpu)
+            SummaryFigure(icon: "app.connected.to.app.below.fill", title: "Apps", value: "\(active)", topDown.flatMap { $0.down >= 1024 ? "most: \(label($0))" : nil } ?? "moving data now", Theme.cpu)
             SummaryFigure(icon: "folder", title: "Projects and agents", value: Format.rate(mine.reduce(0) { $0 + $1.down + $1.up }), "of the traffic now", Theme.disk)
-            let down = topDown.flatMap { $0.down >= 1024 ? $0 : nil }, up = topUp.flatMap { $0.up >= 1024 ? $0 : nil }
-            SummaryFigure(icon: "arrow.down.circle", title: "Top download", value: down.map(label) ?? "–", down.map { Format.rate($0.down) } ?? "nothing now", Theme.network)
-            SummaryFigure(icon: "arrow.up.circle", title: "Top upload", value: up.map(label) ?? "–", up.map { Format.rate($0.up) } ?? "nothing now", Theme.network2)
         }.card()
     }
 
@@ -361,18 +431,19 @@ struct NetworkScreen: View {
 
     private func list(_ title: String, _ rows: [NetRate], _ byPid: [Int32: Proc], _ label: @escaping (NetRate) -> String, more: Int = 0) -> some View {
         let peak = max(1, rows.map { $0.down + $0.up }.max() ?? 1)
-        return Block(title: title, count: rows.count + more) {
+        let wide = windowSize.width == 0 || windowSize.width >= 1100
+        return SectionCard(title, detail: "\(rows.count + more)") {
             VStack(spacing: 0) {
+                ColumnHeader(columns: [ColumnSpec(title: "App"), ColumnSpec(title: "Down", width: 90, alignment: .trailing), ColumnSpec(title: "Up", width: 90, alignment: .trailing)]
+                             + (wide ? [ColumnSpec(title: "Since it started", width: 190, alignment: .trailing)] : []))
                 ForEach(rows) { r in
                     NetRow(rate: r, proc: byPid[r.pid], name: label(r), peak: peak, open: open == r.pid, model: model,
-                           place: byPid[r.pid]?.project ?? model.digests.digest.agents.first { $0.proc.pid == r.pid }?.projectRoot.map { ($0 as NSString).lastPathComponent }) { withAnimation(Motion.content) { open = open == r.pid ? nil : r.pid } }
-                    if r.id != rows.last?.id { Divider() }
+                           place: byPid[r.pid]?.project ?? model.digests.digest.agents.first { $0.proc.pid == r.pid }?.projectRoot.map { ProjectName.short($0) }) { withAnimation(Motion.content) { open = open == r.pid ? nil : r.pid } }
+                        .padding(.horizontal, Metrics.cardPadding).padding(.vertical, 2)
+                    if r.id != rows.last?.id || more > 0 { RowDivider() }
                 }
-                if more > 0 {
-                    Divider()
-                    Button("Show All \(rows.count + more)") { withAnimation(Motion.content) { all = true } }.buttonStyle(.link).padding(.top, 10).frame(maxWidth: .infinity)
-                }
-            }.card()
+                if more > 0 { ShowAllButton(count: rows.count + more) { all = true } }
+            }
         }
     }
 }
@@ -383,6 +454,7 @@ struct NetRow: View {
     var place: String? = nil // the project, or the folder an agent works in
     let toggle: () -> Void
     @State private var peers: [(host: String, port: UInt16)]?
+    @Environment(\.windowSize) private var windowSize
     var body: some View {
         let r = rate
         VStack(alignment: .leading, spacing: 8) {
@@ -393,14 +465,17 @@ struct NetRow: View {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(name).fontWeight(.medium).lineLimit(1)
                         Text(place.map { "In \($0)" } ?? "PID \(String(r.pid))").font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                    }.frame(width: 240, alignment: .leading)
+                    }.frame(minWidth: 140, idealWidth: 240, maxWidth: 240, alignment: .leading).layoutPriority(1)
                     // Now: down and up, with a bar for how this compares with the busiest row.
                     // The bar takes the free width, so the row reads across instead of leaving a gap in the middle.
-                    FillBar(fraction: (r.down + r.up) / peak, color: Theme.network).frame(minWidth: 90, maxWidth: .infinity)
+                    FillBar(fraction: (r.down + r.up) / peak, color: Theme.network).frame(minWidth: 40, maxWidth: .infinity)
                     Text("↓ \(Format.rate(r.down))").foregroundStyle(r.down >= 1024 ? Color(nsColor: Theme.network) : .secondary).frame(width: 90, alignment: .trailing)
                     Text("↑ \(Format.rate(r.up))").foregroundStyle(r.up >= 1024 ? Color(nsColor: Theme.network2) : .secondary).frame(width: 90, alignment: .trailing)
-                    Text("\(Format.traffic(r.totalIn)) in · \(Format.traffic(r.totalOut)) out").foregroundStyle(.secondary).help("Since it started")
-                        .frame(width: 190, alignment: .trailing)
+                    // Totals since it started: only when the window has room for them.
+                    if windowSize.width == 0 || windowSize.width >= 1100 {
+                        Text("\(Format.traffic(r.totalIn)) in · \(Format.traffic(r.totalOut)) out").foregroundStyle(.secondary).help("Since it started")
+                            .frame(width: 190, alignment: .trailing)
+                    }
                 }
                 .font(.callout).monospacedDigit().contentShape(Rectangle())
             }.buttonStyle(.plain)
@@ -433,40 +508,12 @@ struct NetRow: View {
 
 // MARK: Homebrew services
 
-/// A Homebrew service that isn't a database (nginx, dnsmasq, php…), in one line: state, ports, usage and controls.
-struct ServiceRow: View {
-    let service: BrewService, procs: [Proc], busy: Bool, model: Model
-    let act: (Brew.Action) -> Void
-    var body: some View {
-        let s = service
-        let root = s.pid.flatMap { pid in procs.first { $0.pid == pid } }
-        let tree = root.map { ProcTree.subtree(of: $0.key, in: procs) } ?? []
-        let ports = Set(tree.flatMap(\.listeners).map(\.port)).sorted()
-        HStack(spacing: 12) {
-            Dot(tone: s.running ? .good : s.failed ? .critical : .neutral)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(s.name).fontWeight(.medium).lineLimit(1)
-                Text(s.asRoot ? "via Homebrew · started with sudo" : "via Homebrew").font(.caption).foregroundStyle(.secondary).lineLimit(1)
-            }.frame(width: 220, alignment: .leading)
-            Text(ports.map { ":\($0)" }.joined(separator: " ")).font(.system(.callout, design: .monospaced)).foregroundStyle(Color(nsColor: Tone.info.color)).lineLimit(1)
-            Spacer(minLength: 8)
-            Text(busy ? "Working…" : Self.status(s)).font(.caption).foregroundStyle(s.failed ? Color(nsColor: Tone.critical.color) : .secondary).frame(width: 110, alignment: .leading)
-            Text(root.map { _ in "\(Format.cpu(tree.reduce(0) { $0 + ($1.cpu ?? 0) })) · \(Format.memory(tree.reduce(0) { $0 + ($1.memory ?? 0) }))" } ?? "")
-                .font(.caption).monospacedDigit().foregroundStyle(.secondary).frame(width: 110, alignment: .trailing)
-            HStack(spacing: 10) {
-                let logs = Self.logSources(s)
-                if !logs.isEmpty { IconButton("text.alignleft", "Logs") { model.showLogs(s.name, extra: logs) } }
-                if let root { IconButton("info.circle", "Inspect") { model.inspect(root.key) } }
-                if s.running {
-                    IconButton("arrow.clockwise", "Restart") { act(.restart) }
-                    IconButton("stop.circle", "Stop") { act(.stop) }
-                } else { IconButton("play.circle", "Start") { act(.start) } }
-            }
-            .frame(width: 110, alignment: .trailing)
-            .disabled(busy || s.asRoot)
-        }
-        .padding(.vertical, 8)
-        .help(s.asRoot ? "Started with sudo, so it can only be changed with sudo brew services in Terminal." : (s.command ?? s.name))
+/// Facts about a Homebrew service that isn't a database (nginx, dnsmasq, php…), shared by its row and its details.
+enum ServiceRow {
+    /// The ports a service's processes listen on.
+    static func ports(_ s: BrewService, _ procs: [Proc]) -> [UInt16] {
+        guard let root = s.pid.flatMap({ pid in procs.first { $0.pid == pid } }) else { return [] }
+        return Set(ProcTree.subtree(of: root.key, in: procs).flatMap(\.listeners).map(\.port)).sorted()
     }
     static func status(_ s: BrewService) -> String {
         if s.running { return "Running" }
@@ -484,6 +531,53 @@ struct ServiceRow: View {
     }
 }
 
+/// The details of a Homebrew service that isn't a database: its state, ports, what it uses, and its actions.
+struct ServiceDetail: View {
+    let service: BrewService, procs: [Proc], busy: Bool, model: Model
+    let act: (Brew.Action) -> Void
+    var body: some View {
+        let s = service
+        let root = s.pid.flatMap { pid in procs.first { $0.pid == pid } }
+        let tree = root.map { ProcTree.subtree(of: $0.key, in: procs) } ?? []
+        let ports = ServiceRow.ports(s, procs)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                if let t = Icons.logoTile(s.name.split(separator: "@").first.map(String.init) ?? s.name, side: 32) { Image(nsImage: t).resizable().interpolation(.high).frame(width: 32, height: 32) }
+                else { Image(nsImage: Icons.symbolTile("gearshape.2", side: 32, color: Tone.info.color)) }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(s.name).font(.headline)
+                    StatusTag(busy ? "Working…" : s.running ? "Running" : ServiceRow.status(s), busy ? .info : s.running ? .good : s.failed ? .critical : .neutral)
+                }
+            }
+            VStack(spacing: 0) {
+                fact("Runs") { Text(s.asRoot ? "Homebrew, with sudo" : "Homebrew") }
+                RowDivider()
+                fact("Ports") { HStack(spacing: 4) { if ports.isEmpty { Text("–").foregroundStyle(.secondary) }; ForEach(ports, id: \.self) { PortTag(port: $0) } } }
+                if root != nil {
+                    RowDivider()
+                    fact("CPU · memory") { Text("\(Format.cpu(tree.reduce(0) { $0 + ($1.cpu ?? 0) })) · \(Format.memory(tree.reduce(0) { $0 + ($1.memory ?? 0) }))").monospacedDigit() }
+                }
+            }
+            if s.asRoot { Text("Started with sudo, so it can only be changed with sudo brew services in Terminal.").font(.caption).foregroundStyle(.secondary) }
+            HStack(spacing: 8) {
+                let logs = ServiceRow.logSources(s)
+                if !logs.isEmpty { ActionButton("Logs", symbol: "doc.text") { model.showLogs(s.name, extra: logs) } }
+                if let root { ActionButton("Inspect", symbol: "info.circle") { model.inspect(root.key) } }
+                Spacer(minLength: 0)
+                if s.running {
+                    ActionButton("Restart", symbol: "arrow.clockwise") { act(.restart) }
+                    ActionButton("Stop", symbol: "stop.fill", role: .destructive) { act(.stop) }
+                } else { ActionButton("Start", symbol: "play.fill", role: .start) { act(.start) } }
+            }
+            .controlSize(.small).disabled(busy || s.asRoot)
+        }
+        .card()
+    }
+    private func fact<V: View>(_ k: String, @ViewBuilder _ v: () -> V) -> some View {
+        HStack { Text(k).foregroundStyle(.secondary); Spacer(); v() }.font(.callout).padding(.vertical, 8)
+    }
+}
+
 // MARK: Local model servers
 
 /// What an Ollama server has loaded, on Overview. Asks Ollama every few seconds while Overview is visible.
@@ -495,22 +589,22 @@ struct LoadedModelsBlock: View {
     var body: some View {
         Group {
             if let models {
-                Block(title: "Models", count: models.count) {
-                    VStack(alignment: .leading, spacing: Metrics.inner) {
-                        if models.isEmpty { Text("Ollama is running with no model loaded.").font(.callout).foregroundStyle(.secondary) }
+                SectionCard("Models", detail: "\(models.count)") {
+                    VStack(alignment: .leading, spacing: 0) {
+                        if models.isEmpty { Text("Ollama is running with no model loaded.").font(.callout).foregroundStyle(.secondary).padding(Metrics.cardPadding) }
                         ForEach(models) { m in
-                            HStack(spacing: 8) {
+                            HoverRow(last: m.id == models.last?.id) {
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(m.name).lineLimit(1)
                                     Text(detail(m)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                                 }
                                 Spacer(minLength: 4)
                                 Text(Format.memory(m.bytes)).monospacedDigit().foregroundStyle(.secondary)
-                                IconButton("eject", "Unload \(m.name) to free its memory") { unload(m) }.disabled(busy.contains(m.id))
-                            }.font(.callout)
+                                SquareIconButton("eject", "Unload \(m.name) to free its memory") { unload(m) }.disabled(busy.contains(m.id))
+                            }
                         }
-                        if let problem { Text(problem).font(.caption).foregroundStyle(Color(nsColor: Tone.critical.color)) }
-                    }.card()
+                        if let problem { Text(problem).font(.caption).foregroundStyle(Color(nsColor: Tone.critical.color)).padding(Metrics.cardPadding) }
+                    }
                 }
             } else { Color.clear.frame(height: 0) } // something must be on screen for .task to run
         }

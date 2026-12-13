@@ -7,6 +7,12 @@ let package = Package(
     dependencies: [
         // Software updates: signed with the project's EdDSA key, no Apple Developer ID needed.
         .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.10.1"),
+        // Local domains: the proxy, HTTPS and DNS that run in devtopd.
+        .package(url: "https://github.com/apple/swift-nio.git", from: "2.80.0"),
+        .package(url: "https://github.com/apple/swift-nio-ssl.git", from: "2.30.0"),
+        .package(url: "https://github.com/apple/swift-certificates.git", from: "1.10.0"),
+        .package(url: "https://github.com/apple/swift-asn1.git", from: "1.3.0"),
+        .package(url: "https://github.com/apple/swift-crypto.git", "3.0.0"..<"5.0.0"),
     ],
     targets: [
         .target(name: "Engine"),
@@ -23,7 +29,20 @@ let package = Package(
         .executableTarget(name: "DevtopWidgets", dependencies: ["Engine"], path: "Sources/Widgets",
                           swiftSettings: [.unsafeFlags(["-application-extension"])],
                           linkerSettings: [.unsafeFlags(["-Xlinker", "-e", "-Xlinker", "_NSExtensionMain"])]),
+        // Local domains: a reverse proxy with HTTPS from Devtop's own certificate authority, a DNS server for the names, and the
+        // control API the app and the command-line tool use. It runs in devtopd, a LaunchAgent, so domains work while the app is closed.
+        .target(name: "LocalDomains", dependencies: [
+            "Engine",
+            .product(name: "NIOCore", package: "swift-nio"), .product(name: "NIOPosix", package: "swift-nio"),
+            .product(name: "NIOHTTP1", package: "swift-nio"), .product(name: "NIOSSL", package: "swift-nio-ssl"),
+            .product(name: "X509", package: "swift-certificates"), .product(name: "Crypto", package: "swift-crypto"),
+            .product(name: "SwiftASN1", package: "swift-asn1"),
+        ]),
+        .executableTarget(name: "devtopd", dependencies: ["LocalDomains"], path: "Sources/devtopd"),
+        // The one part that runs as root: per-domain resolver files and forwarding ports 80 and 443 on Devtop's loopback address.
+        .executableTarget(name: "devtop-helper", dependencies: ["Engine"], path: "Sources/Helper"),
         .testTarget(name: "EngineTests", dependencies: ["Engine"]),
+        .testTarget(name: "LocalDomainsTests", dependencies: ["LocalDomains", .product(name: "X509", package: "swift-certificates"), .product(name: "SwiftASN1", package: "swift-asn1")]),
         .testTarget(name: "DevtopUITests", dependencies: ["DevtopUI", "Engine"]),
     ]
 )

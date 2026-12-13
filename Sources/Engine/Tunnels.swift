@@ -9,6 +9,9 @@ public struct Tunnel: Sendable, Equatable, Identifiable {
     public var port: UInt16?
     /// The public address, when it can be known without reading the tunnel's output.
     public var url: String?
+    /// The Host header the tunnel sends (`--host-header api.shop.test`), so a proxy that routes by name answers for
+    /// that one site only.
+    public var host: String?
     public var id: String { "\(key.pid):\(key.start):\(port ?? 0):\(url ?? "")" }
     public var name: String {
         switch kind {
@@ -24,11 +27,17 @@ public struct Tunnel: Sendable, Equatable, Identifiable {
 }
 
 public enum Tunnels {
+    /// Devtop's own shares: quick links it started, and the connector for permanent links. Devtop lists those itself
+    /// (with their addresses), so they aren't reported as unknown tunnels.
+    public static func ownedByDevtop(_ p: Proc) -> Bool {
+        p.command.contains("/Devtop/permanent-tunnel.yml") || p.ppid == getpid() && Bundle.main.bundleIdentifier?.contains("devtop") == true
+    }
+
     /// Which tunnel a process is, from its name and command line.
     public static func kind(_ p: Proc) -> Tunnel.Kind? {
         let name = p.name.lowercased()
-        if name == "ngrok" { return .ngrok }
-        if name == "cloudflared" { return args(p).contains("tunnel") ? .cloudflared : nil }
+        if name == "ngrok" { return ownedByDevtop(p) ? nil : .ngrok }
+        if name == "cloudflared" { return args(p).contains("tunnel") && !ownedByDevtop(p) ? .cloudflared : nil }
         if name == "expose" { return .expose }
         let a = args(p)
         // Expose is a PHP archive (also behind `herd share`); localtunnel's `lt` is a Node script.
@@ -44,8 +53,9 @@ public enum Tunnels {
     public static func find(_ procs: [Proc], known: [ProcKey: [Tunnel]] = [:]) -> [Tunnel] {
         procs.flatMap { p -> [Tunnel] in
             guard let k = kind(p) else { return [] }
-            if let reported = known[p.key], !reported.isEmpty { return reported }
-            return [parse(p, kind: k)]
+            let parsed = parse(p, kind: k)
+            if let reported = known[p.key], !reported.isEmpty { return reported.map { var t = $0; t.host = t.host ?? parsed.host; return t } }
+            return [parsed]
         }
     }
 
@@ -60,10 +70,13 @@ public enum Tunnels {
                 t.port = port(target, scheme: a[i])
             }
             if let u = value(a, "--url") ?? value(a, "--domain") ?? value(a, "--hostname") { t.url = u.contains("://") ? u : "https://" + u }
+            // "rewrite" sends the target's own host, "preserve" the public one: neither names a site.
+            if let h = value(a, "--host-header"), !["rewrite", "preserve"].contains(h) { t.host = h }
         case .cloudflared:
             // cloudflared tunnel --url http://localhost:4000 (quick tunnel). Named tunnels route from a config file.
             if let u = value(a, "--url") { t.port = port(u, scheme: "http") }
             if let h = value(a, "--hostname") { t.url = "https://" + h }
+            t.host = value(a, "--http-host-header")
         case .expose:
             // expose share http://localhost:8000 --subdomain=shop
             if let i = a.firstIndex(of: "share"), let target = positional(a, after: i) { t.port = port(target, scheme: "http") }

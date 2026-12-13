@@ -68,9 +68,10 @@ struct RootView: View {
     @ObservedObject var model: Model
     @FocusState private var searching: Bool
     @AppStorage("sidebarFolded") var folded = ""
+    @AppStorage("compactLayout") private var compact = false // View › Compact; the screen rebuilds with the new spacing
     @StateObject var sidebar = SidebarTracker()
     @FocusState var sidebarFocused: Bool
-    @State private var welcome = !UserDefaults.standard.bool(forKey: "welcomed") && ProcessInfo.processInfo.environment["DEVTOP_E2E"] == nil && ProcessInfo.processInfo.environment["DEVTOP_SNAPSHOT"] == nil && !Demo.on
+    @State private var welcome = !UserDefaults.standard.bool(forKey: "welcomed") && ProcessInfo.processInfo.environment["DEVTOP_E2E"] == nil && ProcessInfo.processInfo.environment["DEVTOP_SNAPSHOT"] == nil && !Demo.on || Demo.on && UserDefaults.standard.bool(forKey: "demoWelcome")
     @Environment(\.openWindow) private var openWindow
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openSettings) private var openSettings
@@ -129,12 +130,16 @@ struct RootView: View {
                 // re-lay out that screen only, not the whole window (which also recomputed its minimum size every tick).
                 GeometryReader { _ in
                     Group {
+                        if ComponentGallery.on { ComponentGallery() } else {
                         switch model.section {
                         case .overview: Overview(model: model)
                         case .ports, .services, .sites, .docker: PortsScreen(model: model, store: model.digests, live: model.live, docker: model.docker, domains: model.domains, events: model.events)
                         case .projects, .stacks: ProjectsScreen(model: model, store: model.digests, git: model.git, stacks: model.stacks, live: model.live)
                         case .agents: AgentsScreen(model: model, store: model.digests, git: model.git, extras: model.extras, live: model.live)
+                        case .domains: DomainsScreen(model: model, store: model.localDomains, found: model.domains, live: model.live)
                         case .history: HistoryScreen(model: model)
+                        case .mail: MailScreen(model: model, store: model.mail)
+                        case .ssh: SSHScreen(model: model, stacks: model.stacks)
                         case .storage: StorageScreen(model: model, store: model.storage, live: model.live)
                         case .databases, .brew: DatabasesScreen(model: model, live: model.live)
                         case .network: NetworkScreen(model: model, store: model.net, live: model.live)
@@ -142,13 +147,13 @@ struct RootView: View {
                             // Processes as a flat list or as the tree of who started what: one screen, two views.
                             // Like every screen: a summary strip, then the list under a heading, with List and Tree beside it.
                             VStack(spacing: 0) {
-                                ProcessSummary(live: model.live, store: model.digests)
+                                ProcessSummary(model: model, live: model.live, store: model.digests)
                                     .padding(.horizontal, Metrics.page).padding(.top, Metrics.page)
                                 HStack(alignment: .center) {
                                     Heading(title: model.section == .tree ? "Who started what" : "All processes")
                                     Spacer()
-                                    FilterMenu(model: model).glassMenu()
-                                    GlassSegments(options: [Section.processes, .tree], selection: Binding(get: { model.section }, set: { model.section = $0 }), width: 76) { s, on in
+                                    FilterMenu(model: model).menuButton()
+                                    Segments(options: [Section.processes, .tree], selection: Binding(get: { model.section }, set: { model.section = $0 }), width: 76) { s, on in
                                         Label(s == .tree ? "Tree" : "List", systemImage: s.icon).font(.callout.weight(on ? .semibold : .regular))
                                             .foregroundStyle(on ? Color.primary : .secondary)
                                     }
@@ -157,11 +162,12 @@ struct RootView: View {
                                 ProcessTable(model: model, section: model.section, query: model.query)
                             }
                         }
+                        }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     // Changing screens crossfades briefly instead of cutting: each screen is its own view, so the
                     // old one fades out as the new one fades in.
-                    .id(model.section)
+                    .id("\(model.section)|\(compact)")
                     .transition(.opacity)
                 }
                 .animation(Motion.screen, value: model.section)
@@ -171,42 +177,48 @@ struct RootView: View {
             // on macOS 26 and later it left a lighter copy over the top-left quarter of the screen, and the inspector
             // draws its own piece of the backdrop anyway.
             .background { WindowAlignedBackdrop() }
+            // The header band: a solid strip of the window colour behind the title and toolbar, with a fine line under
+            // it, so scrolled content stops at the header instead of running under the title.
+            .overlay(alignment: .top) { HeaderBand().allowsHitTesting(false) }
             .toolbarInFullScreen()
             .navigationTitle(model.section.sidebarItem.rawValue)
-            .screenTitle(model.section.sidebarItem.rawValue)
+            .screenTitle(ComponentGallery.on ? "Components" : model.section.sidebarItem.rawValue)
             .toolbar {
                 toolbarGap(.flexible) // the title on the left, everything else on the right
                 // Only what works on every screen; the process filter lives with the Processes table.
-                ToolbarItemGroup(placement: .primaryAction) {
-                    Button { model.palette = true } label: { Label("Commands", systemImage: "command") }
-                        .help("Commands (⌘K)")
-                    Button { model.diagnoseSheet = true } label: { Label("Diagnose", systemImage: "stethoscope") }
-                        .help("Why is my Mac slow? (⇧⌘D)").keyboardShortcut("d", modifiers: [.command, .shift])
-                    Button { model.paused.toggle(); if !model.paused { model.tick() } } label: {
-                        Label(model.paused ? "Resume" : "Pause", systemImage: model.paused ? "play.fill" : "pause.fill")
-                    }.help(model.paused ? "Resume updates (⌘.)" : "Pause updates (⌘.)").keyboardShortcut(".", modifiers: .command)
-                }
+                // Outlined square icons, named in their tooltips: the same buttons as every row's actions, and a quiet toolbar.
+                ToolbarItem(placement: .primaryAction) {
+                    HStack(spacing: 6) {
+                        SquareIconButton("command", "Commands (⌘K)") { model.palette = true }
+                        SquareIconButton("stethoscope", "Why is my Mac slow? (⇧⌘D)") { model.diagnoseSheet = true }
+                            .keyboardShortcut("d", modifiers: [.command, .shift])
+                        SquareIconButton(model.paused ? "play.fill" : "pause.fill", model.paused ? "Resume updates (⌘.)" : "Pause updates (⌘.)",
+                                         tone: model.paused ? .warning : nil) { model.paused.toggle(); if !model.paused { model.tick() } }
+                            .keyboardShortcut(".", modifiers: .command)
+                    }.controlSize(.small)
+                }.plainToolbarItem()
                 // Search is a toolbar item of its own rather than `.searchable`, which always sits at the toolbar's
                 // trailing end: over the inspector while it's open. Here it stays with the other actions on every screen.
-                toolbarGap(.fixed) // search on its own glass, apart from the buttons
+                toolbarGap(.fixed)
                 ToolbarItem(placement: .primaryAction) {
                     ToolbarSearch(text: Binding(get: { model.query }, set: { model.query = $0 }), focus: $searching) {
                         if [.overview, .history].contains(model.section), !model.query.isEmpty { model.section = .processes }
                     }
-                }
+                }.plainToolbarItem()
 
             }
         }
         // The inspector belongs to the whole split view, as a full-height trailing column: the window toolbar then splits
         // at its edge (title and actions over the content; the inspector button and search over the inspector) and stays
         // clear glass. Attached to the detail column instead, macOS draws a solid band across the toolbar while it's open.
-        .inspector(isPresented: Binding(get: { model.inspector && model.section.isTable }, set: { model.inspector = $0 })) {
+        // Only once a process is selected: an empty inspector would just take width from the table.
+        .inspector(isPresented: Binding(get: { model.inspector && model.section.isTable && model.selection != nil }, set: { model.inspector = $0 })) {
             Inspector(model: model, store: model.details)
             .inspectorColumnWidth(min: 260, ideal: 300, max: 420)
             // The button belongs to the inspector's own toolbar: macOS puts it after search while the inspector is closed and
             // over the inspector while it is open, splitting the toolbar at its edge, and animates the move both ways.
             // (Moving it between two toolbars ourselves made search jump when the inspector closed.)
-            .toolbar { if model.section.isTable { toolbarGap(.flexible); ToolbarItem(placement: .primaryAction) { inspectorButton } } }
+            .toolbar { if model.section.isTable { toolbarGap(.flexible); ToolbarItem(placement: .primaryAction) { inspectorButton }.plainToolbarItem() } }
             // Like the sidebar: its piece of the one window backdrop, so the inspector continues the window instead of
             // reading as a separate grey panel.
             .background { WindowAlignedBackdrop() }
@@ -234,12 +246,17 @@ struct RootView: View {
         .measuresWindow()
         .windowBackdrop() // behind the whole window, title bar and full screen included
         .sheet(item: $model.logs) { LogViewer(request: $0) }
+        .sheet(item: $model.dbSetup) { DatabaseSetupSheet(request: $0, model: model) }
         .sheet(isPresented: $model.diagnoseSheet) { DiagnoseSheet(model: model) }
         .sheet(item: $model.domainTarget) { DomainSheet(server: $0, model: model, store: model.domains) }
-        .sheet(isPresented: $welcome) { WelcomeSheet(store: model.modules) }
+        .sheet(isPresented: $welcome) { WelcomeSheet(model: model, store: model.modules) }
+        .sheet(item: $model.fixRequest) { FixSheet(request: $0) }
+        .task { await TaskStore.shared.loop(model) } // scheduled tasks, whatever screen is open
+        .task { DumpStore.shared.start(roots: model.stacks.stacks.map(\.root)) } // dumps keep arriving while Devtop is open
+        .modifier(PortMoveHost(stacks: model.stacks))
         .onReceive(NotificationCenter.default.publisher(for: Tour.open)) { n in
             if n.object as? String == "welcome" { welcome = true } else if n.object as? String == "close" { welcome = false }
-            if n.object as? String == "settings" { openSettings() }
+            if (n.object as? String)?.hasPrefix("settings") == true { openSettings() }
         }
         .onAppear {
             model.openMain = { openWindow(id: "main") }
@@ -270,15 +287,15 @@ extension RootView {
     }
 
     var inspectorButton: some View {
-        Button { model.inspector.toggle() } label: { Label("Inspector", systemImage: "sidebar.right") }
-            .help("Show or hide the inspector (⌥⌘I)").keyboardShortcut("i", modifiers: [.command, .option])
+        SquareIconButton("sidebar.right", "Show or hide the inspector (⌥⌘I)") { model.inspector.toggle() }
+            .controlSize(.small).keyboardShortcut("i", modifiers: [.command, .option])
     }
 }
 
 /// Quick filters for the Processes table, beside its List and Tree switch. Each one adds or removes a search term.
 struct FilterMenu: View {
     @ObservedObject var model: Model
-    private static let filters = [("Servers", "is:server", "network"), ("Busy (over 20% CPU)", "cpu>20", "flame"), ("Over 500 MB", "mem>500", "memorychip")]
+    private static let filters = [("Servers", "is:server", "network"), ("Busy (Over 20% CPU)", "cpu>20", "flame"), ("Over 500 MB", "mem>500", "memorychip"), ("In Your Projects", "is:project", "folder")]
     private var terms: [String] { model.query.split(separator: " ").map(String.init) }
     var body: some View {
         let active = Self.filters.filter { terms.contains($0.1) }.count
@@ -333,10 +350,16 @@ struct SidebarRow: View {
             // Sized like a system sidebar row: a 15-point symbol in a fixed column, then the title.
             HStack(spacing: 8) {
                 Image(systemName: section.icon).font(.system(size: 15)).foregroundStyle(Color.accentColor).frame(width: 22)
-                Text(section.rawValue).font(.body).fontWeight(selected ? .semibold : .regular)
+                Text(section.rawValue).font(.body).fontWeight(selected ? .medium : .regular)
+                    .foregroundStyle(selected ? Color.primary : Color.primary.opacity(0.85))
             }
             Spacer(minLength: 4)
-            if count > 0 { Text("\(count)").font(.callout).monospacedDigit().foregroundStyle(.secondary) }
+            if count > 0 {
+                if running { Dot(tone: .good) }
+                Text("\(count)").font(.caption.weight(.medium)).monospacedDigit().foregroundStyle(.secondary)
+                    .padding(.horizontal, 6).frame(minWidth: 20, minHeight: 18)
+                    .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+            }
         }
         .padding(.horizontal, 8).frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
         .contentShape(Rectangle())
@@ -349,6 +372,8 @@ struct SidebarRow: View {
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction { select(section) }
     }
+    /// Counts of things running get a green dot beside them; Overview's count is things worth a look.
+    private var running: Bool { [.projects, .ports].contains(section) }
     private var count: Int {
         let d = digest.digest
         switch section {
@@ -415,21 +440,17 @@ struct SidebarRow: View {
     var current: Section?
 }
 
-/// The glass behind a selected item, anywhere: tinted Liquid Glass (macOS 26), an accent wash before that.
-struct SelectionGlass: View {
+/// The highlight behind a selected item, anywhere (the sidebar, segments, the palette): a soft grey fill, so the
+/// selection reads without colouring the whole row.
+struct SelectionHighlight: View {
     var lifted = false
-    private let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+    var radius: CGFloat = 7
+    @Environment(\.colorScheme) private var scheme
     var body: some View {
-        #if compiler(>=6.2)
-        if #available(macOS 26, *) {
-            Color.clear.glassEffect(.regular.tint(Color.accentColor.opacity(lifted ? 0.45 : 0.35)).interactive(), in: shape)
-                .shadow(color: .black.opacity(lifted ? 0.25 : 0), radius: 8, y: 3)
-        } else { fallback }
-        #else
-        fallback
-        #endif
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        shape.fill(Color.primary.opacity((scheme == .dark ? 0.09 : 0.07) + (lifted ? 0.05 : 0)))
+            .shadow(color: .black.opacity(lifted ? 0.2 : 0), radius: 6, y: 2)
     }
-    private var fallback: some View { shape.fill(Color.accentColor.opacity(0.22)) }
 }
 
 /// One piece of Liquid Glass, tinted with the accent colour, behind the current item. It glides to a newly chosen
@@ -458,7 +479,7 @@ struct SidebarIndicator: View {
         .onAppear { tracker.current = selected }
         .onChange(of: selected) { tracker.current = selected }
     }
-    private func glass(lifted: Bool) -> some View { SelectionGlass(lifted: lifted) }
+    private func glass(lifted: Bool) -> some View { SelectionHighlight(lifted: lifted) }
 }
 
 struct SidebarStats: View {
@@ -470,7 +491,7 @@ struct SidebarStats: View {
             row("Memory", Format.memory(s.memoryUsed), live.memory, Color(nsColor: s.pressure >= 4 ? Theme.critical : Theme.memory))
         }
         .padding(12)
-        .glassSurface(cornerRadius: 14) // a small glass card, like the rest of Devtop
+        .contentPanel(cornerRadius: 14) // a small card, like the rest of Devtop
         .padding(.horizontal, 10).padding(.bottom, 10)
     }
     private func row(_ t: String, _ v: String, _ h: [Float], _ c: Color) -> some View {
@@ -486,25 +507,50 @@ struct Overview: View {
     @State private var width: CGFloat = 0
     var body: some View {
         ScrollView {
-          GlassGroup {
             VStack(alignment: .leading, spacing: Metrics.section) {
-                OverviewMetrics(live: model.live)
-                // Wide windows put status beside the work instead of below it.
-                if width >= 1080 {
-                    HStack(alignment: .top, spacing: Metrics.section) {
-                        OverviewMain(model: model, store: model.digests, git: model.git, docker: model.docker, domains: model.domains)
-                        OverviewSide(model: model, store: model.digests, docker: model.docker, events: model.events).frame(width: min(460, max(330, width * 0.27)))
-                    }
-                } else {
-                    OverviewSide(model: model, store: model.digests, docker: model.docker, events: model.events, insightsOnly: true)
-                    OverviewMain(model: model, store: model.digests, git: model.git, docker: model.docker, domains: model.domains)
-                    OverviewSide(model: model, store: model.digests, docker: model.docker, events: model.events, skipInsights: true)
-                }
+                UpdatedNote()
+                ResumeBanner(model: model, stacks: model.stacks, live: model.live)
+                SystemStrip(model: model, live: model.live)
+                OverviewBody(model: model, store: model.digests, docker: model.docker, domains: model.domains, wide: width >= 1080, sideWidth: min(420, max(320, width * 0.28)))
             }.padding(Metrics.page)
-          }
         }
-        .softTopEdge()
+        .task { await MorningStore.shared.loop(model) }
+        .headerEdge()
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+    }
+}
+
+/// The stack map, then the servers table beside what is worth a look and the agents (below it on narrow windows).
+struct OverviewBody: View {
+    let model: Model
+    @ObservedObject var store: DigestStore
+    @ObservedObject var docker: DockerStore
+    @ObservedObject var domains: DomainStore
+    let wide: Bool, sideWidth: CGFloat
+    var body: some View {
+        let d = store.digest
+        // The map only when something runs: its empty state is a paragraph, and Servers › Map explains it.
+        MorningCard(model: model)
+        if !FlowMap.apps(d).isEmpty { FlowMap(model: model, digest: d, domains: domains) }
+        if wide {
+            HStack(alignment: .top, spacing: Metrics.section) {
+                VStack(spacing: Metrics.section) {
+                    ServerTable(model: model, servers: d.servers, tunnels: d.tunnels, docker: docker, domains: domains)
+                    OverviewBuilds(model: model)
+                }.frame(maxWidth: .infinity)
+                VStack(spacing: Metrics.section) {
+                    AttentionList(model: model, store: store, hideWhenEmpty: true)
+                    OverviewProjects(model: model, stacks: model.stacks, live: model.live)
+                    AgentsList(model: model, store: store)
+                }.frame(width: sideWidth)
+            }
+        } else {
+            AttentionList(model: model, store: store, hideWhenEmpty: true)
+            ServerTable(model: model, servers: d.servers, tunnels: d.tunnels, docker: docker, domains: domains)
+            OverviewProjects(model: model, stacks: model.stacks, live: model.live)
+            AgentsList(model: model, store: store)
+            OverviewBuilds(model: model)
+        }
     }
 }
 
@@ -518,10 +564,11 @@ struct OverviewMain: View {
         let d = store.digest
         VStack(alignment: .leading, spacing: Metrics.section) {
             UpdatedNote()
+            FlowMap(model: model, digest: d, domains: domains)
             Block(title: "Running servers", count: d.servers.count, link: "All servers", go: { model.show(.ports) }) {
                 if d.servers.isEmpty { Text("No project is listening on a port. Start a dev server and it will appear here.").foregroundStyle(.secondary).card() }
                 else {
-                    FillGrid(count: d.servers.count, minimum: 240, maximum: 520) {
+                    FillGrid(count: d.servers.count, minimum: 280, maximum: 520) {
                         ForEach(d.servers) { srv in ServerCard(server: srv, model: model, container: docker.container(srv), tunnel: d.tunnels.first { $0.port == srv.port }, domains: domains.on(srv.port)).equatable() }
                     }
                 }
@@ -755,12 +802,14 @@ struct ServerCard: View, Equatable {
     var container: Container? = nil
     var tunnel: Tunnel? = nil
     var domains: [LocalDomain] = []
-    private let stats: String
+    private let stats: String, since: String
     @State private var health: String?
     @State private var checking = false
     init(server: Server, model: Model, container: Container? = nil, tunnel: Tunnel? = nil, domains: [LocalDomain] = []) {
         self.server = server; self.model = model; self.container = container; self.tunnel = tunnel; self.domains = domains
-        stats = container.map { "\(Format.cpu($0.cpu)) CPU · \(Format.memory($0.memory)) · \($0.status)" } ?? server.stats
+        // CPU and memory only, so the line fits beside the buttons; uptime or the container's status is in the tooltip.
+        stats = container.map { "\(Format.cpu($0.cpu)) CPU · \(Format.memory($0.memory))" } ?? "\(Int((server.proc.cpu ?? 0).rounded()))% CPU · \(Format.memory(server.proc.memory))"
+        since = container?.status ?? "Up \(Format.uptime(server.proc.key))"
     }
     static func == (a: Self, b: Self) -> Bool {
         a.server.id == b.server.id && a.stats == b.stats && a.container?.id == b.container?.id && a.server.exposed == b.server.exposed && a.server.proc.label == b.server.proc.label && a.tunnel == b.tunnel && a.domains == b.domains
@@ -805,7 +854,7 @@ struct ServerCard: View, Equatable {
                 Spacer(minLength: 0)
                 HStack(spacing: 10) {
                     Text(health ?? stats)
-                        .font(.caption).monospacedDigit().foregroundStyle(.secondary).lineLimit(1)
+                        .font(.caption).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).help(since)
                     Spacer(minLength: 0)
                     if let u = Integrations.databaseURL(server) { IconButton("cylinder", "Open in TablePlus") { NSWorkspace.shared.open(u) } }
                     if !DevServer.isService(server.proc), let u = server.url {
@@ -967,13 +1016,20 @@ struct MenuPanel: View {
                     if worth.count > 2 { Text("and \(worth.count - 2) more on Overview").font(.caption).foregroundStyle(.secondary) }
                 }
             }
+            if Module.stacks.isOn, !model.stacks.stacks.isEmpty {
+                Divider()
+                MenuProjects(model: model, stacks: model.stacks, health: model.health, procs: live.snapshot?.procs ?? [], openMain: openMain)
+            }
             Divider()
             InspectorSection(title: "Servers") {
                 if servers.isEmpty { Text("Nothing is listening.").font(.callout).foregroundStyle(.secondary) }
-                ForEach(servers.prefix(8)) { x in
+                ForEach(servers.prefix(model.stacks.stacks.isEmpty ? 8 : 4)) { x in
+                    // A server with a Devtop domain opens by its name, over HTTPS.
+                    let named = Module.domains.isOn ? model.localDomains.routes.first { $0.enabled && $0.localPort == x.port } : nil
                     HStack(spacing: 8) {
-                        InfoRow(icon: Icons.icon(x.proc), title: model.docker.container(x)?.name ?? x.proc.project ?? x.proc.label, value: ":\(x.port)")
-                        if !DevServer.isService(x.proc) { IconButton("safari", "Open :\(String(x.port)) in browser") { x.url.map { _ = NSWorkspace.shared.open($0) } } }
+                        InfoRow(icon: Icons.icon(x.proc), title: named?.sampleHost ?? model.docker.container(x)?.name ?? x.proc.project ?? x.proc.label, value: ":\(x.port)")
+                        if let named { IconButton("safari", "Open \(named.sampleHost)") { URL(string: model.localDomains.url(named)).map { _ = NSWorkspace.shared.open($0) } } }
+                        else if !DevServer.isService(x.proc) { IconButton("safari", "Open :\(String(x.port)) in browser") { x.url.map { _ = NSWorkspace.shared.open($0) } } }
                     }
                 }
             }
@@ -995,6 +1051,7 @@ struct MenuPanel: View {
 
 /// Processes at a glance: how many, what they use, and how many belong to your projects or listen on a port.
 struct ProcessSummary: View {
+    let model: Model
     @ObservedObject var live: Live
     @ObservedObject var store: DigestStore
     var body: some View {
@@ -1003,18 +1060,32 @@ struct ProcessSummary: View {
         let mine = procs.filter { $0.projectRoot != nil }, roots = Set(mine.compactMap(\.projectRoot))
         let servers = store.digest.servers
         HStack(spacing: 0) {
-            SummaryFigure(icon: "list.bullet", title: "Processes", value: "\(procs.count)", "running now", Theme.disk)
-            SummaryFigure(icon: "cpu", title: "CPU", value: Format.cpu(procs.reduce(0) { $0 + ($1.cpu ?? 0) }), busiest.map { "most: \($0.name)" } ?? "–", Theme.cpu)
-            SummaryFigure(icon: "memorychip", title: "Memory", value: Format.memory(procs.reduce(0) { $0 + ($1.memory ?? 0) }), largest.map { "most: \($0.name)" } ?? "–", Theme.memory)
-            SummaryFigure(icon: "folder", title: "In your projects", value: "\(mine.count)", "across \(roots.count) \(roots.count == 1 ? "project" : "projects")", Theme.cpu2)
-            SummaryFigure(icon: "network", title: "Listening", value: "\(Set(servers.map(\.port)).count)", "ports, \(Set(servers.map(\.proc.pid)).count) processes", Theme.network)
+            SummaryFigure(icon: "list.bullet", title: "Processes", value: "\(procs.count)", "running now", Theme.disk).filters("", model: model, what: "processes")
+            SummaryFigure(icon: "cpu", title: "CPU", value: Format.cpu(procs.reduce(0) { $0 + ($1.cpu ?? 0) }), busiest.map { "most: \($0.name)" } ?? "–", Theme.cpu).filters("cpu>1", model: model, what: "processes using CPU")
+            SummaryFigure(icon: "memorychip", title: "Memory", value: Format.memory(procs.reduce(0) { $0 + ($1.memory ?? 0) }), largest.map { "most: \($0.name)" } ?? "–", Theme.memory).filters("mem>500", model: model, what: "processes over 500 MB")
+            SummaryFigure(icon: "folder", title: "In your projects", value: "\(mine.count)", "across \(roots.count) \(roots.count == 1 ? "project" : "projects") · \(Set(servers.map(\.port)).count) ports", Theme.cpu2).filters("is:project", model: model, what: "processes in your projects")
         }
         .card()
     }
 }
 
 
-/// The toolbar's search field: the system's look (a glass capsule on macOS 26), with ⌘F, Return and Esc.
+/// The solid strip behind the toolbar (see the detail column), as tall as the top safe area, with a line under it.
+struct HeaderBand: View {
+    var body: some View {
+        GeometryReader { g in
+            let h = g.safeAreaInsets.top
+            VStack(spacing: 0) {
+                BackdropFill().frame(height: h)
+                RowDivider()
+            }
+            .offset(y: -h)
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// The toolbar's search field: the same outlined box as every field, with ⌘F, Return and Esc.
 struct ToolbarSearch: View {
     @Binding var text: String
     var focus: FocusState<Bool>.Binding
@@ -1022,7 +1093,7 @@ struct ToolbarSearch: View {
     var body: some View {
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("Search  port:3000  project:name  cpu>20", text: $text)
+            TextField("Search", text: $text).help("Search by name, or filter: port:3000  project:name  cpu>20  mem>500")
                 .textFieldStyle(.plain).focused(focus).onSubmit(submit)
                 .onExitCommand { text = ""; focus.wrappedValue = false }
             if !text.isEmpty {
@@ -1030,8 +1101,9 @@ struct ToolbarSearch: View {
                     .buttonStyle(.plain).foregroundStyle(.secondary).help("Clear")
             }
         }
-        .padding(.horizontal, 10)
-        .frame(width: 300, height: 30)
+        .padding(.horizontal, 9)
+        .frame(width: 240, height: Metrics.smallControl + 2)
+        .modifier(ControlBox())
         .accessibilityElement(children: .contain).accessibilityLabel("Search")
     }
 }

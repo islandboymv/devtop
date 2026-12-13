@@ -19,7 +19,15 @@ public struct BrewService: Identifiable, Sendable, Equatable {
 
 /// Runs Homebrew's own `brew services`. brew is slow (about a second), so callers keep it off the main thread.
 public enum Brew {
-    public static let path: String? = ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"].first { FileManager.default.isExecutableFile(atPath: $0) }
+    /// Looked up each time, so installing Homebrew while Devtop is open is noticed.
+    public static var path: String? { ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"].first { FileManager.default.isExecutableFile(atPath: $0) } }
+    public static let site = URL(string: "https://brew.sh")!
+    /// The lines of a failed brew run worth showing: its errors, or else the end of what it printed.
+    public static func failure(_ errors: String, _ output: String) -> String {
+        let lines = (errors + "\n" + output).split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        let errs = lines.filter { $0.hasPrefix("Error:") || $0.lowercased().contains("error") }
+        return (errs.isEmpty ? Array(lines.suffix(3)) : Array(errs.prefix(3))).joined(separator: "\n")
+    }
     public static var installed: Bool { path != nil }
     /// Where Homebrew keeps its formulas: /opt/homebrew on Apple silicon, /usr/local on Intel.
     public static var prefix: String { path.map { (($0 as NSString).deletingLastPathComponent as NSString).deletingLastPathComponent } ?? "/opt/homebrew" }
@@ -49,7 +57,7 @@ public enum Brew {
         return said.map { $0.replacingOccurrences(of: "Error: ", with: "") } ?? "brew services \(action.rawValue) \(name) failed."
     }
 
-    static func run(_ args: [String], timeout: Double) -> (status: Int32, output: String, errors: String)? {
+    public static func run(_ args: [String], timeout: Double) -> (status: Int32, output: String, errors: String)? {
         guard let path else { return nil }
         let p = Process(), out = Pipe(), err = Pipe()
         p.executableURL = URL(fileURLWithPath: path); p.arguments = args

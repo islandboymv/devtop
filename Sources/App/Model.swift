@@ -4,9 +4,9 @@ import Engine
 import SwiftUI
 
 enum Section: String, CaseIterable, Identifiable {
-    case overview = "Overview", stacks = "Stacks", ports = "Servers", projects = "Projects", services = "Port Registry", databases = "Services", brew = "Homebrew", sites = "Sites",
+    case overview = "Overview", stacks = "Stacks", ports = "Servers", projects = "Projects", services = "Port Registry", databases = "Services", brew = "Homebrew", sites = "Sites", domains = "Domains", mail = "Mail", ssh = "SSH",
          agents = "Agents", docker = "Docker", network = "Network", history = "History", storage = "Storage", processes = "Processes", tree = "Process Tree"
-    static let order: [Section] = [.overview, .projects, .agents, .ports, .databases, .network, .storage, .history]
+    static let order: [Section] = [.overview, .projects, .agents, .ports, .domains, .databases, .mail, .ssh, .network, .storage, .history]
     /// Screens folded into another: Stacks into Projects; Ports, the port registry, Sites and Docker into Servers;
     /// Databases and Homebrew into Services.
     var mergedInto: Section? {
@@ -45,6 +45,9 @@ enum Section: String, CaseIterable, Identifiable {
         case .databases: "gearshape.2"
         case .brew: "mug"
         case .sites: "globe"
+        case .domains: "link"
+        case .mail: "envelope"
+        case .ssh: "server.rack"
         case .network: "arrow.up.arrow.down"
         case .ports: "network"
         case .projects: "folder"
@@ -66,7 +69,7 @@ enum SidebarGroup: String, CaseIterable, Identifiable {
     var sections: [Section] {
         switch self {
         case .work: [.projects, .agents] // Stacks are part of Projects
-        case .running: [.ports, .databases] // Servers: ports, registry, containers, Herd sites. Services: databases and background services
+        case .running: [.ports, .domains, .databases, .mail, .ssh] // Servers: ports, registry, containers, Herd sites. Domains: names with HTTPS. Services: databases and background services
         case .mac: [.network, .storage, .history, .processes] // Processes has a List and a Tree view
         }
     }
@@ -110,12 +113,13 @@ struct Digest {
     var processCount = 0
     /// Exactly the visible text, so an unchanged digest is never republished.
     let signature: [String]
-    init(_ procs: [Proc] = [], registry: PortRegistry? = nil, extra: [Insight] = [], sessions: [AgentSession]? = nil, tunnels known: [ProcKey: [Tunnel]] = [:]) {
+    init(_ procs: [Proc] = [], registry: PortRegistry? = nil, ownList: Bool = false, extra: [Insight] = [], sessions: [AgentSession]? = nil, tunnels known: [ProcKey: [Tunnel]] = [:]) {
         tunnels = Tunnels.find(procs, known: known)
         servers = Server.all(procs).filter { DevServer.matches($0.proc) }
             .sorted { ($0.proc.projectRoot == nil ? 1 : 0, $0.port) < ($1.proc.projectRoot == nil ? 1 : 0, $1.port) }
         projects = ProjectUsage.all(procs).sorted { $0.memory > $1.memory }
-        insights = Insights.find(procs, registry: registry, tunnels: tunnels) + extra
+        // With Devtop's own list (no PORTS.md), a server outside your saved projects isn't a mistake worth flagging.
+        insights = Insights.find(procs, registry: registry, tunnels: tunnels).filter { !ownList || $0.kind != .unregistered } + extra
         busiest = Array(procs.filter { ($0.cpu ?? 0) >= 0.5 }.sorted { ($0.cpu ?? 0) > ($1.cpu ?? 0) }.prefix(5))
         agents = sessions ?? AgentSession.all(procs)
         processCount = procs.count
@@ -165,19 +169,41 @@ struct Digest {
     } }
     @Published var query = ""
     @Published var paused = false
-    @Published var inspector = true
+    /// Whether the Processes inspector opens for a selected process; remembered between launches.
+    @Published var inspector = UserDefaults.standard.object(forKey: "inspector") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(inspector, forKey: "inspector") }
+    }
     let menuBar = MenuBar()
     let digests = DigestStore()
-    let git = GitStore(), docker = DockerStore(), storage = StorageStore(), events = EventStore()
+    let git = GitStore(), docker = DockerStore(), storage = StorageStore(), events = EventStore(), mail = MailStore(), groups = GroupStore(), healthSummary = HealthSummaryStore(), traffic = TrafficStore()
     let tunnels = TunnelStore()
     let domains = DomainStore()
+    /// Devtop's own local domains (devtopd): names with HTTPS for projects.
+    let localDomains = LocalDomainsStore()
     /// The port whose domains sheet is open.
     @Published var domainTarget: Server?
-    let stacks = StackStore(), extras = ExtrasStore(), checks = CheckStore(), net = NetStore()
+    let stacks = StackStore(), extras = ExtrasStore(), checks = CheckStore(), net = NetStore(), health = HealthStore(), shares = ShareStore()
     let watchers = Watchers()
     let modules = ModuleStore()
     private var moduleWatch: AnyCancellable?
     @Published var logs: LogRequest?
+    @Published var dbSetup: DBSetupRequest?
+    /// Asks Services to open New Database Server (from the welcome).
+    @Published var newDBServer = false
+    /// A project page to open on Projects (its folder), from a link, the menu bar or a notification.
+    @Published var pageRequest: String?
+    /// "Add to a Group…" from a project card asks for the group sheet.
+    @Published var groupRequest: StackGroup?
+    /// A stack to open in the stack editor on Projects (from another screen, such as a domain with nothing to start).
+    @Published var stackRequest: Stack?
+    /// A problem to hand to a coding agent (Fix with Agent…).
+    @Published var fixRequest: FixRequest?
+    func openProject(_ root: String, tab: ProjectTab? = nil) {
+        if let tab { ProjectTab.last[root] = tab; tabRequest = tab }
+        show(.projects); pageRequest = root
+    }
+    /// A tab for the project page to switch to, also when it is already open.
+    @Published var tabRequest: ProjectTab?
     @Published var diagnosing = false
     @Published var diagnoseSheet = false
     /// Text the command palette types in when it opens (demo tour only).
@@ -188,10 +214,25 @@ struct Digest {
     /// devtop://servers, devtop://projects?q=…: links from the widgets. The host is the screen, `q` a search.
     func open(_ url: URL) {
         guard url.scheme == "devtop" else { return }
-        let screens: [String: Section] = ["overview": .overview, "projects": .projects, "agents": .agents, "servers": .ports,
-                                          "services": .databases, "network": .network, "storage": .storage, "history": .history, "processes": .processes]
+        let screens: [String: Section] = ["overview": .overview, "projects": .projects, "agents": .agents, "servers": .ports, "domains": .domains,
+                                          "services": .databases, "mail": .mail, "ssh": .ssh, "network": .network, "storage": .storage, "history": .history, "processes": .processes]
         let q = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "q" }?.value
         if let s = screens[url.host ?? ""] { show(s, query: q ?? "") }
+        // devtop://services?new=1 opens New Database Server.
+        if url.host == "services", URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.contains(where: { $0.name == "new" }) == true { newDBServer = true }
+        // From the command line: devtop://start?root=…, devtop://stop?root=…, devtop://project?root=…
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        if let root = items.first(where: { $0.name == "root" })?.value, let stack = stacks.stacks.first(where: { $0.root == root }) {
+            let parts = items.first { $0.name == "part" }?.value.flatMap { p in stack.parts.filter { $0.name == p } }
+            switch url.host {
+            case "start": stacks.start(stack, parts: parts, procs: live.snapshot?.procs ?? []); return // stays in the background
+            case "stop": stacks.stop(stack, parts: parts, model: self); return
+            case "project":
+                // devtop://project?root=…&tab=Jobs opens that tab.
+                openProject(root, tab: items.first { $0.name == "tab" }?.value.flatMap(ProjectTab.init(rawValue:)))
+            default: break
+            }
+        }
         NSApp.activate()
     }
     /// Replaced in end-to-end tests; everywhere else it asks the person.
@@ -218,9 +259,33 @@ struct Digest {
     private var active: Bool { visible || menuOpen }
 
     init() {
+        domains.devtop = { [unowned self] in Module.domains.isOn ? localDomains.asLocalDomains : [] }
+        // Public links to a server with a local domain go through Devtop's proxy, so their requests are recorded.
+        shares.captureRoute = { [unowned self] port in
+            guard Module.domains.isOn, localDomains.running,
+                  let r = localDomains.routes.first(where: { $0.enabled && $0.localPort == port }) else { return nil }
+            return (localDomains.settings.httpPort, r.sampleHost)
+        }
+        domains.devtopReady = { [unowned self] in Module.domains.isOn && localDomains.running }
+        stacks.dockerPaused = { [unowned self] in Module.docker.isOn && docker.paused }
+        stacks.added = { [unowned self] stack, config in
+            guard Module.domains.isOn, localDomains.running, !config.domains.isEmpty, localDomains.routes(for: stack.root).isEmpty,
+                  let part = stack.parts.first(where: { $0.port != nil }), let port = part.port else { return }
+            localDomains.link(project: stack.root, part: part.name, port: port, domains: config.domains, https: config.https ?? true)
+        }
+        domains.addDevtop = { [unowned self] name, port, done in
+            localDomains.add(DomainRoute(domain: name, target: "http://127.0.0.1:\(port)", preserveHost: true), done: done)
+        }
         loadRegistry()
         checks.model = self; checks.schedule()
+        health.model = self; health.start()
         if Demo.on { storage.scan(nil); storage.findCleanup(projects: nil, docker: nil) }
+        if Module.mail.isOn { mail.start() }
+        traffic.model = self; traffic.start()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 120) { [weak self] in // after launch has settled
+            guard let self else { return }
+            self.storage.remindIfDue(projects: self.registry?.scope ?? [NSHomeDirectory() + "/dev", NSHomeDirectory() + "/Developer", NSHomeDirectory() + "/Projects"].first { FileManager.default.fileExists(atPath: $0) })
+        }
         moduleWatch = modules.$on.dropFirst().sink { [weak self] _ in DispatchQueue.main.async { self?.modulesChanged() } }
         tick()
         // Second sample soon after launch so CPU figures appear quickly.
@@ -249,6 +314,7 @@ struct Digest {
     private var registryLoaded = ""
     /// Clears what switched-off modules had loaded, and leaves a screen that was just hidden.
     private func modulesChanged() {
+        if Module.mail.isOn { mail.start() } else { mail.stop() }
         objectWillChange.send()
         if !section.shown { section = .overview }
         if !Module.docker.isOn { docker.containers = []; docker.available = nil }
@@ -260,12 +326,29 @@ struct Digest {
         tick(full: true)
     }
 
+    /// True when there is no PORTS.md and Devtop keeps the port list itself, from the saved projects.
+    private(set) var registryFromStacks = false
+    private var stacksSeen: [Stack] = []
     private func loadRegistry() {
         guard Module.registry.isOn else { registry = nil; registryLoaded = ""; return }
-        let date = (try? FileManager.default.attributesOfItem(atPath: Self.registryPath))?[.modificationDate] as? Date
-        guard date != registryDate || registryLoaded != Self.registryPath else { return }
-        registryDate = date; registryLoaded = Self.registryPath
-        registry = (try? String(contentsOfFile: Self.registryPath, encoding: .utf8)).map { PortRegistry(markdown: $0) }
+        if FileManager.default.fileExists(atPath: Self.registryPath) {
+            let date = (try? FileManager.default.attributesOfItem(atPath: Self.registryPath))?[.modificationDate] as? Date
+            guard date != registryDate || registryLoaded != Self.registryPath || registryFromStacks else { return }
+            registryDate = date; registryLoaded = Self.registryPath; registryFromStacks = false
+            registry = (try? String(contentsOfFile: Self.registryPath, encoding: .utf8)).map { PortRegistry(markdown: $0) }
+            if let scope = registry?.scope, !ProjectName.folders.contains(scope) { ProjectName.folders.insert(scope, at: 0) }
+        } else {
+            // No PORTS.md: the saved projects are the registry, rebuilt whenever they change.
+            guard !registryFromStacks || stacksSeen != stacks.stacks else { return }
+            stacksSeen = stacks.stacks; registryFromStacks = true; registryLoaded = ""
+            registry = PortRegistry.fromStacks(stacks.stacks)
+        }
+    }
+    /// Every port already spoken for: saved projects, the registry and whatever is listening now.
+    var takenPorts: Set<UInt16> {
+        Set(stacks.stacks.flatMap { $0.parts.compactMap(\.port) })
+            .union(registry?.entries.keys.map { $0 } ?? [])
+            .union(live.snapshot?.procs.flatMap { $0.listeners.map(\.port) } ?? [])
     }
 
     static var interval: Double { let v = UserDefaults.standard.double(forKey: "interval"); return [1, 2, 5].contains(v) ? v : 2 }
@@ -290,15 +373,15 @@ struct Digest {
         }
         lastFull = Date()
         busy = true
-        let key = selection, registry = registry, known = tunnels.known
-        // The digest feeds Overview and the menu panel only, and refreshes every other tick.
+        let key = selection, registry = registry, known = tunnels.known, ownList = registryFromStacks
+        // The digest feeds Overview, Projects, Servers, Agents and the menu panel, and refreshes every other tick.
         tickCount += 1
-        let wantDigest = full || menuOpen || ([.overview, .agents, .services].contains(section) && (tickCount % 2 == 0 || tickCount < 4))
+        let wantDigest = full || menuOpen || ([.overview, .projects, .ports, .agents, .services, .processes, .tree].contains(section) && (tickCount % 2 == 0 || tickCount < 4))
         queue.async { [sampler, watchers, history] in
             let snap = sampler.sample()
             let detail = key.flatMap { sampler.detail($0) }
             let extra = watchers.update(snap.procs, history: history)
-            let digest = wantDigest ? Digest(snap.procs, registry: registry, extra: extra.insights, sessions: extra.sessions, tunnels: known) : nil
+            let digest = wantDigest ? Digest(snap.procs, registry: registry, ownList: ownList, extra: extra.insights, sessions: extra.sessions, tunnels: known) : nil
             DispatchQueue.main.async { MainActor.assumeIsolated { self.extras.apply(extra); self.apply(snap, key, detail, digest) } }
         }
     }
@@ -329,10 +412,18 @@ struct Digest {
 
     private func sideTasks(_ s: Snapshot, _ digest: Digest?) {
         tunnels.refresh(s.procs)
+        stacks.remember(s.procs)
+        stacks.scanLogs()
+        migrations.check(s.procs)
+        migrations.checkBranches(Set(stacks.stacks.map(\.root) + s.procs.compactMap(\.projectRoot)), procs: s.procs)
         let projects = ProjectUsage.all(s.procs)
         if let history, Module.history.isOn {
             var v = Dictionary(projects.map { ($0.root, ($0.cpu, Double($0.memory))) }, uniquingKeysWith: { a, _ in a })
             v[History.system] = (s.system.cpu, Double(s.system.memoryUsed))
+            // Busy apps outside projects (a quarter of a core or more), so a slow build can say what else ran.
+            var apps: [String: (Double, Double)] = [:]
+            for p in s.procs where p.projectRoot == nil { if let c = p.cpu { let k = History.app(p.label); apps[k] = ((apps[k]?.0 ?? 0) + c, (apps[k]?.1 ?? 0) + Double(p.memory ?? 0)) } }
+            for (k, a) in apps where a.0 >= 25 { v[k] = a }
             // The first sample has no CPU figures yet.
             if s.system.cpu > 0 { queue.async { history.add(v) } }
         }
@@ -340,7 +431,7 @@ struct Digest {
             events.update(digest.servers)
             Notifier.post(digest.insights)
         } else if !active { // hidden: still notice changes and problems
-            let d = Digest(s.procs, registry: registry, extra: [], tunnels: tunnels.known)
+            let d = Digest(s.procs, registry: registry, ownList: registryFromStacks, extra: [], tunnels: tunnels.known)
             events.update(d.servers); Notifier.post(d.insights)
         }
         guard active else { return }
@@ -348,21 +439,35 @@ struct Digest {
             // Projects also shows stacks that aren't running, with their branches.
             git.refresh(projects.map(\.root) + (section == .projects && Module.stacks.isOn ? stacks.stacks.map(\.root) : []))
         }
-        if [.overview, .ports].contains(section) || domainTarget != nil { domains.refresh(s.procs, containers: Module.docker.isOn ? docker.containers : []) }
+        if Module.domains.isOn, [.overview, .ports, .projects].contains(section) || domainTarget != nil, tickCount % 5 == 0 || !localDomains.loaded { localDomains.refresh() }
+        if [.overview, .ports, .domains].contains(section) || domainTarget != nil { domains.refresh(s.procs, containers: Module.docker.isOn ? docker.containers : []) }
         guard Module.docker.isOn else { return }
-        if section == .ports { docker.refresh(every: 4) } else if section == .overview || menuOpen { docker.refresh(every: 30) }
+        if section == .ports { docker.refresh(every: 4) } else if section == .overview || section == .domains || menuOpen { docker.refresh(every: section == .domains ? 15 : 30) }
     }
 
-    func shutdown() { history?.flush(); queue.sync { watchers.save() } }
+    let migrations = MigrationGuard()
+    func shutdown() { if let p = live.snapshot?.procs { stacks.remember(p, now: true) }; shares.stopAll(); history?.flush(); queue.sync { watchers.save() } }
 
     // MARK: Logs and diagnosis
 
-    func showLogs(_ title: String, proc: Proc? = nil, root: String? = nil, extra: [LogSource] = []) {
+    func showLogs(_ title: String, proc: Proc? = nil, root: String? = nil, folder: String? = nil, extra: [LogSource] = [], merged: Bool = false) {
         let started = stacks.runner.running
+        let project = root ?? proc?.projectRoot
+        let folders = stacks.stacks.first { $0.root == project }?.parts.compactMap(\.folder).filter { !$0.isEmpty } ?? []
         Task.detached {
-            let found = extra + LogFinder.sources(for: proc, root: root, started: started)
-            await MainActor.run { self.logs = LogRequest(title: title, sources: found) }
+            var found = extra + LogFinder.sources(for: proc, root: root, folder: folder, started: started)
+            // A project's own logs: what is running now, then earlier runs of parts that aren't, then its log files.
+            if merged {
+                let live = Set(found.filter { $0.name.hasPrefix("Output of ") }.map { LogViewer.short($0.name) })
+                found.removeAll { $0.name.hasPrefix("Last run of ") && live.contains(LogViewer.short($0.name)) }
+            }
+            let list = found
+            await MainActor.run { self.logs = LogRequest(title: title, sources: list, root: project, folders: folders, merged: merged) }
         }
+    }
+    /// Every part of a project in one place: output of each part, and its log files, merged.
+    func showProjectLogs(_ root: String) {
+        showLogs("\((root as NSString).lastPathComponent) · Logs", root: root, merged: true)
     }
 
     /// Samples once a second for `seconds`, then explains what it saw. Normal refreshes pause meanwhile.
@@ -408,6 +513,8 @@ struct Digest {
     }
 
     func show(_ s: Section, query q: String = "") { query = q; section = s }
+    /// Servers on its Map tab: the full request map.
+    func showMap() { UserDefaults.standard.set("Map", forKey: "serversTab"); show(.ports) }
 
     /// Shows one process in the process list with the inspector open.
     func inspect(_ key: ProcKey) { show(.processes, query: "pid:\(key.pid)"); inspector = true; select(key) }
@@ -559,7 +666,7 @@ enum Format {
         return symbolTile(["zsh", "bash", "fish", "sh", "login", "tmux"].contains(n) ? "terminal" : "gearshape", side: side)
     }
     /// A system symbol in the same tile as the logos, for processes with no logo or badge of their own.
-    private static func symbolTile(_ name: String, side: CGFloat, color: NSColor? = nil) -> NSImage {
+    static func symbolTile(_ name: String, side: CGFloat, color: NSColor? = nil) -> NSImage {
         let key = "symtile\(name)@\(Int(side))\(color.map { "\($0.hashValue)" } ?? "")"
         if let i = cache[key] { return i }
         let k = side / 18
@@ -588,18 +695,20 @@ enum Format {
     /// which is drawn at one size in every tile. Colours too dark or light for the appearance are adjusted.
     static func logoTile(_ slug: String, side: CGFloat) -> NSImage? {
         guard let l = Logos.all[slug] else { return nil }
-        let key = "logo\(slug)@\(Int(side))"
+        // The app's appearance, not the drawing context's: SwiftUI can draw the image with a different one, which left
+        // black marks white (and invisible) on a white card in light mode.
+        let dark = NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let key = "logo\(slug)@\(Int(side))\(dark ? "d" : "l")"
         if let i = cache[key] { return i }
         let brand = NSColor(srgbRed: CGFloat((l.hex >> 16) & 255) / 255, green: CGFloat((l.hex >> 8) & 255) / 255, blue: CGFloat(l.hex & 255) / 255, alpha: 1)
         let k = side / 18
         let i = NSImage(size: NSSize(width: side, height: side), flipped: false) { r in
-            let dark = NSAppearance.currentDrawing().bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             let lum = 0.2126 * brand.redComponent + 0.7152 * brand.greenComponent + 0.0722 * brand.blueComponent
             let neutral = lum < 0.06 // black marks (Next.js, Bun, Ollama…) take the text colour
             let ink: NSColor = neutral ? (dark ? .white : .black)
                 : dark && lum < 0.5 ? brand.blended(withFraction: lum < 0.3 ? 0.55 : 0.45, of: .white) ?? brand
                 : !dark && lum > 0.7 ? brand.blended(withFraction: 0.35, of: .black) ?? brand : brand
-            (neutral ? NSColor.labelColor.withAlphaComponent(0.12) : ink.withAlphaComponent(0.18)).setFill()
+            (neutral ? (dark ? NSColor.white : NSColor.black).withAlphaComponent(0.10) : ink.withAlphaComponent(0.18)).setFill()
             NSBezierPath(roundedRect: r, xRadius: 5 * k, yRadius: 5 * k).fill()
             svg(l.path, ink)?.draw(in: r.insetBy(dx: r.width * 0.2, dy: r.height * 0.2))
             return true
@@ -632,5 +741,33 @@ enum Format {
         }
         cache[key] = i
         return i
+    }
+}
+
+/// What to call a project folder in a list. An app inside a bigger project (drm/api, scoutsmv-portal/portal) is
+/// named with the project it belongs to, "drm › api", so two folders called api or web can be told apart: by its
+/// place in the projects folder, or failing that by the git repository around it.
+enum ProjectName {
+    nonisolated(unsafe) private static var cache: [String: String] = [:]
+    private static let lock = NSLock()
+    /// The usual projects folders; the registry's, when there is one, is set at launch.
+    nonisolated(unsafe) static var folders: [String] = ["dev", "Developer", "Projects", "projects", "code", "Code", "src", "Sites", "workspace", "repos", "GitHub"]
+        .map { NSHomeDirectory() + "/" + $0 }
+    static func short(_ path: String) -> String {
+        if let c = lock.withLock({ cache[path] }) { return c }
+        let fm = FileManager.default, name = (path as NSString).lastPathComponent
+        var result = name
+        if let base = folders.first(where: { path.hasPrefix($0 + "/") }) {
+            let parts = path.dropFirst(base.count + 1).split(separator: "/")
+            if parts.count > 1 { result = parts[0] + " › " + name }
+        } else if !fm.fileExists(atPath: path + "/.git") {
+            var dir = (path as NSString).deletingLastPathComponent
+            for _ in 0..<3 where dir.count > 1 {
+                if fm.fileExists(atPath: dir + "/.git") { result = (dir as NSString).lastPathComponent + " › " + name; break }
+                dir = (dir as NSString).deletingLastPathComponent
+            }
+        }
+        lock.withLock { cache[path] = result }
+        return result
     }
 }

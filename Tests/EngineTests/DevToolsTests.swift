@@ -97,6 +97,147 @@ final class DevToolsTests: XCTestCase {
         XCTAssertEqual(StackSuggest.parts(root: proc, registry: nil).map(\.name), ["web", "worker"])
     }
 
+    func testProjectsWithoutAPortsFileGetTheirOwnPorts() throws {
+        // No PORTS.md: two Next.js projects must not both land on 3000.
+        let a = tmp() + "/alpha", b = tmp() + "/beta"
+        for d in [a, b] {
+            try FileManager.default.createDirectory(atPath: d, withIntermediateDirectories: true)
+            try #"{"scripts":{"dev":"next dev"}}"#.write(toFile: d + "/package.json", atomically: true, encoding: .utf8)
+        }
+        let first = StackSuggest.parts(root: a, registry: nil, taken: [4100])
+        XCTAssertEqual(first.first?.port, 4101); XCTAssertEqual(first.first?.command, "npm run dev -- -p 4101")
+        let second = StackSuggest.parts(root: b, registry: nil, taken: [4100, 4101])
+        XCTAssertEqual(second.first?.port, 4102)
+
+        // A registry's general range wins over one kept for a family of projects.
+        let r = PortRegistry(markdown: "| Range | Use |\n|---|---|\n| 3000–3099 | Scout app frontends |\n| 4000–4099 | Everything else: frontends |", home: "/x")
+        XCTAssertEqual(StackSuggest.parts(root: a, registry: r).first?.port, 4000)
+
+        // Devtop's own list, built from saved projects, reads back as a registry.
+        let list = PortRegistry.fromStacks([Stack(root: a, parts: first), Stack(root: b, parts: second)])
+        XCTAssertEqual(list.owner(4101), "alpha"); XCTAssertEqual(list.owner(4102), "beta")
+        XCTAssertEqual(list.ranges.map(\.ports), [StackSuggest.webRange, StackSuggest.apiRange])
+    }
+
+    func testMovingAPartToAnotherPort() {
+        let next = StackPart(name: "web", command: "npm run dev -- -p 4000", port: 4000).moved(to: 4003)
+        XCTAssertEqual(next.command, "npm run dev -- -p 4003"); XCTAssertEqual(next.port, 4003); XCTAssertNil(next.env)
+        let bare = StackPart(name: "web", command: "npm start", port: 3000).moved(to: 4100)
+        XCTAssertEqual(bare.command, "npm start"); XCTAssertEqual(bare.env?["PORT"], "4100")
+        // A port that is part of a longer number is left alone.
+        XCTAssertEqual(StackPart(name: "a", command: "serve --port=8000 --max 180000", port: 8000).moved(to: 8001).command, "serve --port=8001 --max 180000")
+    }
+
+    func testFileReferencesInLogs() {
+        let root = "/p"
+        let files: Set<String> = ["/p/src/app/page.tsx", "/p/app/Http/Kernel.php", "/p/api/main.py", "/p/web/src/x.ts"]
+        let has: (String) -> Bool = { files.contains($0) }
+        let next = LogText.fileRefs(" ⨯ ./src/app/page.tsx:42:7 - error TS2322", root: root, exists: has)
+        XCTAssertEqual(next.map(\.path), ["/p/src/app/page.tsx"]); XCTAssertEqual(next.first?.line, 42); XCTAssertEqual(next.first?.column, 7)
+        XCTAssertEqual(LogText.fileRefs("#0 /p/app/Http/Kernel.php(118): handle()", root: root, exists: has).first?.line, 118)
+        XCTAssertEqual(LogText.fileRefs("  File \"/p/api/main.py\", line 12, in <module>", root: root, exists: has).first?.line, 12)
+        // A part's own folder, and files that don't exist are left as plain text.
+        XCTAssertEqual(LogText.fileRefs("src/x.ts:3", root: root, folders: ["web"], exists: has).first?.path, "/p/web/src/x.ts")
+        XCTAssertTrue(LogText.fileRefs("node_modules/nope.js:9", root: root, exists: has).isEmpty)
+    }
+
+    func testHealthJudgement() async throws {
+        var h = Health.next(nil, status: 200, ms: 40, answered: true)
+        XCTAssertEqual(h.state, .ok); XCTAssertEqual(h.label, "200 · 40 ms")
+        XCTAssertEqual(Health.next(h, status: 404, ms: 30, answered: true).state, .ok) // a 404 still answers
+        XCTAssertEqual(Health.next(h, status: 200, ms: 2300, answered: true).state, .slow)
+        // One failed check is a blip; the second confirms it and alerts once; the third doesn't alert again.
+        h = Health.next(h, status: 0, ms: nil, answered: false); XCTAssertFalse(h.confirmed); XCTAssertFalse(h.shouldAlert)
+        h = Health.next(h, status: 0, ms: nil, answered: false); XCTAssertTrue(h.shouldAlert); XCTAssertEqual(h.label, "Not answering")
+        h = Health.next(h, status: 500, ms: 20, answered: true); XCTAssertFalse(h.shouldAlert); XCTAssertEqual(h.state, .failing(500))
+        h = Health.next(h, status: 200, ms: 20, answered: true); XCTAssertEqual(h.fails, 0)
+
+        // Against a real socket: a closed port doesn't answer.
+        let closed = await Health.check(port: 1, timeout: 1)
+        XCTAssertFalse(closed.answered)
+        // A stuck server accepts the connection but never replies: that is not answering either.
+        let fd = socket(AF_INET, SOCK_STREAM, 0); defer { close(fd) }
+        var addr = sockaddr_in(); addr.sin_family = sa_family_t(AF_INET); addr.sin_addr.s_addr = inet_addr("127.0.0.1"); addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        _ = withUnsafePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
+        listen(fd, 4)
+        var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+        _ = withUnsafeMutablePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &len) } }
+        let stuck = await Health.check(port: UInt16(bigEndian: addr.sin_port), timeout: 1)
+        XCTAssertFalse(stuck.answered)
+    }
+
+    func testDatabaseChores() {
+        XCTAssertEqual(DBTools.suggestedName(project: "shop-api"), "shop_api")
+        XCTAssertEqual(DBTools.suggestedName(project: "2024 Site!"), "db_2024_site")
+        XCTAssertTrue(DBTools.validName("shop_api")); XCTAssertFalse(DBTools.validName("shop-api")); XCTAssertFalse(DBTools.validName("x\"; DROP"))
+        let pg = DBServer(id: "a", name: "Postgres", type: "PostgreSQL", version: "17", port: 5432, running: true, managed: true)
+        XCTAssertEqual(DBTools.envLines(pg, database: "shop", style: .laravel).first, "DB_CONNECTION=pgsql")
+        XCTAssertEqual(DBTools.envLines(pg, database: "shop", style: .url), ["DATABASE_URL=postgresql://postgres@127.0.0.1:5432/shop"])
+        // Existing keys are replaced where they are; new ones go at the end; comments stay.
+        let merged = DBTools.merge("APP_NAME=Shop\n# database\nDB_DATABASE=old\nexport DB_PORT=3306\n", ["DB_DATABASE=shop", "DB_PORT=5432", "DB_HOST=127.0.0.1"])
+        XCTAssertEqual(merged, "APP_NAME=Shop\n# database\nDB_DATABASE=shop\nDB_PORT=5432\n\nDB_HOST=127.0.0.1\n")
+        XCTAssertEqual(DBTools.merge("", ["A=1"]), "A=1\n")
+    }
+
+    /// Runs only with DEVTOP_MYSQL_BIN set to a MySQL folder (its bin/ has mysql and mysqldump) and a server on 3306
+    /// that takes root without a password. Uses its own database, devtop_selftest, and drops it after.
+    func testDatabaseBackupAndRestoreOnRealMySQL() throws {
+        guard let bin = ProcessInfo.processInfo.environment["DEVTOP_MYSQL_BIN"] else { throw XCTSkip("set DEVTOP_MYSQL_BIN to run") }
+        let s = DBServer(id: "t", name: "t", type: "MySQL", version: "", port: 3306, running: true, managed: false, binaries: bin)
+        let db = "devtop_selftest", mysql = bin + "/bin/mysql"
+        DBTools.folder = tmp() + "/backups"
+        func sql(_ q: String, _ d: String? = nil) -> (ok: Bool, err: String) { DBTools.exec(mysql, DBTools.my(s) + (d.map { [$0] } ?? []) + ["-e", q]) }
+        _ = sql("DROP DATABASE IF EXISTS \(db)")
+        defer { _ = sql("DROP DATABASE IF EXISTS \(db)") }
+        XCTAssertNil(DBTools.create(s, db))
+        XCTAssertNotNil(DBTools.create(s, db)) // already there: the server's own message comes back
+        XCTAssertTrue(sql("CREATE TABLE t (id INT); INSERT INTO t VALUES (7)", db).ok)
+        let b = try DBTools.backup(s, db)
+        XCTAssertGreaterThan(b.bytes, 0)
+        XCTAssertTrue(sql("DELETE FROM t", db).ok)
+        try DBTools.restore(s, db, from: b)
+        let p = Process(); p.executableURL = URL(fileURLWithPath: mysql); p.arguments = DBTools.my(s) + ["-N", "-e", "SELECT id FROM t", db]
+        let out = Pipe(); p.standardOutput = out; try p.run(); p.waitUntilExit()
+        XCTAssertEqual(String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines), "7")
+        XCTAssertEqual(DBTools.backups(s, db).count, 2) // the backup, and the copy taken before restoring
+    }
+
+    func testEnvCheck() throws {
+        XCTAssertTrue(EnvCheck.satisfies("20.11.0", "20")); XCTAssertFalse(EnvCheck.satisfies("22.3.0", "20"))
+        XCTAssertTrue(EnvCheck.satisfies("8.3.4", "^8.2")); XCTAssertFalse(EnvCheck.satisfies("8.1.0", "^8.2")); XCTAssertFalse(EnvCheck.satisfies("9.0.0", "^8.2"))
+        XCTAssertTrue(EnvCheck.satisfies("18.19.0", ">=18 <21")); XCTAssertFalse(EnvCheck.satisfies("22.0.0", ">=18 <21"))
+        XCTAssertTrue(EnvCheck.satisfies("8.2.10", "^8.1|^8.2")); XCTAssertTrue(EnvCheck.satisfies("3.11.4", "~3.11"))
+        XCTAssertTrue(EnvCheck.satisfies("3.12.1", "3.12")); XCTAssertFalse(EnvCheck.satisfies("3.11.9", "3.12"))
+
+        let root = tmp() + "/envproj"
+        try FileManager.default.createDirectory(atPath: root, withIntermediateDirectories: true)
+        try "APP_NAME=Shop\n# mail\nMAIL_HOST=localhost\nSTRIPE_KEY=\n".write(toFile: root + "/.env.example", atomically: true, encoding: .utf8)
+        try "v20.11\n".write(toFile: root + "/.nvmrc", atomically: true, encoding: .utf8)
+        try #"{"require":{"php":"^8.2"}}"#.write(toFile: root + "/composer.json", atomically: true, encoding: .utf8)
+        var r = EnvCheck.check(root) { $0 == "node" ? "22.3.0" : "8.3.1" }
+        XCTAssertFalse(r.hasEnv); XCTAssertFalse(r.ok)
+        try "APP_NAME=Mine\n".write(toFile: root + "/.env", atomically: true, encoding: .utf8)
+        r = EnvCheck.check(root) { $0 == "node" ? "22.3.0" : "8.3.1" }
+        XCTAssertEqual(r.missing, ["MAIL_HOST", "STRIPE_KEY"])
+        XCTAssertEqual(r.versions.map(\.tool), ["node", "php"])
+        XCTAssertFalse(r.versions[0].ok); XCTAssertTrue(r.versions[1].ok)
+        XCTAssertEqual(EnvCheck.exampleLines(root, ".env.example", keys: r.missing), ["MAIL_HOST=localhost", "STRIPE_KEY="])
+    }
+
+    func testQuickTunnelAddress() {
+        let out = "2026-12-07T10:00:00Z INF |  Your quick Tunnel has been created! Visit it at (it may take some time to be reachable):  |\n2026-12-07T10:00:00Z INF |  https://shiny-river-cat-42.trycloudflare.com                                               |"
+        XCTAssertEqual(QuickTunnel.address(in: out)?.absoluteString, "https://shiny-river-cat-42.trycloudflare.com")
+        XCTAssertNil(QuickTunnel.address(in: "INF Requesting new quick Tunnel on trycloudflare.com..."))
+    }
+
+    func testExitStatus() {
+        XCTAssertFalse(StackRunner.Exit(status: 0).crashed)
+        let code = StackRunner.Exit(status: 1 << 8)
+        XCTAssertTrue(code.crashed); XCTAssertEqual(code.summary, "Exited with code 1")
+        let killed = StackRunner.Exit(status: SIGKILL)
+        XCTAssertTrue(killed.crashed); XCTAssertEqual(killed.signal, SIGKILL)
+    }
+
     func testStackRunnerStartsWritesLogAndRefusesBusyPort() throws {
         let d = tmp()
         StackRunner.logs = d + "/logs"

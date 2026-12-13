@@ -9,7 +9,13 @@ enum Theme {
     }
     static let background = dyn(0xF3F5F9, 0x12151E)
     static let sidebar = dyn(0xE9ECF3, 0x161A24)
-    static let card = dyn(0xFFFFFF, 0x1A1F2B)
+    static let card = dyn(0xFFFFFF, 0x171B25)
+    /// The fine line around cards and controls.
+    static let border = NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor.white.withAlphaComponent(0.09) : NSColor.black.withAlphaComponent(0.09) }
+    /// The outline of buttons, fields and dropdowns: a touch stronger than a card's, so controls read as controls.
+    static let controlBorder = NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor.white.withAlphaComponent(0.13) : NSColor.black.withAlphaComponent(0.14) }
+    /// The line under the screen header and between rows in a card.
+    static let divider = NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor.white.withAlphaComponent(0.07) : NSColor.black.withAlphaComponent(0.08) }
     static let cpu = dyn(0x2F6FE4, 0x5B9BFF), cpu2 = dyn(0x0E9F8E, 0x3ED9C0)
     static let memory = dyn(0xD97A0B, 0xFF9F45), memory2 = dyn(0xC79A00, 0xFFD75E)
     static let network = dyn(0x7C4DE0, 0xA98BFF), network2 = dyn(0xC43D8E, 0xF48AC6)

@@ -68,6 +68,21 @@ public struct PortRegistry: Sendable {
         return ([outside] + code(s)).reduce(into: []) { if !$1.isEmpty, !$0.contains($1) { $0.append($1) } }
     }
 
+    /// The registry Devtop keeps when there is no PORTS.md: each saved project's ports, and the ranges new ones come from.
+    public static func fromStacks(_ stacks: [Stack]) -> PortRegistry { PortRegistry(markdown: markdown(stacks)) }
+    /// The same list as a PORTS.md, for exporting.
+    public static func markdown(_ stacks: [Stack]) -> String {
+        var m = "# Local dev ports\n\nKept by Devtop from your projects. Each project has its own ports, so they can all run at once.\n\n"
+        m += "## Ranges\n\n| Range | Use |\n|---|---|\n"
+        m += "| \(StackSuggest.webRange.lowerBound)–\(StackSuggest.webRange.upperBound) | Web apps and frontends |\n"
+        m += "| \(StackSuggest.apiRange.lowerBound)–\(StackSuggest.apiRange.upperBound) | APIs, backends and websockets |\n\n"
+        m += "## Projects\n\n| Port | Project | Service |\n|---|---|---|\n"
+        for st in stacks.sorted(by: { $0.name.lowercased() < $1.name.lowercased() }) {
+            for p in st.parts { if let port = p.port { m += "| \(port) | `\(st.name)` | \(p.name) |\n" } }
+        }
+        return m
+    }
+
     /// Every registered port, in file order.
     public var all: [Entry] { entries.values.flatMap { $0 }.sorted { $0.index < $1.index } }
     /// Ports registered to a project folder name, such as "payroll".

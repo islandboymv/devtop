@@ -6,6 +6,10 @@ import Foundation
 enum ProjectAnalysis {
     struct Note: Identifiable, Equatable {
         let tone: Tone, icon: String, text: String
+        /// The one thing to do about it, shown as a button beside the note.
+        var action: NoteAction? = nil
+        /// More than the line has room for, such as the full list of projects it is about.
+        var detail: String? = nil
         var id: String { text }
     }
 

@@ -50,9 +50,21 @@ shasum -a 256 ~/Downloads/Devtop-*.dmg
 
 In Devtop, open **Settings › Integrations › Copy Install Command** and paste it into Terminal. It links `devtop` into `/usr/local/bin`.
 
+It runs your saved projects too:
+
+```sh
+devtop status            # each project and its parts; --json for scripts
+devtop start shop-web    # start a project (or one part: devtop start shop-web web)
+devtop stop shop-web
+devtop open shop-web     # open its domain or port in the browser
+devtop logs shop-web -f  # every part's output together, followed
+```
+
+Run inside a project's folder, the name can be left out. `start` and `stop` go through the Devtop app, which opens in the background if needed.
+
 ## Requirements
 
-macOS 14 or later, on Apple silicon or Intel. On macOS 26 and later Devtop uses the Liquid Glass design.
+macOS 14 or later, on Apple silicon or Intel.
 
 ## Uninstalling
 

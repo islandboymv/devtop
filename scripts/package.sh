@@ -27,6 +27,6 @@ codesign --force --sign "${SIGN_IDENTITY:--}" "$DMG"
 
 ditto -c -k --keepParent "$APP" "$ZIP"
 # The command-line tool on its own, for brew install islandboymv/tap/devtop-cli.
-tar -czf "$CLI" -C "$APP/Contents/Helpers" devtop
+tar -czf "$CLI" -C "$APP/Contents/Helpers" devtop devtopd devtop-helper
 (cd dist && shasum -a 256 "$(basename "$DMG")" "$(basename "$ZIP")" "$(basename "$CLI")" > "Devtop-$VERSION.sha256")
 ls -lh "$DMG" "$ZIP" "$CLI"
