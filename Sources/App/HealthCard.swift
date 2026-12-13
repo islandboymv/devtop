@@ -133,7 +133,7 @@ struct HealthCard: View {
         switch a {
         case .file(.createEnv(let ex)): "Copy \(ex) to .env"
         case .file(.addKeys(let ex, _)): "Add the missing settings with \(ex)'s values"
-        case .file(.fillSecrets(let k)): "Read \(k.joined(separator: ", ")) with the 1Password CLI (op read) and write them into .env. 1Password asks for Touch ID; the values aren't shown"
+        case .file(.fillSecrets(let k)): "Shows which 1Password items \(k.joined(separator: ", ")) would be read from, then reads them with the 1Password CLI (op read) and writes them into .env once you confirm. The values aren't shown"
         case .file(.importSecrets(let f)): "Open \(f) with the team's passphrase and choose which settings to add"
         case .file(.command(let c)): "Runs in the project folder: \(c)"
         case .createDatabase(let s, let n): "Create \(n) on \(s.type) :\(s.port)"
@@ -146,6 +146,13 @@ struct HealthCard: View {
         guard !Demo.on else { note = "Demo mode: nothing is changed."; return }
         if case .file(.importSecrets(let f)) = a {
             secrets = .importing(file: root + "/" + (item.folder.isEmpty ? "" : item.folder + "/") + f); return
+        }
+        if case .file(.fillSecrets(let keys)) = a {
+            // The project's files choose which 1Password items are read: show each one and ask first.
+            let dir = item.folder.isEmpty ? root : root + "/" + item.folder
+            let refs = EnvSecrets.unfilled(dir).filter { keys.contains($0.key) }
+            guard !refs.isEmpty else { Task { await load() }; return }
+            guard confirmFill(refs) else { return }
         }
         working = item.id; note = nil
         Task {
@@ -185,7 +192,7 @@ struct HealthCard: View {
     }
 
     private func perform(_ a: Action, in folder: String = "") async -> String? {
-            let r = folder.isEmpty ? root : root + "/" + folder
+            let r = folder.isEmpty ? root : root + "/" + folder, project = root
             if case .addDomains(let d, let port, let https) = a {
                 let part = stacks.stacks.first { $0.root == r }?.parts.first?.name ?? "app"
                 return await withCheckedContinuation { c in model.localDomains.link(project: r, part: part, port: port, domains: d, https: https) { c.resume(returning: $0) } }
@@ -197,7 +204,7 @@ struct HealthCard: View {
                 case .file(.addKeys(let ex, let keys)):
                     do { try DBTools.applyEnv(root: r, lines: EnvCheck.exampleLines(r, ex, keys: keys), exact: true); return nil } catch { return error.localizedDescription }
                 case .file(.command(let c)): return Self.shell(c, in: r)
-                case .file(.fillSecrets(let keys)): return Self.fillFromOnePassword(r, keys: keys)
+                case .file(.fillSecrets(let keys)): return Self.fillFromOnePassword(r, keys: keys, root: project)
                 case .file(.importSecrets): return nil
                 case .createDatabase(let s, let n): return DBTools.create(s, n)
                 case .movePort, .addDomains: return nil
@@ -207,11 +214,31 @@ struct HealthCard: View {
             return problem
     }
 
+    /// Lists every 1Password item a fill would read (vault, item, field and the file naming it), with a warning for a
+    /// vault this project hasn't read from before and for references only the example file makes. True if confirmed;
+    /// the vaults are then remembered for this project (in Devtop's folder, not the project's).
+    private func confirmFill(_ refs: [EnvSecrets.Reference]) -> Bool {
+        let review = EnvSecrets.review(refs, root: root)
+        let a = NSAlert()
+        a.alertStyle = review.warnings.isEmpty ? .informational : .warning
+        a.messageText = review.newVaults.isEmpty
+            ? "Read \(refs.count) \(refs.count == 1 ? "setting" : "settings") from 1Password?"
+            : "Read from the 1Password \(review.newVaults.count == 1 ? "vault" : "vaults") \(review.newVaults.map(EnvSecrets.printable).joined(separator: ", ")) for the first time?"
+        a.informativeText = (review.warnings.isEmpty ? "" : review.warnings.joined(separator: "\n\n") + "\n\n")
+            + "This project's files ask for:\n" + review.lines.joined(separator: "\n")
+            + "\n\nThe values go into .env and aren't shown. 1Password may ask for Touch ID."
+        a.addButton(withTitle: "Read and Fill"); a.addButton(withTitle: "Cancel")
+        guard model.ask(a) else { return false }
+        EnvSecrets.Approvals.approve(root, vaults: Set(refs.map(\.vault)))
+        return true
+    }
+
     /// Reads the keys' 1Password references with op and writes the values into .env. A problem in plain words, or nil.
-    nonisolated static func fillFromOnePassword(_ dir: String, keys: [String]) -> String? {
+    /// Only after `confirmFill`.
+    nonisolated static func fillFromOnePassword(_ dir: String, keys: [String], root: String) -> String? {
         let refs = EnvSecrets.unfilled(dir).filter { keys.contains($0.key) }
         do {
-            let r = try EnvSecrets.fill(dir, references: refs, op: EnvSecrets.OnePassword.locate())
+            let r = try EnvSecrets.fill(dir, references: refs, op: EnvSecrets.OnePassword.locate(), root: root)
             guard !r.failed.isEmpty else { return nil }
             return "couldn't read " + r.failed.map { "\($0.key) (\($0.reason))" }.joined(separator: ", ")
         } catch { return error.localizedDescription }
@@ -329,10 +356,11 @@ struct HealthCard: View {
 }
 
 extension HealthCard.Action {
-    /// Moving a port shows the changes first, so "Set Up Everything" leaves it for the user.
+    /// Moving a port shows the changes first, so "Set Up Everything" leaves it for the user; so is reading 1Password.
     var needsConfirming: Bool {
         switch self {
         case .movePort, .file(.importSecrets): true // the import needs a passphrase and a choice
+        case .file(.fillSecrets): true // the repository chooses what is read from 1Password: always shown and confirmed first
         default: false
         }
     }

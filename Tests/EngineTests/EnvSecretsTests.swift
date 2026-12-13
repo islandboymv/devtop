@@ -2,12 +2,24 @@ import XCTest
 @testable import Engine
 
 final class EnvSecretsTests: XCTestCase {
-    var dir = ""
+    var dir = "", outside = ""
     override func setUpWithError() throws {
-        dir = NSTemporaryDirectory() + "secrets-\(UUID().uuidString)"
-        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        let base = NSTemporaryDirectory() + "secrets-\(UUID().uuidString)"
+        dir = base + "/project"; outside = base + "/elsewhere"
+        for d in [dir, outside] { try FileManager.default.createDirectory(atPath: d, withIntermediateDirectories: true) }
+        EnvSecrets.backupRoot = base + "/devtop/env-backups"
+        EnvSecrets.Approvals.fileOverride = base + "/devtop/1password-vaults.json"
     }
-    override func tearDownWithError() throws { try? FileManager.default.removeItem(atPath: dir) }
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(atPath: (dir as NSString).deletingLastPathComponent)
+        EnvSecrets.backupRoot = nil; EnvSecrets.Approvals.fileOverride = nil
+    }
+    /// The copies kept of the project's .env, oldest first.
+    func copies(_ name: String = ".env") -> [String] {
+        let d = EnvSecrets.backups(of: dir + "/" + name)
+        return ((try? FileManager.default.contentsOfDirectory(atPath: d)) ?? []).filter { $0 != "path" }.sorted().map { d + "/" + $0 }
+    }
+    func leftovers() -> [String] { ((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []).filter { $0.hasSuffix(".tmp") || $0.contains("backup") } }
     func put(_ name: String, _ text: String) throws {
         try FileManager.default.createDirectory(atPath: ((dir + "/" + name) as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
         try text.write(toFile: dir + "/" + name, atomically: true, encoding: .utf8)
@@ -42,6 +54,25 @@ final class EnvSecretsTests: XCTestCase {
         XCTAssertEqual(refs[3].ref, "op://Dev/Mail/password", "quotes are removed")
         // STRIPE_SECRET still holds the reference copied from the example, so it counts as unfilled.
         XCTAssertEqual(EnvSecrets.unfilled(dir).map(\.key), ["SENTRY_DSN", "PUSHER_KEY", "STRIPE_SECRET"])
+    }
+
+    /// Before 1Password is read, each reference is shown with its vault, item and field; vaults this project hasn't read
+    /// from before, and references only the example makes, are pointed out. Approved vaults are remembered per project.
+    func testReviewBeforeReading() throws {
+        let refs = [EnvSecrets.Reference(key: "STRIPE", ref: "op://Dev/Shop Stripe/api/secret", source: ".env.devtop"),
+                    EnvSecrets.Reference(key: "OTP", ref: "op://Private/Bank/otp?attribute=otp", source: ".env.example")]
+        XCTAssertEqual(refs[0].parts.vault, "Dev"); XCTAssertEqual(refs[0].parts.item, "Shop Stripe"); XCTAssertEqual(refs[0].parts.field, "api/secret")
+        XCTAssertEqual(refs[1].parts.field, "otp?attribute=otp")
+        var r = EnvSecrets.review(refs, root: dir)
+        XCTAssertEqual(r.newVaults, ["Dev", "Private"])
+        XCTAssertEqual(r.fromExample, ["OTP"])
+        XCTAssertEqual(r.lines[0], "STRIPE ← vault Dev · item Shop Stripe · field api/secret  (.env.devtop)")
+        XCTAssertEqual(r.warnings.count, 2)
+        EnvSecrets.Approvals.approve(dir, vaults: ["Dev"])
+        r = EnvSecrets.review(refs, root: dir)
+        XCTAssertEqual(r.newVaults, ["Private"])
+        XCTAssertEqual(EnvSecrets.review(refs, root: outside).newVaults, ["Dev", "Private"], "per project")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir + "/1password-vaults.json"))
     }
 
     func testHealthOffersTheFill() throws {
@@ -85,7 +116,13 @@ final class EnvSecretsTests: XCTestCase {
         XCTAssertEqual(read(".env"), "# shop\nAPP_NAME=shop\nSTRIPE_SECRET=sk_test_made_up_1234\n\nMAIL_PASSWORD='pa$$ word#1'\n")
         XCTAssertEqual(EnvSecrets.values(read(".env"))["MAIL_PASSWORD"], "pa$$ word#1")
         XCTAssertEqual(perms(".env"), 0o640, "keeps the file's permissions")
-        XCTAssertEqual(perms(".env.devtop-backup"), 0o640)
+        // The old file is kept in Devtop's folder, readable by you alone, and nothing is left in the project.
+        let kept = copies()
+        XCTAssertEqual(kept.count, 1)
+        XCTAssertEqual(try String(contentsOfFile: kept[0], encoding: .utf8), "# shop\nAPP_NAME=shop\nSTRIPE_SECRET=op://Dev/Stripe/secret\n")
+        XCTAssertEqual((try FileManager.default.attributesOfItem(atPath: kept[0])[.posixPermissions] as? NSNumber)?.intValue, 0o600)
+        XCTAssertEqual((try FileManager.default.attributesOfItem(atPath: (kept[0] as NSString).deletingLastPathComponent)[.posixPermissions] as? NSNumber)?.intValue, 0o700)
+        XCTAssertEqual(leftovers(), [])
     }
 
     func testFillStopsWhenSignedOutOrMissing() throws {
@@ -107,11 +144,110 @@ final class EnvSecretsTests: XCTestCase {
     }
 
     func testQuotingRoundTrips() {
-        for v in ["plain-value_1", "has space", "dollar $HOME", "it's", "two\nlines", "back\\slash \"quoted\"", "#hash", ""] {
+        for v in ["plain-value_1", "has space", "dollar $HOME", "it's", "two\nlines", "back\\slash \"quoted\"", "#hash", "", "it's $5", "a\\b"] {
             let l = EnvSecrets.line("K", v)
             XCTAssertEqual(EnvSecrets.values(l)["K"], v, l)
             XCTAssertFalse(l.contains("\n"), "one line: \(l)")
         }
+    }
+
+    /// Single quotes whenever they can be used (every loader keeps them literal); double quotes only for a single quote
+    /// or a line break, with escapes only when the value needs them.
+    func testQuotingPrefersWhatEveryLoaderReads() {
+        XCTAssertEqual(EnvSecrets.line("K", "abc-1"), "K=abc-1")
+        XCTAssertEqual(EnvSecrets.line("K", "pa$$ \\w\"#"), "K='pa$$ \\w\"#'")
+        XCTAssertEqual(EnvSecrets.line("K", "it's"), "K=\"it's\"")
+        XCTAssertEqual(EnvSecrets.line("K", "a\nb"), "K=\"a\\nb\"")
+        XCTAssertEqual(EnvSecrets.line("K", "it's $x"), "K=\"it's \\$x\"")
+    }
+
+    // MARK: Writing .env safely
+
+    func testAnUnreadableOrNonUTF8EnvIsNeverReplaced() throws {
+        try put(".env", "KEEP=1\n")
+        chmod(dir + "/.env", 0o000)
+        XCTAssertThrowsError(try EnvSecrets.write(dir, [("NEW", "x")])) { e in
+            guard case .unreadable = e as? EnvSecrets.WriteError else { return XCTFail("\(e)") }
+        }
+        chmod(dir + "/.env", 0o600)
+        XCTAssertEqual(read(".env"), "KEEP=1\n")
+        let latin1 = Data([0x4B, 0x3D, 0xE9, 0x0A]) // K=é in Latin-1
+        try latin1.write(to: URL(fileURLWithPath: dir + "/.env"))
+        XCTAssertThrowsError(try EnvSecrets.write(dir, [("NEW", "x")])) { e in
+            guard case .notUTF8 = e as? EnvSecrets.WriteError else { return XCTFail("\(e)") }
+        }
+        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: dir + "/.env")), latin1)
+        XCTAssertThrowsError(try DBTools.applyEnv(root: dir, lines: ["A=1"], exact: true))
+        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: dir + "/.env")), latin1, "applyEnv too")
+        XCTAssertEqual(copies(), [], "no backup of what couldn't be read")
+        XCTAssertEqual(leftovers(), [])
+    }
+
+    func testALinkedEnvOrFolderOutsideTheProjectIsRefused() throws {
+        try "SECRET=theirs\n".write(toFile: outside + "/.env", atomically: true, encoding: .utf8)
+        try FileManager.default.createSymbolicLink(atPath: dir + "/.env", withDestinationPath: outside + "/.env")
+        XCTAssertThrowsError(try EnvSecrets.write(dir, [("A", "1")])) { e in
+            guard case .outside = e as? EnvSecrets.WriteError else { return XCTFail("\(e)") }
+        }
+        XCTAssertThrowsError(try DBTools.applyEnv(root: dir, lines: ["A=1"]))
+        XCTAssertEqual(try String(contentsOfFile: outside + "/.env", encoding: .utf8), "SECRET=theirs\n")
+        // A part of the project that is a link to another folder.
+        try FileManager.default.removeItem(atPath: dir + "/.env")
+        try FileManager.default.createSymbolicLink(atPath: dir + "/api", withDestinationPath: outside)
+        XCTAssertThrowsError(try EnvSecrets.write(dir + "/api", [("A", "1")], root: dir))
+        XCTAssertEqual(EnvSecrets.plan(dir, [.init(folder: "api", key: "A", value: "1")]).map(\.kind), [.noFolder])
+        XCTAssertEqual(try String(contentsOfFile: outside + "/.env", encoding: .utf8), "SECRET=theirs\n")
+        // A link that stays inside the project is written through.
+        try put("shared/.env", "X=1\n")
+        try FileManager.default.createDirectory(atPath: dir + "/web", withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(atPath: dir + "/web/.env", withDestinationPath: "../shared/.env")
+        try EnvSecrets.write(dir + "/web", [("Y", "2")], root: dir)
+        XCTAssertEqual(read("shared/.env"), "X=1\n\nY=2\n")
+    }
+
+    func testMultiLineValuesAreReadAndReplacedWhole() throws {
+        let key = "-----BEGIN PRIVATE KEY-----\nMIIBVQIBADANBg==\nabc+/def==\n-----END PRIVATE KEY-----"
+        try put(".env", "A=1\nJWT_KEY=\"\(key)\"\nB='two\nlines'\nC=3\n")
+        let v = EnvSecrets.values(read(".env"))
+        XCTAssertEqual(v["JWT_KEY"], key)
+        XCTAssertEqual(v["B"], "two\nlines")
+        XCTAssertEqual(v["C"], "3")
+        XCTAssertEqual(EnvSecrets.keys(read(".env")), ["A", "JWT_KEY", "B", "C"], "continuation lines aren't keys")
+        XCTAssertEqual(EnvSecrets.shareable(dir).first { $0.entry.key == "JWT_KEY" }?.entry.value, key)
+        try EnvSecrets.write(dir, [("JWT_KEY", "new"), ("B", "x")])
+        XCTAssertEqual(read(".env"), "A=1\nJWT_KEY=new\nB=x\nC=3\n", "no old continuation lines left")
+    }
+
+    func testDuplicatesExportAndLineEndings() {
+        // Every copy of a key is replaced, so loaders where the first wins (phpdotenv) and the last (Node) agree.
+        XCTAssertEqual(EnvSecrets.merge("A=1\nB=2\nA=3\n", ["A=9"]), "A=9\nB=2\nA=9\n")
+        XCTAssertEqual(EnvSecrets.values("A=1\nA=3\n")["A"], "3")
+        XCTAssertEqual(EnvSecrets.merge("export A=1\n  B=2\n", ["A=9", "B=8"]), "export A=9\n  B=8\n")
+        XCTAssertEqual(EnvSecrets.merge("A=1\r\nB=2\r\n", ["B=8", "C=3"]), "A=1\r\nB=8\r\n\r\nC=3\r\n")
+        XCTAssertEqual(EnvSecrets.values("A=1\r\nB='x y'\r\n")["B"], "x y")
+        XCTAssertEqual(EnvSecrets.merge("", ["A=1"]), "A=1\n")
+        XCTAssertEqual(EnvSecrets.merge("# only\n", ["export A=1"]), "# only\n\nexport A=1\n")
+    }
+
+    func testOnlyTheLastFewCopiesAreKept() throws {
+        try put(".env", "N=0\n")
+        for i in 1...8 { try EnvSecrets.write(dir, [("N", "\(i)")]) }
+        let kept = copies()
+        XCTAssertEqual(kept.count, 5)
+        XCTAssertEqual(try String(contentsOfFile: kept.last!, encoding: .utf8), "N=7\n")
+        XCTAssertEqual(try String(contentsOfFile: EnvSecrets.backups(of: dir + "/.env") + "/path", encoding: .utf8), EnvSecrets.real(dir + "/.env")! + "\n")
+        XCTAssertEqual(leftovers(), [])
+    }
+
+    func testStrangeKeysAreRefused() {
+        XCTAssertThrowsError(try EnvSecrets.write(dir, [("A\nB", "1")]))
+        XCTAssertThrowsError(try DBTools.applyEnv(root: dir, lines: ["BAD KEY=1"], exact: true))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir + "/.env"))
+        XCTAssertTrue(EnvSecrets.isValidKey("APP_KEY")); XCTAssertTrue(EnvSecrets.isValidKey("_x.y1"))
+        XCTAssertFalse(EnvSecrets.isValidKey("1A")); XCTAssertFalse(EnvSecrets.isValidKey("A-B")); XCTAssertFalse(EnvSecrets.isValidKey(""))
+        XCTAssertTrue(EnvSecrets.isValidFolder("")); XCTAssertTrue(EnvSecrets.isValidFolder("apps/api"))
+        for f in ["../x", "a/../b", "/etc", "~/x", "a//b", "a/\u{1B}[2J", "./a"] { XCTAssertFalse(EnvSecrets.isValidFolder(f), f) }
+        XCTAssertEqual(EnvSecrets.printable("ok\u{1B}[31mred\n"), "ok?[31mred?")
     }
 
     func testMaskShowsLittle() {
@@ -138,6 +274,33 @@ final class EnvSecretsTests: XCTestCase {
         XCTAssertEqual(try EnvSecrets.open(text, passphrase: "correct horse battery"), entries)
         // A fresh salt and nonce each time.
         XCTAssertNotEqual(try EnvSecrets.seal(entries, passphrase: "correct horse battery"), text)
+    }
+
+    /// Names and folders in a team file come from whoever made it: a key with a line break or a folder leading out of
+    /// the project makes the whole file refused.
+    func testATeamFileWithUnsafeEntriesIsRefused() throws {
+        for e in [EnvSecrets.Entry(key: "A\nINJECTED", value: "1"), .init(key: "\u{1B}[2J", value: "1"),
+                  .init(folder: "../outside", key: "A", value: "1"), .init(folder: "/tmp", key: "A", value: "1")] {
+            let text = try EnvSecrets.seal([.init(key: "OK", value: "1"), e], passphrase: "correct horse battery")
+            XCTAssertThrowsError(try EnvSecrets.open(text, passphrase: "correct horse battery")) { err in
+                guard case .unsafeEntry(let shown) = err as? EnvSecrets.FileError else { return XCTFail("\(err)") }
+                XCTAssertFalse(shown.contains("\n") || shown.contains("\u{1B}"), shown)
+            }
+        }
+    }
+
+    func testPassphrasePolicy() {
+        XCTAssertNotNil(EnvSecrets.passphraseProblem("short"))
+        XCTAssertNotNil(EnvSecrets.passphraseProblem("elevenchars"))
+        XCTAssertNotNil(EnvSecrets.passphraseProblem("aaaaaaaaaaaaaaaa"))
+        XCTAssertNotNil(EnvSecrets.passphraseProblem("123456789012345"))
+        XCTAssertNotNil(EnvSecrets.passphraseProblem("abcdefghijklm"))
+        XCTAssertNotNil(EnvSecrets.passphraseProblem("password1234!"))
+        XCTAssertNil(EnvSecrets.passphraseProblem("correct horse battery"))
+        let a = EnvSecrets.suggestPassphrase(), b = EnvSecrets.suggestPassphrase()
+        XCTAssertNotEqual(a, b)
+        XCTAssertEqual(a.count, 23); XCTAssertEqual(a.filter { $0 == "-" }.count, 3)
+        XCTAssertNil(EnvSecrets.passphraseProblem(a))
     }
 
     func testWrongPassphraseAndTampering() throws {
