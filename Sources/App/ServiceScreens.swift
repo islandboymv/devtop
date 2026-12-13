@@ -144,16 +144,19 @@ struct DatabasesScreen: View {
         }
         let procs = model.live.snapshot?.procs ?? [], scope = model.registry?.scope ?? NSHomeDirectory() + "/dev"
         let dbOn = Module.databases.isOn, brewOn = Module.brew.isOn
-        let r = await Task.detached { () -> ([DBServer], [BrewService], [BrewService], [String: DBInfo], [ProjectDB]) in
+        let r = await Task.detached { () -> ([DBServer], [BrewService], [BrewService], [String: DBInfo], [ProjectDB], [String]) in
             let brew = brewOn && Brew.installed ? Brew.services() ?? [] : []
             // With the Databases module off, Homebrew's database formulas are listed as plain services.
-            guard dbOn else { return ([], brew, brew, [:], []) }
+            guard dbOn else { return ([], brew, brew, [:], [], []) }
+            // An upgrade that didn't finish (Devtop was stopped in the middle): back on the old data first.
+            let repaired = OwnServers.load().filter { $0.upgrading != nil }.compactMap { DBUpgrade.repair($0, runner: LiveUpgradeRunner()).note }
             let merged = DBControl.all(procs: procs, brew: brew)
             var info: [String: DBInfo] = [:]
             for s in merged.databases where s.running { info[s.id] = DBProbe.info(s) }
-            return (merged.databases, merged.other, brew, info, ProjectDB.scan(scope))
+            return (merged.databases, merged.other, brew, info, ProjectDB.scan(scope), repaired)
         }.value
         servers = r.0; other = r.1; brew = Dictionary(r.2.map { ($0.name, $0) }, uniquingKeysWith: { a, _ in a }); info = r.3; usage = r.4; loaded = true
+        if !r.5.isEmpty { problem = r.5.joined(separator: "\n") }
     }
 
     private func tablePlus(_ s: DBServer) -> URL? {
@@ -240,8 +243,10 @@ struct DatabasesScreen: View {
         a.addButton(withTitle: "Move to Trash"); a.addButton(withTitle: "Cancel")
         a.buttons.first?.hasDestructiveAction = true
         guard model.ask(a) else { return }
+        busy.insert(s.id); problem = nil
         Task {
             let r = await Task.detached { DBUpgrade.deleteOldData(own, runner: LiveUpgradeRunner()) }.value
+            busy.remove(s.id)
             if let err = r.error { problem = "\(own.name): \(err)" }
             await load()
         }

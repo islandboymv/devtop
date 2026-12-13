@@ -95,15 +95,15 @@ public enum DBTools {
         }
     }
     /// Sets these keys in the project's .env: an existing line is replaced where it is, a new one is added at the end.
-    /// Every other line, comment and blank is kept as it was. A copy of the old file is kept as .env.devtop-backup.
+    /// Every other line, comment and blank is kept as it was. A copy of the old file is kept in Devtop's own folder
+    /// (`EnvSecrets.backupFolder`), never in the project. An .env that exists but can't be read, or isn't UTF-8, is
+    /// left alone with an error; so is one linked outside the project (see `EnvSecrets.writeLines`).
     /// In a monorepo the settings go to the part that uses them (see `EnvFolders.target`).
     /// `exact` writes to this folder's .env whatever it holds (for keys read from this folder's own example).
     public static func applyEnv(root: String, lines: [String], exact: Bool = false) throws {
-        let root = exact ? root : EnvFolders.target(root, keys: lines)
-        let path = root + "/.env"
-        let old = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
-        if !old.isEmpty { try old.write(toFile: root + "/.env.devtop-backup", atomically: true, encoding: .utf8) }
-        try merge(old, lines).write(toFile: path, atomically: true, encoding: .utf8)
+        let dir = exact ? root : EnvFolders.target(root, keys: lines)
+        // Always .env here (not .env.local), as before.
+        try EnvSecrets.writeLines(dir, lines, root: root, file: ".env")
     }
     public static func merge(_ text: String, _ lines: [String]) -> String {
         var rows = text.isEmpty ? [] : text.components(separatedBy: "\n")

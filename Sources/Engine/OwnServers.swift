@@ -17,6 +17,7 @@ public struct OwnServer: Codable, Sendable, Identifiable, Hashable {
     public var binaries: String?   // a folder with bin/ to use instead of Homebrew's (tests, or a version kept after an upgrade)
     public var dataFolder: String? // the data folder's name in the server's folder; nil is "data"
     public var previous: Previous? // the version it ran before an upgrade, kept until its data is deleted
+    public var upgrading: Upgrading? // set while an upgrade runs, so one cut short (Devtop killed, the Mac restarted) can be put right
     /// What an upgrade replaced: enough to put the server back as it was, on the old data folder.
     public struct Previous: Codable, Sendable, Hashable {
         public var formula: String, version: String, name: String
@@ -25,6 +26,19 @@ public struct OwnServer: Codable, Sendable, Identifiable, Hashable {
         public var upgraded: Date
         public init(formula: String, version: String, name: String, binaries: String?, dataFolder: String, upgraded: Date = Date()) {
             self.formula = formula; self.version = version; self.name = name; self.binaries = binaries; self.dataFolder = dataFolder; self.upgraded = upgraded
+        }
+    }
+    /// The server as it was when an upgrade began: where to go back to if the upgrade never finished.
+    public struct Upgrading: Codable, Sendable, Hashable {
+        public var formula: String, version: String, name: String
+        public var binaries: String?
+        public var dataFolder: String?     // nil is "data"
+        public var wasRunning: Bool
+        public var newDataFolder: String?  // the folder the new version was being set up in
+        public var started: Date
+        public init(formula: String, version: String, name: String, binaries: String?, dataFolder: String?, wasRunning: Bool, newDataFolder: String? = nil, started: Date = Date()) {
+            self.formula = formula; self.version = version; self.name = name; self.binaries = binaries; self.dataFolder = dataFolder
+            self.wasRunning = wasRunning; self.newDataFolder = newDataFolder; self.started = started
         }
     }
     public init(engine: String, formula: String, version: String, name: String, port: UInt16, atLogin: Bool = false, created: Date = Date(), binaries: String? = nil) {
@@ -146,9 +160,17 @@ public enum OwnServers {
         }
     }
 
+    /// Data folders in the server's folder other than the one it uses: "data", "data-17.6"…
+    public static func otherDataFolders(_ s: OwnServer) -> [String] {
+        let mine = s.dataFolder ?? "data"
+        return ((try? FileManager.default.contentsOfDirectory(atPath: dir(s))) ?? []).filter { ($0 == "data" || $0.hasPrefix("data-")) && $0 != mine }.sorted()
+    }
+
     /// Sets the server up for the first time: its data folder, with `postgres` or `root` and no password, as DBngin
-    /// does. Returns nil when it worked, else what went wrong.
-    public static func initialize(_ s: OwnServer) -> String? {
+    /// does. Returns nil when it worked, else what went wrong. A server whose data folder is missing while another
+    /// data folder sits beside it (an upgrade cut short) isn't given an empty one: that would look like every database
+    /// had gone. `fresh` is for the upgrade setting up the new version's folder.
+    public static func initialize(_ s: OwnServer, fresh: Bool = false) -> String? {
         let fm = FileManager.default, bin = binaries(s) + "/bin/"
         do { try fm.createDirectory(atPath: dir(s), withIntermediateDirectories: true) } catch { return "Couldn't make \(dir(s))." }
         if s.engine == "redis" {
@@ -160,6 +182,9 @@ public enum OwnServers {
             try? sql.write(toFile: dir(s) + "/init.sql", atomically: true, encoding: .utf8)
         }
         if fm.fileExists(atPath: data(s)) { return nil } // already set up
+        if !fresh, let other = otherDataFolders(s).last {
+            return "\(s.name)'s data folder (\(s.dataFolder ?? "data")) is missing, but \(other) is in its folder. Devtop won't make an empty one in its place: open Services to put the server back on its data, or move the folder back by hand (\(dir(s)))."
+        }
         let r: (Int32, String)
         switch s.engine {
         case "postgresql":
@@ -217,10 +242,51 @@ public enum OwnServers {
         return out
     }
 
-    /// Starts it and waits until it takes connections. Returns nil when it worked, else what went wrong.
-    public static func start(_ s: OwnServer, wait: Double = 40) -> String? {
+    /// The programs listening on a TCP port: process ID and name, from lsof (this user's processes).
+    public static func listeners(_ port: UInt16) -> [(pid: Int32, name: String)] {
+        let p = Process(), out = Pipe()
+        p.executableURL = URL(fileURLWithPath: "/usr/sbin/lsof"); p.arguments = ["-nP", "-iTCP:\(port)", "-sTCP:LISTEN", "-Fpc"]
+        p.standardOutput = out; p.standardError = FileHandle.nullDevice; p.standardInput = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { return [] }
+        let d = out.fileHandleForReading.readDataToEndOfFile(); p.waitUntilExit()
+        var list: [(pid: Int32, name: String)] = []
+        for l in String(decoding: d, as: UTF8.self).split(separator: "\n") {
+            if l.hasPrefix("p"), let pid = Int32(l.dropFirst()) { list.append((pid, "")) }
+            else if l.hasPrefix("c"), !list.isEmpty { list[list.count - 1].name = String(l.dropFirst()) }
+        }
+        return list
+    }
+    /// Whether the port is answered by something other than this server's own LaunchAgent: Homebrew's PostgreSQL,
+    /// Postgres.app, DBngin… Says what, or nil when the port is free or this server has it.
+    public static func otherOnPort(_ s: OwnServer) -> String? {
+        guard ProjectService.listening(s.port) else { return nil }
+        let mine = running()[label(s)]
+        let who = listeners(s.port)
+        if let mine, who.contains(where: { $0.pid == mine }) { return nil }
+        if let o = who.first(where: { $0.pid != mine }) { return "\(o.name.isEmpty ? "another program" : o.name) (process \(o.pid))" }
+        return mine == nil ? "another program" : nil // lsof can't see another user's process; ours running but not seen: assume ours
+    }
+
+    /// Servers being upgraded now (by ID): starting one from elsewhere is refused until the upgrade is done.
+    nonisolated(unsafe) static var upgradingNow = Set<String>()
+    static let upgradingLock = NSLock()
+    public static func isUpgrading(_ id: String) -> Bool { upgradingLock.lock(); defer { upgradingLock.unlock() }; return upgradingNow.contains(id) }
+    /// Marks it as being upgraded; false if it already is.
+    static func beginUpgrade(_ id: String) -> Bool { upgradingLock.lock(); defer { upgradingLock.unlock() }; return upgradingNow.insert(id).inserted }
+    static func endUpgrade(_ id: String) { upgradingLock.lock(); upgradingNow.remove(id); upgradingLock.unlock() }
+    /// Whether any upgrade is running, so Devtop doesn't quit in the middle of one.
+    public static var anyUpgrading: Bool { upgradingLock.lock(); defer { upgradingLock.unlock() }; return !upgradingNow.isEmpty }
+
+    /// Starts it and waits until it takes connections, from its own process: a port another server already answers
+    /// is reported, not taken for this one starting. Returns nil when it worked, else what went wrong.
+    /// `upgrade` is for the upgrade's own steps; anything else waits until an upgrade of this server is done.
+    public static func start(_ s: OwnServer, wait: Double = 40, upgrade: Bool = false) -> String? {
+        if !upgrade, isUpgrading(s.id) { return "\(s.name) is being upgraded. It's started again when that's done." }
         guard FileManager.default.isExecutableFile(atPath: arguments(s).first ?? "") else {
             return "\(s.formula) isn't installed. Install it with “brew install \(s.formula)”."
+        }
+        if let who = otherOnPort(s) {
+            return "Port \(s.port) is already answered by \(who), not by \(s.name). Stop that first."
         }
         if let e = initialize(s) { return e }
         if let e = writePlist(s) { return e }
@@ -229,11 +295,16 @@ public enum OwnServers {
         if r.0 != 0, !r.1.contains("already") { return "launchctl couldn't start it: \(r.1)" }
         LocalDomainsInstaller.launchctl(["kickstart", "\(target)/\(label(s))"])
         let deadline = Date().addingTimeInterval(wait)
+        var other: String?
         while Date() < deadline {
-            if ProjectService.listening(s.port) { return nil }
+            if ProjectService.listening(s.port) {
+                other = otherOnPort(s)
+                if other == nil { return nil }
+            }
             if running()[label(s)] == nil, Date() > deadline.addingTimeInterval(-wait + 3) { break } // it quit
             usleep(250_000)
         }
+        if let other { return "Port \(s.port) is answered by \(other), not by \(s.name)." }
         let tail = (try? String(contentsOfFile: log(s), encoding: .utf8))?.split(separator: "\n").suffix(3).joined(separator: "\n") ?? ""
         return "\(s.type) didn't start on port \(s.port)." + (tail.isEmpty ? "" : "\n" + tail)
     }

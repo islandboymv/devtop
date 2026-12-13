@@ -15,6 +15,10 @@ struct UpgradeDBServerSheet: View {
     @State private var formula = ""
     @State private var report: DBUpgrade.Report?
     @StateObject private var progress = UpgradeProgress()
+    /// Devtop's other servers on the same formula, which `brew upgrade` would move too (the upgrade keeps them on
+    /// their version), and whether `brew services` runs that formula itself.
+    @State private var sharing: [OwnServer] = []
+    @State private var brewService: BrewService?
 
     private var plan: DBUpgrade.Plan? { offers?.first { $0.formula == formula }.map { DBUpgrade.Plan(server: server, target: $0) } }
     private var blocker: String? { DBUpgrade.blocker(server) }
@@ -25,7 +29,10 @@ struct UpgradeDBServerSheet: View {
             VStack(alignment: .leading, spacing: 12) {
                 if let blocker { Notice(symbol: "clock.arrow.circlepath", tone: .warning, title: "Old data still kept", text: blocker) }
                 else if let report { outcome(report) }
-                else { form }
+                else {
+                    form
+                    if let plan, plan.sameFormula, let note = sameFormulaNote { Notice(symbol: "exclamationmark.triangle", tone: .warning, title: "Homebrew upgrades \(plan.target.formula) for everything using it", text: note) }
+                }
                 if let plan, blocker == nil { steps(plan) }
             }
         } footer: {
@@ -49,8 +56,9 @@ struct UpgradeDBServerSheet: View {
     // MARK: Parts
 
     private var form: some View {
-        Form {
-            LabeledContent("Upgrade to") {
+        Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 10) {
+            GridRow {
+                Text("Upgrade to").foregroundStyle(.secondary)
                 if let list = offers, !list.isEmpty {
                     MenuPicker(options: list.map(\.formula), selection: $formula) { f in
                         let o = list.first { $0.formula == f }!
@@ -61,16 +69,35 @@ struct UpgradeDBServerSheet: View {
                 } else { Text(loadFailed ? "Homebrew didn't answer." : "Homebrew has nothing newer than \(server.version).").foregroundStyle(.secondary) }
             }
             if let plan, plan.needsInstall {
-                LabeledContent("First") { Text(plan.command).font(.body.monospaced()).foregroundStyle(.secondary) }
-                    .help(plan.sameFormula ? "Homebrew replaces the program; the version in use now is kept for rolling back" : "Homebrew downloads the program once; this can take a few minutes")
+                GridRow {
+                    Text("First").foregroundStyle(.secondary)
+                    Text(plan.command).font(.callout.monospaced()).foregroundStyle(.secondary)
+                        .help(plan.sameFormula ? "Homebrew replaces the program; a copy of the version in use now is kept in the server's folder for rolling back" : "Homebrew downloads the program once; this can take a few minutes")
+                }
             }
-            LabeledContent("Keeps") { Text(server.engine == "redis" ? "Its data, copied to a new folder" : "Every database, backed up first").foregroundStyle(.secondary) }
-                .help(server.engine == "redis"
-                      ? "The data folder is copied while Redis is stopped; the old folder stays as it is"
-                      : "Backed up with \(server.version) into Devtop's Backups, restored into a new data folder and checked table by table. The old data folder stays as it is")
+            GridRow {
+                Text("Keeps").foregroundStyle(.secondary)
+                Text(server.engine == "redis" ? "Its data, copied to a new folder" : "Every database with its users, backed up first").foregroundStyle(.secondary)
+                    .help(server.engine == "redis"
+                          ? "The data folder is copied while Redis is stopped; the old folder stays as it is"
+                          : "Backed up with \(server.version) into Devtop's Backups, restored into a new data folder with owners and grants, and checked table by table and row by row. The old data folder stays as it is")
+            }
         }
-        .formStyle(.grouped).scrollContentBackground(.hidden).frame(height: plan?.needsInstall == true ? 170 : 130)
+        .font(.callout)
+        .card()
         .disabled(progress.working)
+    }
+
+    /// What `brew upgrade` touches besides this server.
+    private var sameFormulaNote: String? {
+        var parts: [String] = []
+        if !sharing.isEmpty {
+            parts.append("\(sharing.map(\.name).joined(separator: ", ")) \(sharing.count == 1 ? "uses" : "use") it too: \(sharing.count == 1 ? "it's" : "they're") kept on \(sharing.count == 1 ? "its" : "their") version with a copy of the programs, in \(sharing.count == 1 ? "its" : "their") own folder.")
+        }
+        if let b = brewService {
+            parts.append("Homebrew's own \(b.name) service\(b.running ? ", running now," : "") moves to the new version at its next start, on Homebrew's data folder.")
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " ")
     }
 
     /// What will happen, then what is happening: one line per step.
@@ -115,7 +142,7 @@ struct UpgradeDBServerSheet: View {
         case .copy: return "The RDB and AOF files, copied while Redis is stopped"
         case .start: return "Same port, so every .env keeps working"
         case .restore: return "Each backup into the new version, roles first"
-        case .verify: return plan.redis ? "The key count before and after" : "Every database is there with as many tables as before"
+        case .verify: return plan.redis ? "The key count before and after" : "Every database is there with as many tables, and as many rows in each, as before"
         case .switchOver: return "The server's record and LaunchAgent now use the new version. The old data folder is renamed with its version and kept"
         }
     }
@@ -123,7 +150,8 @@ struct UpgradeDBServerSheet: View {
     @ViewBuilder private func outcome(_ r: DBUpgrade.Report) -> some View {
         if r.ok {
             Notice(symbol: "checkmark.circle", tone: .good, title: "\(r.server.type) \(r.server.version) runs on port \(r.server.port)",
-                   text: "The \(server.version) data is kept. Roll back or delete it from the card's More menu.")
+                   text: "The \(server.version) data is kept. Roll back or delete it from the card's More menu."
+                    + (r.keptOthers.isEmpty ? "" : " \(r.keptOthers.joined(separator: ", ")) stayed on \(server.version) with \(r.keptOthers.count == 1 ? "its" : "their") own copy of the programs."))
                 .help(r.server.previous.map { OwnServers.dir(r.server) + "/" + $0.dataFolder } ?? "")
         } else {
             let step = r.failed.flatMap { s in plan.map { $0.title(s) } } ?? "A step"
@@ -135,20 +163,22 @@ struct UpgradeDBServerSheet: View {
         if !r.checks.isEmpty {
             Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 4) {
                 GridRow {
-                    Text(r.server.engine == "redis" ? "" : "Database"); Text("Before"); Text("After")
+                    Text(r.server.engine == "redis" ? "" : "Database"); Text(r.server.engine == "redis" ? "Before" : "Tables"); Text(r.server.engine == "redis" ? "" : "Rows"); Text("After")
                 }.font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                 ForEach(r.checks) { c in
                     GridRow {
                         Text(c.name).lineLimit(1).truncationMode(.middle)
                         Text("\(c.before)").monospacedDigit()
+                        Text(c.rowsBefore.isEmpty ? "" : "\(c.rows)").monospacedDigit()
                         HStack(spacing: 4) {
                             Text(c.after.map(String.init) ?? "–").monospacedDigit()
+                            if let a = c.rowsAfter { Text("· \(a.values.reduce(0, +)) rows").monospacedDigit().foregroundStyle(.secondary) }
                             if c.after != nil { Image(systemName: c.matches ? "checkmark" : "exclamationmark.triangle").foregroundStyle(Color(nsColor: (c.matches ? Tone.good : Tone.warning).color)) }
                         }
                     }.font(.callout)
                 }
             }
-            .help(r.server.engine == "redis" ? "Keys" : "Tables in each database")
+            .help(r.server.engine == "redis" ? "Keys" : "Tables and rows in each database")
             .card()
         }
     }
@@ -157,7 +187,11 @@ struct UpgradeDBServerSheet: View {
 
     private func load() async {
         guard blocker == nil else { return }
-        let o = await Task.detached { OwnServers.offers() }.value
+        let s = server
+        let (o, others, brew) = await Task.detached { () -> ([String: [OwnServers.Offer]]?, [OwnServer], BrewService?) in
+            (OwnServers.offers(), DBUpgrade.sharing(s, among: OwnServers.load()), Brew.installed ? Brew.services()?.first { $0.name == s.formula && $0.status != "none" } : nil)
+        }.value
+        sharing = others; brewService = brew
         loadFailed = o == nil
         offers = DBUpgrade.newer(o ?? [:], than: server)
         let list = offers ?? []
@@ -171,7 +205,10 @@ struct UpgradeDBServerSheet: View {
         let a = NSAlert()
         a.messageText = "Upgrade \(server.name) to \(plan.target.version)?"
         a.informativeText = "It stops while its data moves to the new version" + (users.isEmpty ? "." : ": \(users) lose their connection until it's back.")
+            + (plan.redis ? "" : "\n\nStop anything that writes to it first: changes made after its databases are backed up aren't carried over.")
             + (plan.needsInstall ? "\n\nFirst: \(plan.command)" : "")
+            + (plan.sameFormula ? (sameFormulaNote.map { "\n\n" + $0 } ?? "") : "")
+            + "\n\nDevtop can't quit until it's done."
         a.addButton(withTitle: plan.needsInstall ? "Install and Upgrade" : "Upgrade"); a.addButton(withTitle: "Cancel")
         guard model.ask(a) else { return }
         progress.start()

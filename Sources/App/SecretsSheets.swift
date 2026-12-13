@@ -14,10 +14,13 @@ struct ShareSecretsSheet: View {
     @State private var working = false
     @State private var saved: String?
     @State private var problem: String?
+    @State private var suggestion: String?
     @Environment(\.dismiss) private var dismiss
 
     private var mismatch: Bool { !again.isEmpty && again != passphrase }
-    private var ready: Bool { !chosen.isEmpty && passphrase.count >= 8 && passphrase == again && !working }
+    /// Why the passphrase won't do yet (shown once something is typed).
+    private var weakness: String? { passphrase.isEmpty ? nil : EnvSecrets.passphraseProblem(passphrase) }
+    private var ready: Bool { !chosen.isEmpty && EnvSecrets.passphraseProblem(passphrase) == nil && passphrase == again && !working }
 
     var body: some View {
         SheetFrame(title: "Share Secrets", symbol: "lock.doc",
@@ -56,8 +59,23 @@ struct ShareSecretsSheet: View {
                     Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 10) {
                         GridRow {
                             Text("Passphrase").foregroundStyle(.secondary)
-                            SecureInput("8 characters or more", text: $passphrase).frame(width: 300)
-                                .help("Anyone with the file and this passphrase can read the values. Share it another way than the file, such as in person or a password manager.")
+                            HStack(spacing: 8) {
+                                SecureInput("\(EnvSecrets.minimumPassphrase) characters or more", text: $passphrase).frame(width: 300)
+                                    .help("Anyone with the file and this passphrase can read the values. Share it another way than the file, such as in person or a password manager.")
+                                Button("Suggest") { suggest() }.secondaryAction().controlSize(.small).fixedSize()
+                                    .help("Make up a strong random passphrase and fill it in")
+                            }
+                        }
+                        if let suggestion {
+                            GridRow {
+                                Text("Suggested").foregroundStyle(.secondary)
+                                HStack(spacing: 8) {
+                                    Text(suggestion).font(.callout.monospaced()).textSelection(.enabled)
+                                    Button("Copy") {
+                                        NSPasteboard.general.clearContents(); NSPasteboard.general.setString(suggestion, forType: .string)
+                                    }.secondaryAction().controlSize(.small).fixedSize().help("Copy it, to keep in your password manager and send to your teammate another way than the file")
+                                }
+                            }
                         }
                         GridRow {
                             Text("Again").foregroundStyle(.secondary)
@@ -66,7 +84,14 @@ struct ShareSecretsSheet: View {
                                 if mismatch { Text("Doesn't match").font(.caption).foregroundStyle(Color(nsColor: Tone.critical.color)) }
                             }
                         }
+                        if let weakness {
+                            GridRow {
+                                Color.clear.frame(width: 1, height: 1)
+                                Text(weakness).font(.caption).foregroundStyle(Color(nsColor: Tone.warning.color))
+                            }
+                        }
                     }
+                    .disabled(working)
                 }
                 if let saved {
                     Notice(symbol: "checkmark.circle.fill", tone: .good, title: "Saved \((saved as NSString).lastPathComponent)",
@@ -77,13 +102,14 @@ struct ShareSecretsSheet: View {
                 if let problem { Label(problem, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(Color(nsColor: Tone.critical.color)) }
             }
         } footer: {
-            Button(saved == nil ? "Cancel" : "Done") { dismiss() }.keyboardShortcut(.cancelAction).secondaryAction()
+            Button(saved == nil ? "Cancel" : "Done") { dismiss() }.keyboardShortcut(.cancelAction).secondaryAction().disabled(working)
             Button("Save As…") { chooseAndSave() }.secondaryAction().disabled(!ready)
                 .help("Save the encrypted file somewhere else, to send it")
             Button(working ? "Encrypting…" : "Save") { save(to: nil) }.primaryAction().keyboardShortcut(.defaultAction).disabled(!ready)
                 .help("Save as \(EnvSecrets.teamFile) in the project folder, ready to commit")
         }
         .frame(width: 620)
+        .interactiveDismissDisabled(working)
         .task {
             let r = root
             let list = Demo.on ? Self.demo : await Task.detached { EnvSecrets.shareable(r) }.value
@@ -100,12 +126,18 @@ struct ShareSecretsSheet: View {
 
     private func toggle(_ id: String) { if chosen.contains(id) { chosen.remove(id) } else { chosen.insert(id) } }
 
+    private func suggest() {
+        let s = EnvSecrets.suggestPassphrase()
+        suggestion = s; passphrase = s; again = s
+    }
+
     private func chooseAndSave() {
         let p = NSSavePanel()
-        p.nameFieldStringValue = "env.devtop.enc"
+        p.nameFieldStringValue = EnvSecrets.teamFile
+        p.showsHiddenFiles = true
         p.directoryURL = URL(fileURLWithPath: root)
         p.canCreateDirectories = true
-        guard p.runModal() == .OK, let url = p.url else { return }
+        guard p.runModal() == .OK, let url = p.url else { return } // the panel itself asks before replacing a file
         save(to: url.path)
     }
 
@@ -113,6 +145,13 @@ struct ShareSecretsSheet: View {
         guard ready else { return }
         guard !Demo.on else { problem = "Demo mode: nothing is changed."; return }
         let target = path ?? root + "/" + EnvSecrets.teamFile
+        if path == nil, FileManager.default.fileExists(atPath: target) {
+            let a = NSAlert()
+            a.messageText = "Replace \(EnvSecrets.teamFile)?"
+            a.informativeText = "The project already has one. Its settings are replaced by the \(chosen.count) ticked here, and anyone importing it needs the new passphrase."
+            a.addButton(withTitle: "Replace"); a.addButton(withTitle: "Cancel")
+            guard a.runModal() == .alertFirstButtonReturn else { return }
+        }
         let pick = entries.filter { chosen.contains($0.id) }, pass = passphrase
         working = true; problem = nil; saved = nil
         Task {
@@ -121,7 +160,7 @@ struct ShareSecretsSheet: View {
                 catch { return error.localizedDescription }
             }.value
             working = false
-            if let err { problem = "Couldn't save: \(err)" } else { saved = target; passphrase = ""; again = "" }
+            if let err { problem = "Couldn't save: \(err)" } else { saved = target; passphrase = ""; again = ""; suggestion = nil }
         }
     }
 }
@@ -165,12 +204,14 @@ struct ImportSecretsSheet: View {
                 }
                 if written {
                     Notice(symbol: "checkmark.circle.fill", tone: .good, title: "Written to .env",
-                           text: "The old file is kept as .env.devtop-backup.")
+                           text: "A copy of the old file is kept in Devtop's folder, not in the project.") {
+                        Button("Show Copies") { NSWorkspace.shared.open(URL(fileURLWithPath: EnvSecrets.backupFolder)) }
+                    }
                 }
                 if let problem { Label(problem, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(Color(nsColor: Tone.critical.color)) }
             }
         } footer: {
-            Button(written ? "Done" : "Cancel") { dismiss() }.keyboardShortcut(.cancelAction).secondaryAction()
+            Button(written ? "Done" : "Cancel") { dismiss() }.keyboardShortcut(.cancelAction).secondaryAction().disabled(working)
             if plan == nil {
                 Button(working ? "Opening…" : "Open") { unlock() }.primaryAction().keyboardShortcut(.defaultAction)
                     .disabled(working || file == nil || passphrase.isEmpty)
@@ -181,6 +222,7 @@ struct ImportSecretsSheet: View {
             }
         }
         .frame(width: 620)
+        .interactiveDismissDisabled(working)
     }
 
     private func list(_ plan: [EnvSecrets.Change]) -> some View {

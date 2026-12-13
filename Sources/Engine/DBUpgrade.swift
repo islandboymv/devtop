@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Everything an upgrade does to the outside world, so the whole flow, failures included, can run against a fake.
@@ -7,7 +8,16 @@ public protocol UpgradeRunner: Sendable {
     func install(_ formula: String, upgrade: Bool) -> String?
     /// The folder of the version of a formula installed now (its keg), so the old version can be kept to roll back to.
     func keg(_ formula: String) -> String?
+    /// Copies a keg into the server's own folder, out of Homebrew's reach (`brew cleanup` deletes old kegs); returns
+    /// the copy, to use as the server's `binaries`.
+    func keep(_ keg: String, for s: OwnServer) throws -> String
+    /// Nil if the server's own program runs (`postgres --version`…), else why not.
+    func works(_ s: OwnServer) -> String?
+    /// Every server in Devtop's list.
+    func servers() -> [OwnServer]
     func running(_ s: OwnServer) -> Bool
+    /// What else answers on the server's port (not its own LaunchAgent), or nil if nothing does.
+    func portTaken(_ s: OwnServer) -> String?
     func start(_ s: OwnServer) -> String?
     func stop(_ s: OwnServer) -> String?
     /// Sets up the server's data folder with its own version.
@@ -19,10 +29,13 @@ public protocol UpgradeRunner: Sendable {
 
     func databases(_ s: OwnServer) throws -> [String]
     func tableCount(_ s: OwnServer, _ db: String) throws -> Int
+    /// The rows in each table of a database (exact counts), by table.
+    func rowCounts(_ s: OwnServer, _ db: String) throws -> [String: Int]
     func keyCount(_ s: OwnServer) throws -> Int
     /// A full backup of one database; returns the file.
     func backup(_ s: OwnServer, _ db: String) throws -> String
-    /// Server-wide settings a database backup leaves out (PostgreSQL's roles); returns the file, or nil if none.
+    /// Server-wide settings a database backup leaves out (PostgreSQL's roles, MySQL's users and grants); returns the
+    /// file, or nil if none.
     func backupUsers(_ s: OwnServer) throws -> String?
     func restoreUsers(_ s: OwnServer, from file: String) throws
     /// Makes the database if it isn't there and restores the backup into it.
@@ -39,6 +52,9 @@ public protocol UpgradeRunner: Sendable {
 /// the new ones and checked. Redis: its data folder (RDB/AOF) is copied. The old data folder is kept under its version's
 /// name until it is deleted, so the upgrade can be rolled back. If any step fails, the new server is stopped, its
 /// half-made folder goes to the Trash and the old server is brought back as it was.
+///
+/// The record carries an `upgrading` mark from the first step to the last, so an upgrade cut short (Devtop killed,
+/// the Mac restarted) is put right by `repair` the next time: back on the old data folder.
 public enum DBUpgrade {
     public enum Step: String, Sendable, CaseIterable, Identifiable {
         case install, backup, stop, initialize, copy, start, restore, verify, switchOver
@@ -67,19 +83,33 @@ public enum DBUpgrade {
             case .copy: return "Copy the data folder"
             case .start: return "Start \(type) \(target.version) on port \(server.port)"
             case .restore: return "Restore each database"
-            case .verify: return redis ? "Compare key counts" : "Compare databases and table counts"
+            case .verify: return redis ? "Compare key counts" : "Compare tables and rows"
             case .switchOver: return "Switch the server over to \(target.version)"
             }
         }
     }
 
-    /// One database's tables (or Redis's keys) before and after.
+    /// One database's tables and rows (or Redis's keys) before and after.
     public struct Check: Sendable, Equatable, Identifiable {
         public let name: String, before: Int
         public var after: Int?
+        /// Rows in each table, before and after (empty for Redis).
+        public var rowsBefore: [String: Int] = [:]
+        public var rowsAfter: [String: Int]?
         public var id: String { name }
-        public var matches: Bool { after == before }
-        public init(name: String, before: Int, after: Int? = nil) { self.name = name; self.before = before; self.after = after }
+        public var rows: Int { rowsBefore.values.reduce(0, +) }
+        public var matches: Bool { after == before && (rowsAfter == nil || rowsAfter == rowsBefore) }
+        public init(name: String, before: Int, after: Int? = nil, rowsBefore: [String: Int] = [:], rowsAfter: [String: Int]? = nil) {
+            self.name = name; self.before = before; self.after = after; self.rowsBefore = rowsBefore; self.rowsAfter = rowsAfter
+        }
+        /// The first table whose rows differ, in words.
+        public var rowProblem: String? {
+            guard let after = rowsAfter else { return nil }
+            for t in Set(rowsBefore.keys).union(after.keys).sorted() where rowsBefore[t] != after[t] {
+                return "\(name): \(t) has \(after[t].map(String.init) ?? "no") rows; it had \(rowsBefore[t].map(String.init) ?? "none")."
+            }
+            return nil
+        }
     }
 
     public struct Report: Sendable {
@@ -88,9 +118,11 @@ public enum DBUpgrade {
         public var error: String?
         public var rollbackProblems: [String] = []
         public var checks: [Check] = []
+        /// Other servers of the same formula kept on their version with their own copy of its programs.
+        public var keptOthers: [String] = []
         public var ok: Bool { failed == nil }
-        public init(server: OwnServer, failed: Step? = nil, error: String? = nil, rollbackProblems: [String] = [], checks: [Check] = []) {
-            self.server = server; self.failed = failed; self.error = error; self.rollbackProblems = rollbackProblems; self.checks = checks
+        public init(server: OwnServer, failed: Step? = nil, error: String? = nil, rollbackProblems: [String] = [], checks: [Check] = [], keptOthers: [String] = []) {
+            self.server = server; self.failed = failed; self.error = error; self.rollbackProblems = rollbackProblems; self.checks = checks; self.keptOthers = keptOthers
         }
     }
 
@@ -104,7 +136,13 @@ public enum DBUpgrade {
     public static func blocker(_ s: OwnServer) -> String? {
         if !OwnServers.engines.contains(where: { $0.id == s.engine }) { return "Devtop can't upgrade \(s.engine)." }
         if let p = s.previous { return "The data from \(s.type) \(p.version) is still kept. Roll back or delete it first." }
+        if s.upgrading != nil { return "An earlier upgrade of \(s.name) didn't finish. Open Services again to put it back on its data first." }
         return nil
+    }
+    /// Devtop's other servers that run Homebrew's copy of the same formula, so `brew upgrade` would move them too.
+    /// The upgrade gives each its own copy of the version it runs now first.
+    public static func sharing(_ s: OwnServer, among all: [OwnServer]) -> [OwnServer] {
+        all.filter { $0.id != s.id && $0.formula == s.formula && $0.binaries == nil }
     }
     /// A free name in the server's folder for a data folder of this version: "data-18.1", "data-18.1-2"…
     static func folderName(_ s: OwnServer, version: String, runner: UpgradeRunner) -> String {
@@ -120,11 +158,20 @@ public enum DBUpgrade {
     /// Runs every step in order; `progress` hears each step as it begins, with a detail such as the database.
     public static func run(_ plan: Plan, runner: UpgradeRunner, progress: @Sendable (Step, String?) -> Void = { _, _ in }) -> Report {
         let original = plan.server
+        if let b = blocker(original) { return Report(server: original, failed: plan.steps.first, error: b) }
+        guard OwnServers.beginUpgrade(original.id) else { return Report(server: original, failed: plan.steps.first, error: "\(original.name) is already being upgraded.") }
+        defer { OwnServers.endUpgrade(original.id) }
+
         var old = original
         let wasRunning = runner.running(old)
         var oldStarted = false, oldStopped = false, newStarted = false, pinned = false
+        var keptKeg: String?   // the Homebrew folder the old programs were copied from
         var new: OwnServer?
-        var checks: [Check] = []
+        var checks: [Check] = [], keptOthers: [String] = [], pinnedOthers: [(was: OwnServer, copy: String)] = []
+        var mark = OwnServer.Upgrading(formula: old.formula, version: old.version, name: old.name, binaries: old.binaries,
+                                       dataFolder: old.dataFolder, wasRunning: wasRunning)
+        /// Saves the record, with the mark while the upgrade runs.
+        func record(_ s: OwnServer, marked: Bool) { var r = s; r.upgrading = marked ? mark : nil; runner.save(r) }
 
         func fail(_ step: Step, _ error: String) -> Report {
             var problems: [String] = []
@@ -133,25 +180,49 @@ public enum DBUpgrade {
                 let folder = OwnServers.data(n)
                 if runner.exists(folder) { do { try runner.trash(folder) } catch { problems.append(message(error)) } }
             }
-            // Its LaunchAgent and record as they were (pointing at the old version's folder if Homebrew replaced it).
+            // Homebrew didn't change the program after all: no need to stay on the copy.
+            if let k = keptKeg, runner.keg(original.formula) == k {
+                if pinned, let copy = old.binaries { try? runner.trash(copy); old.binaries = original.binaries; pinned = false }
+                for o in pinnedOthers { _ = runner.writeAgent(o.was); runner.save(o.was); try? runner.trash(o.copy) }
+                keptOthers = []
+            }
+            // Its LaunchAgent and record as they were (pointing at the kept copy if Homebrew replaced the program).
             if new != nil || pinned, let e = runner.writeAgent(old) { problems.append(e) }
-            if pinned { runner.save(old) }
+            record(old, marked: false)
             if wasRunning {
                 if oldStopped || newStarted || !runner.running(old) { if let e = runner.start(old) { problems.append(e) } }
             } else if oldStarted && !oldStopped {
                 if let e = runner.stop(old) { problems.append(e) }
             }
-            return Report(server: old, failed: step, error: error, rollbackProblems: problems, checks: checks)
+            return Report(server: old, failed: step, error: error, rollbackProblems: problems, checks: checks, keptOthers: keptOthers)
         }
 
-        if let b = blocker(original) { return Report(server: original, failed: plan.steps.first, error: b) }
+        // Marked before anything changes, so an upgrade cut short can be put right.
+        record(old, marked: true)
 
-        // Homebrew replaces the program in place: keep using the version installed now, by its own folder.
-        if plan.sameFormula && old.binaries == nil {
-            guard let k = runner.keg(old.formula) else {
-                return Report(server: original, failed: plan.steps.first, error: "Couldn't find the installed \(old.formula) to keep for rolling back.")
+        // Homebrew replaces the program in place (and `brew cleanup` later deletes the old one): keep a copy of the
+        // version installed now in the server's own folder, for this server and any other of Devtop's on the formula.
+        if plan.sameFormula {
+            let others = sharing(old, among: runner.servers())
+            if old.binaries == nil || !others.isEmpty {
+                guard let k = runner.keg(old.formula) else {
+                    return fail(plan.steps.first ?? .install, "Couldn't find the installed \(old.formula) to keep for rolling back.")
+                }
+                keptKeg = k
+                if old.binaries == nil {
+                    do { old.binaries = try runner.keep(k, for: old) } catch { return fail(.install, "Couldn't keep a copy of \(old.formula) \(old.version) to roll back to: " + message(error)) }
+                    pinned = true
+                    mark.binaries = old.binaries
+                    record(old, marked: true)
+                }
+                for o in others {
+                    do {
+                        var p = o; p.binaries = try runner.keep(k, for: o)
+                        if let e = runner.writeAgent(p) { throw DBTools.Failure(e) }
+                        runner.save(p); keptOthers.append(o.name); pinnedOthers.append((o, p.binaries!))
+                    } catch { return fail(.install, "Couldn't keep \(o.name) on its version before upgrading \(old.formula): " + message(error)) }
+                }
             }
-            old.binaries = k; pinned = true
         }
 
         if plan.needsInstall {
@@ -166,15 +237,19 @@ public enum DBUpgrade {
         } else {
             progress(.backup, nil)
             if !wasRunning {
+                // Another server on the port would answer instead, and its databases would be the ones copied.
+                if let who = runner.portTaken(old) {
+                    return fail(.backup, "Port \(old.port) is answered by \(who), not by \(old.name), so its databases can't be backed up. Stop \(who) and try again.")
+                }
                 oldStarted = true
                 if let e = runner.start(old) { return fail(.backup, "It had to be started to back it up: " + e) }
             }
             do {
                 let dbs = try runner.databases(old)
-                for db in dbs { checks.append(Check(name: db, before: try runner.tableCount(old, db))) }
                 users = try runner.backupUsers(old)
                 for (i, db) in dbs.enumerated() {
                     progress(.backup, "\(db) (\(i + 1) of \(dbs.count))")
+                    checks.append(Check(name: db, before: try runner.tableCount(old, db), rowsBefore: try runner.rowCounts(old, db)))
                     backups.append((db, try runner.backup(old, db)))
                 }
             } catch { return fail(.backup, message(error)) }
@@ -189,6 +264,8 @@ public enum DBUpgrade {
         n.dataFolder = folderName(old, version: plan.target.version, runner: runner)
         if old.name == "\(old.type) \(OwnServers.major(old.version, engine: old.engine))" { n.name = "\(old.type) \(OwnServers.major(n.version, engine: n.engine))" }
         new = n
+        mark.newDataFolder = n.dataFolder
+        record(old, marked: true)
 
         if plan.redis {
             progress(.copy, nil)
@@ -199,6 +276,9 @@ public enum DBUpgrade {
         }
 
         progress(.start, nil)
+        if let who = runner.portTaken(n) {
+            return fail(.start, "Port \(n.port) is answered by \(who), so \(n.type) \(n.version) couldn't take it. Stop \(who) and try again.")
+        }
         newStarted = true
         if let e = runner.start(n) { return fail(.start, e) }
 
@@ -226,37 +306,82 @@ public enum DBUpgrade {
                 let now = Set(try runner.databases(n))
                 let missing = checks.map(\.name).filter { !now.contains($0) }
                 if !missing.isEmpty { return fail(.verify, "Missing after the restore: \(missing.joined(separator: ", ")).") }
-                for i in checks.indices { checks[i].after = try runner.tableCount(n, checks[i].name) }
-                if let c = checks.first(where: { !$0.matches }) {
+                for i in checks.indices {
+                    checks[i].after = try runner.tableCount(n, checks[i].name)
+                    checks[i].rowsAfter = try runner.rowCounts(n, checks[i].name)
+                }
+                if let c = checks.first(where: { $0.after != $0.before }) {
                     return fail(.verify, "\(c.name) has \(c.after ?? 0) tables; it had \(c.before).")
                 }
+                if let p = checks.lazy.compactMap(\.rowProblem).first { return fail(.verify, p) }
             }
         } catch { return fail(.verify, message(error)) }
 
         progress(.switchOver, nil)
         if let e = runner.writeAgent(n) { return fail(.switchOver, e) }
-        // Keep the old data under its version's name; if it can't be renamed it stays where it is.
-        var kept = old.dataFolder ?? "data"
-        let name = folderName(old, version: old.version, runner: runner)
-        if !kept.hasPrefix("data-" + old.version) {
-            do { try runner.move(OwnServers.data(old), to: OwnServers.dir(old) + "/" + name); kept = name } catch {}
+        // Keep the old data under its version's name. The record is saved first (still marked), so a stop between
+        // the two can be put right; if the folder can't be renamed it stays where it is.
+        let kept = old.dataFolder ?? "data"
+        let rename = !kept.hasPrefix("data-" + old.version)
+        let name = rename ? folderName(old, version: old.version, runner: runner) : kept
+        n.previous = .init(formula: old.formula, version: old.version, name: old.name, binaries: old.binaries, dataFolder: name)
+        record(n, marked: true)
+        if rename {
+            do { try runner.move(OwnServers.data(old), to: OwnServers.dir(old) + "/" + name) } catch { n.previous?.dataFolder = kept }
         }
-        n.previous = .init(formula: old.formula, version: old.version, name: old.name, binaries: old.binaries, dataFolder: kept)
-        runner.save(n)
+        record(n, marked: false)
         if !wasRunning { _ = runner.stop(n) } // left as it was: stopped
-        return Report(server: n, checks: checks)
+        return Report(server: n, checks: checks, keptOthers: keptOthers)
+    }
+
+    // MARK: An upgrade cut short
+
+    /// Puts right a server whose upgrade didn't finish (Devtop was killed or the Mac restarted in the middle): before
+    /// the switch it goes back on its old data folder and version (the half-made new folder goes to the Trash);
+    /// after the switch only the kept folder's name is checked. Nothing is done while an upgrade of it runs.
+    /// Returns the record as it is now and what was done, if anything.
+    public static func repair(_ s: OwnServer, runner: UpgradeRunner) -> (server: OwnServer, note: String?) {
+        guard let u = s.upgrading, !OwnServers.isUpgrading(s.id) else { return (s, nil) }
+        var t = s
+        t.upgrading = nil
+        if t.version == u.version && t.formula == u.formula {
+            // Not switched over: the record is still the old version. The LaunchAgent may run the new one.
+            t.binaries = u.binaries; t.dataFolder = u.dataFolder; t.name = u.name
+            if runner.running(t) { _ = runner.stop(t) }
+            var problems: [String] = []
+            if let e = runner.writeAgent(t) { problems.append(e) }
+            if let nf = u.newDataFolder, nf != (u.dataFolder ?? "data") {
+                let folder = OwnServers.dir(t) + "/" + nf
+                if runner.exists(folder) { try? runner.trash(folder) }
+            }
+            runner.save(t)
+            if u.wasRunning, let e = runner.start(t) { problems.append(e) }
+            return (t, "The upgrade of \(s.name) didn't finish, so it's back on \(u.version) and its data as before." + (problems.isEmpty ? "" : " " + problems.joined(separator: " ")))
+        }
+        // Switched over: the old data folder may not have been renamed yet.
+        if var p = t.previous, !runner.exists(OwnServers.dir(t) + "/" + p.dataFolder) {
+            let before = u.dataFolder ?? "data"
+            if runner.exists(OwnServers.dir(t) + "/" + before) { p.dataFolder = before; t.previous = p }
+        }
+        runner.save(t)
+        return (t, nil)
     }
 
     // MARK: Afterwards
 
     /// Back to the version before the upgrade, on its own data folder. The newer data folder moves to the Trash.
     /// Started again only if it was running. If the old version won't start, the newer one is brought back.
+    /// Refused if the old version's programs no longer run (removed by Homebrew, or a library they need is gone).
     public static func rollBack(_ s: OwnServer, runner: UpgradeRunner) -> (server: OwnServer, error: String?) {
         guard let p = s.previous else { return (s, "There is nothing to roll back to.") }
         var old = s
         old.formula = p.formula; old.version = p.version; old.name = p.name; old.binaries = p.binaries
         old.dataFolder = p.dataFolder; old.previous = nil
         guard runner.exists(OwnServers.data(old)) else { return (s, "The data from \(s.type) \(p.version) is gone: \(OwnServers.data(old))") }
+        if let e = runner.works(old) {
+            return (s, "\(s.type) \(p.version)'s programs don't run any more (\(e)), so it can't be rolled back. \(s.type) \(s.version) and its data are untouched."
+                + (p.binaries == nil ? " Installing \(p.formula) again with Homebrew would bring them back." : ""))
+        }
         let wasRunning = runner.running(s)
         if wasRunning, let e = runner.stop(s) { return (s, e) }
         if wasRunning {
@@ -276,7 +401,8 @@ public enum DBUpgrade {
         return (old, note)
     }
 
-    /// Moves the data kept from before the upgrade to the Trash; rolling back is then no longer possible.
+    /// Moves the data kept from before the upgrade to the Trash, with the copy of its programs Devtop kept;
+    /// rolling back is then no longer possible.
     public static func deleteOldData(_ s: OwnServer, runner: UpgradeRunner) -> (server: OwnServer, error: String?) {
         guard let p = s.previous else { return (s, nil) }
         let path = OwnServers.dir(s) + "/" + p.dataFolder
@@ -284,6 +410,7 @@ public enum DBUpgrade {
         if runner.exists(path) {
             do { try runner.trash(path) } catch { return (s, message(error)) }
         }
+        if let b = p.binaries, b.hasPrefix(OwnServers.dir(s) + "/"), b != s.binaries, runner.exists(b) { try? runner.trash(b) }
         var t = s; t.previous = nil
         runner.save(t)
         return (t, nil)
@@ -294,7 +421,12 @@ public enum DBUpgrade {
 
 /// Runs the upgrade with Homebrew, launchd and each engine's own tools.
 public struct LiveUpgradeRunner: UpgradeRunner {
-    public init() {}
+    /// Where this upgrade's backups go when a database's name doesn't suit Devtop's Backups folder, and its users.
+    let folder: String
+    public init() {
+        let stamp = ISO8601DateFormatter.string(from: Date(), timeZone: .current, formatOptions: [.withFullDate, .withTime]).replacingOccurrences(of: ":", with: "-")
+        folder = DBTools.folder + "/upgrades/" + stamp + "-" + UUID().uuidString.prefix(4)
+    }
 
     static func db(_ s: OwnServer) -> DBServer {
         var d = DBServer(id: "devtop:" + s.id, name: s.name, type: s.type, version: s.version, port: s.port, running: true, managed: true, binaries: OwnServers.binaries(s))
@@ -303,7 +435,7 @@ public struct LiveUpgradeRunner: UpgradeRunner {
     }
 
     public func install(_ formula: String, upgrade: Bool) -> String? {
-        // No clean-up, so the old version's folder stays for the server until the upgrade is done and for rolling back.
+        // No clean-up, so the old version's folder stays for the server until the upgrade is done.
         guard let r = Brew.run([upgrade ? "upgrade" : "install", formula], timeout: 1800, env: ["HOMEBREW_NO_INSTALL_CLEANUP": "1"]) else { return "Homebrew couldn't be run." }
         return r.status == 0 ? nil : Brew.failure(r.errors, r.output)
     }
@@ -311,21 +443,71 @@ public struct LiveUpgradeRunner: UpgradeRunner {
         let path = URL(fileURLWithPath: Brew.prefix + "/opt/" + formula).resolvingSymlinksInPath().path
         return path.contains("/Cellar/") && FileManager.default.fileExists(atPath: path + "/bin") ? path : nil
     }
+    /// The whole Cellar/<formula>/<version> folder, copied as it is (links included) to engine-<version> in the
+    /// server's folder. Its programs still load the libraries they need (OpenSSL, ICU…) through Homebrew's opt links;
+    /// `works` checks they still run before a roll back relies on them.
+    public func keep(_ keg: String, for s: OwnServer) throws -> String {
+        let fm = FileManager.default
+        let dest = OwnServers.dir(s) + "/engine-" + (keg as NSString).lastPathComponent
+        if fm.fileExists(atPath: dest + "/bin") { return dest } // kept before
+        try fm.createDirectory(atPath: OwnServers.dir(s), withIntermediateDirectories: true)
+        let partial = dest + ".partial"
+        try? fm.removeItem(atPath: partial)
+        do { try fm.copyItem(atPath: keg, toPath: partial); try fm.moveItem(atPath: partial, toPath: dest) }
+        catch { try? fm.removeItem(atPath: partial); throw error }
+        return dest
+    }
+    public func works(_ s: OwnServer) -> String? {
+        let bin = OwnServers.binaries(s) + "/bin/"
+        let exe: String
+        switch s.engine {
+        case "postgresql": exe = "postgres"
+        case "mariadb": exe = FileManager.default.isExecutableFile(atPath: bin + "mariadbd") ? "mariadbd" : "mysqld"
+        case "mysql": exe = "mysqld"
+        case "redis": exe = "redis-server"
+        default: return "Devtop can't run \(s.engine)."
+        }
+        guard FileManager.default.isExecutableFile(atPath: bin + exe) else { return "\(bin + exe) is missing" }
+        let r = OwnServers.run(bin + exe, ["--version"], timeout: 20)
+        guard r.0 == 0 else {
+            let said = r.1.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty }
+            return said ?? "\(exe) --version stopped with code \(r.0)"
+        }
+        return nil
+    }
+    public func servers() -> [OwnServer] { OwnServers.load() }
     public func running(_ s: OwnServer) -> Bool { OwnServers.running()[OwnServers.label(s)] != nil }
-    public func start(_ s: OwnServer) -> String? { OwnServers.start(s, wait: 90) }
+    public func portTaken(_ s: OwnServer) -> String? { OwnServers.otherOnPort(s) }
+    public func start(_ s: OwnServer) -> String? { OwnServers.start(s, wait: 90, upgrade: true) }
     public func stop(_ s: OwnServer) -> String? { OwnServers.stop(s, wait: 90) }
-    public func initialize(_ s: OwnServer) -> String? { OwnServers.initialize(s) }
+    public func initialize(_ s: OwnServer) -> String? { OwnServers.initialize(s, fresh: true) }
     public func writeAgent(_ s: OwnServer) -> String? { OwnServers.writePlist(s) }
     public func save(_ s: OwnServer) { OwnServers.save(OwnServers.load().map { $0.id == s.id ? s : $0 }) }
+
+    // MARK: Connecting, whatever the database's name
+
+    /// psql/pg_dump arguments for a database by any name: as a connection string, so a name with "=" or a space
+    /// isn't read as options.
+    static func pg(_ s: OwnServer, _ db: String) -> [String] {
+        ["-h", "127.0.0.1", "-p", "\(s.port)", "-U", "postgres", "-w", "-d", "dbname='" + db.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'") + "'"]
+    }
+    static func my(_ s: OwnServer) -> [String] { ["-h", "127.0.0.1", "-P", "\(s.port)", "-u", "root"] }
+    /// A MySQL string literal.
+    static func myString(_ v: String) -> String { "'" + v.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'") + "'" }
+    /// A MySQL identifier, `quoted` with backticks doubled.
+    static func myName(_ v: String) -> String { "`" + v.replacingOccurrences(of: "`", with: "``") + "`" }
+    /// A PostgreSQL identifier, "quoted" with quotes doubled.
+    static func pgName(_ v: String) -> String { "\"" + v.replacingOccurrences(of: "\"", with: "\"\"") + "\"" }
 
     public func databases(_ s: OwnServer) throws -> [String] {
         let bin = OwnServers.binaries(s) + "/bin/"
         switch s.engine {
         case "postgresql":
-            return try Self.query(bin + "psql", ["-h", "127.0.0.1", "-p", "\(s.port)", "-U", "postgres", "-d", "postgres", "-w", "-Atq", "-c",
-                                                 "SELECT datname FROM pg_database WHERE NOT datistemplate ORDER BY 1"]).lines
+            // Templates people made are databases too; template0 and template1 come with every server.
+            return try Self.query(bin + "psql", Self.pg(s, "postgres") + ["-Atq", "-c",
+                "SELECT datname FROM pg_database WHERE datallowconn AND datname NOT IN ('template0', 'template1') ORDER BY 1"]).lines
         case "mysql", "mariadb":
-            return try Self.query(bin + "mysql", ["-h", "127.0.0.1", "-P", "\(s.port)", "-u", "root", "-N", "-B", "-e", "SHOW DATABASES"]).lines
+            return try Self.query(bin + "mysql", Self.my(s) + ["-N", "-B", "-e", "SHOW DATABASES"]).lines
                 .filter { !["mysql", "sys", "performance_schema", "information_schema"].contains($0) }
         default: throw DBTools.Failure("\(s.type) has no databases to list.")
         }
@@ -335,14 +517,42 @@ public struct LiveUpgradeRunner: UpgradeRunner {
         let out: String
         switch s.engine {
         case "postgresql":
-            out = try Self.query(bin + "psql", ["-h", "127.0.0.1", "-p", "\(s.port)", "-U", "postgres", "-d", db, "-w", "-Atq", "-c",
+            out = try Self.query(bin + "psql", Self.pg(s, db) + ["-Atq", "-c",
                 "SELECT count(*) FROM information_schema.tables WHERE table_type = 'BASE TABLE' AND table_schema NOT IN ('pg_catalog', 'information_schema')"])
         default:
-            out = try Self.query(bin + "mysql", ["-h", "127.0.0.1", "-P", "\(s.port)", "-u", "root", "-N", "-B", "-e",
-                "SELECT count(*) FROM information_schema.tables WHERE table_type = 'BASE TABLE' AND table_schema = '\(db.replacingOccurrences(of: "'", with: "''"))'"])
+            out = try Self.query(bin + "mysql", Self.my(s) + ["-N", "-B", "-e",
+                "SELECT count(*) FROM information_schema.tables WHERE table_type = 'BASE TABLE' AND table_schema = \(Self.myString(db))"])
         }
         guard let n = Int(out.trimmingCharacters(in: .whitespacesAndNewlines)) else { throw DBTools.Failure("Couldn't count the tables in \(db).") }
         return n
+    }
+    public func rowCounts(_ s: OwnServer, _ db: String) throws -> [String: Int] {
+        let bin = OwnServers.binaries(s) + "/bin/"
+        var out: [String: Int] = [:]
+        switch s.engine {
+        case "postgresql":
+            // Every table counted in one query; fields and rows split by control characters no name holds.
+            let sql = """
+            SELECT format('%I.%I', table_schema, table_name), (xpath('/row/c/text()', query_to_xml(format('SELECT count(*) AS c FROM %I.%I', table_schema, table_name), false, true, '')))[1]::text \
+            FROM information_schema.tables WHERE table_type = 'BASE TABLE' AND table_schema NOT IN ('pg_catalog', 'information_schema')
+            """
+            let text = try Self.query(bin + "psql", Self.pg(s, db) + ["-Atq", "-F", "\u{1F}", "-R", "\u{1E}", "-c", sql], timeout: 600)
+            for row in text.split(separator: "\u{1E}") {
+                let f = row.split(separator: "\u{1F}", omittingEmptySubsequences: false)
+                if f.count == 2, let n = Int(f[1].trimmingCharacters(in: .whitespacesAndNewlines)) { out[String(f[0]).trimmingCharacters(in: .newlines)] = n }
+            }
+        default:
+            let tables = try Self.query(bin + "mysql", Self.my(s) + ["-N", "-B", "-e",
+                "SELECT table_name FROM information_schema.tables WHERE table_type = 'BASE TABLE' AND table_schema = \(Self.myString(db))"]).lines
+            for chunk in stride(from: 0, to: tables.count, by: 100).map({ Array(tables[$0..<min($0 + 100, tables.count)]) }) {
+                let sql = chunk.map { "SELECT \(Self.myString($0)), COUNT(*) FROM \(Self.myName(db)).\(Self.myName($0))" }.joined(separator: " UNION ALL ")
+                for l in try Self.query(bin + "mysql", Self.my(s) + ["-N", "-B", "-e", sql], timeout: 600).lines {
+                    let f = l.split(separator: "\t", omittingEmptySubsequences: false)
+                    if f.count == 2, let n = Int(f[1]) { out[String(f[0])] = n }
+                }
+            }
+        }
+        return out
     }
     public func keyCount(_ s: OwnServer) throws -> Int {
         let out = try Self.query(OwnServers.binaries(s) + "/bin/redis-cli", ["-h", "127.0.0.1", "-p", "\(s.port)", "INFO", "keyspace"])
@@ -355,28 +565,99 @@ public struct LiveUpgradeRunner: UpgradeRunner {
             return sum + (Int(l[r.upperBound...].prefix { $0.isNumber }) ?? 0)
         }
     }
-    public func backup(_ s: OwnServer, _ db: String) throws -> String {
-        try DBTools.backup(Self.db(s), db, note: "before-upgrade").path
+
+    /// Where a database's backup goes: Devtop's Backups folder (where its snapshots are listed) when the name suits a
+    /// file name, else this upgrade's own folder under a safe name.
+    func backupFile(_ s: OwnServer, _ db: String) throws -> String {
+        let fm = FileManager.default
+        let stamp = ISO8601DateFormatter.string(from: Date(), timeZone: .current, formatOptions: [.withFullDate, .withTime, .withColonSeparatorInTime])
+            .replacingOccurrences(of: ":", with: "-")
+        let ext = s.engine == "postgresql" ? "dump" : "sql"
+        let d: String, name: String
+        if DBTools.validName(db) { d = DBTools.dir(Self.db(s), db); name = "\(db)-\(stamp)-before-upgrade.\(ext)" }
+        else {
+            let hash = SHA256.hash(data: Data(db.utf8)).prefix(4).map { String(format: "%02x", $0) }.joined()
+            d = folder; name = String(db.map { $0.isASCII && ($0.isLetter || $0.isNumber) ? $0 : "_" }.prefix(40)) + "-" + hash + "." + ext
+        }
+        try fm.createDirectory(atPath: d, withIntermediateDirectories: true)
+        return d + "/" + name
     }
+    /// pg_dump with --create (the database's owner, encoding and template flag come along) or mysqldump with
+    /// --databases (its character set), routines, triggers and events.
+    public func backup(_ s: OwnServer, _ db: String) throws -> String {
+        let file = try backupFile(s, db), bin = OwnServers.binaries(s) + "/bin/"
+        let r: (ok: Bool, err: String)
+        switch s.engine {
+        case "postgresql": r = DBTools.exec(bin + "pg_dump", Self.pg(s, db) + ["-Fc", "--create", "-f", file], timeout: 1800)
+        case "mysql", "mariadb":
+            let tool = FileManager.default.isExecutableFile(atPath: bin + "mysqldump") ? "mysqldump" : "mariadb-dump"
+            r = DBTools.exec(bin + tool, Self.my(s) + ["--single-transaction", "--routines", "--triggers", "--events", "--result-file=" + file, "--databases", db], timeout: 1800)
+        default: throw DBTools.Failure("Backups aren't available for \(s.type).")
+        }
+        guard r.ok else { try? FileManager.default.removeItem(atPath: file); throw DBTools.Failure("\(db): " + r.err) }
+        return file
+    }
+    /// PostgreSQL's roles (pg_dumpall --globals-only); MySQL's and MariaDB's users with their grants (SHOW CREATE USER
+    /// and SHOW GRANTS for each one but root and the server's own accounts).
     public func backupUsers(_ s: OwnServer) throws -> String? {
-        guard s.engine == "postgresql" else { return nil } // MySQL and MariaDB here have only root, which every new server has
-        let d = DBTools.folder + "/upgrades/\(s.id)-\(Int(Date().timeIntervalSince1970))"
-        try FileManager.default.createDirectory(atPath: d, withIntermediateDirectories: true)
-        let file = d + "/roles.sql"
-        let r = DBTools.exec(OwnServers.binaries(s) + "/bin/pg_dumpall", ["-h", "127.0.0.1", "-p", "\(s.port)", "-U", "postgres", "-w", "--globals-only", "--no-tablespaces", "-f", file], timeout: 120)
-        guard r.ok else { throw DBTools.Failure(r.err) }
+        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        let bin = OwnServers.binaries(s) + "/bin/"
+        if s.engine == "postgresql" {
+            let file = folder + "/roles.sql"
+            let r = DBTools.exec(bin + "pg_dumpall", ["-h", "127.0.0.1", "-p", "\(s.port)", "-U", "postgres", "-w", "--globals-only", "--no-tablespaces", "-f", file], timeout: 120)
+            guard r.ok else { throw DBTools.Failure(r.err) }
+            return file
+        }
+        guard s.engine == "mysql" || s.engine == "mariadb" else { return nil }
+        let system: Set<String> = ["root", "mysql.sys", "mysql.session", "mysql.infoschema", "mariadb.sys", "PUBLIC", ""]
+        let accounts = try Self.query(bin + "mysql", Self.my(s) + ["-N", "-B", "-r", "-e", "SELECT user, host FROM mysql.user"]).lines.compactMap { l -> (String, String)? in
+            let f = l.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
+            return f.count == 2 && !system.contains(f[0]) ? (f[0], f[1]) : nil
+        }
+        guard !accounts.isEmpty else { return nil }
+        var creates: [String] = [], grants: [String] = []
+        for (u, h) in accounts {
+            let who = Self.myString(u) + "@" + Self.myString(h)
+            // MySQL can show a password hash as hex, so it survives being written to a file; MariaDB's are text already.
+            let hex = s.engine == "mysql" ? "SET SESSION print_identified_with_as_hex = ON; " : ""
+            let out = try Self.query(bin + "mysql", Self.my(s) + ["-N", "-B", "-r", "-e", hex + "SHOW CREATE USER \(who); SHOW GRANTS FOR \(who)"]).lines
+            guard let first = out.first else { continue }
+            creates.append(first.replacingOccurrences(of: "CREATE USER ", with: "CREATE USER IF NOT EXISTS ", options: .anchored) + ";")
+            grants += out.dropFirst().map { $0 + ";" }
+        }
+        let file = folder + "/users.sql"
+        try (creates + grants + ["FLUSH PRIVILEGES;"]).joined(separator: "\n").write(toFile: file, atomically: true, encoding: .utf8)
+        chmod(file, 0o600)
         return file
     }
     public func restoreUsers(_ s: OwnServer, from file: String) throws {
-        // Without stopping at errors: "role postgres already exists" is expected.
-        let r = DBTools.exec(OwnServers.binaries(s) + "/bin/psql", DBTools.pg(Self.db(s), "postgres") + ["-q", "-f", file], timeout: 120)
-        guard r.ok else { throw DBTools.Failure(r.err) }
+        let bin = OwnServers.binaries(s) + "/bin/"
+        if s.engine == "postgresql" {
+            // Without stopping at errors: "role postgres already exists" is expected.
+            let r = DBTools.exec(bin + "psql", Self.pg(s, "postgres") + ["-q", "-f", file], timeout: 120)
+            guard r.ok else { throw DBTools.Failure(r.err) }
+            return
+        }
+        let r = DBTools.exec(bin + "mysql", Self.my(s), stdin: file, timeout: 120)
+        guard r.ok else { throw DBTools.Failure("Users and grants: " + r.err) }
     }
+    /// With owners as they were (the roles are restored first). PostgreSQL: the backup creates its database (with its
+    /// owner, encoding and template flag), except `postgres`, which every new server has.
     public func restore(_ s: OwnServer, _ db: String, from file: String) throws {
-        let d = Self.db(s)
-        if try !databases(s).contains(db), let e = DBTools.create(d, db) { throw DBTools.Failure(e) }
-        guard let b = DBTools.describe(file, db) else { throw DBTools.Failure("The backup of \(db) is gone: \(file)") }
-        try DBTools.restore(d, db, from: b, safetyCopy: false)
+        guard FileManager.default.fileExists(atPath: file) else { throw DBTools.Failure("The backup of \(db) is gone: \(file)") }
+        let bin = OwnServers.binaries(s) + "/bin/"
+        let r: (ok: Bool, err: String)
+        switch s.engine {
+        case "postgresql":
+            if db == "postgres" {
+                r = DBTools.exec(bin + "pg_restore", Self.pg(s, db) + ["--clean", "--if-exists", "--exit-on-error", "--single-transaction", file], timeout: 1800)
+            } else {
+                r = DBTools.exec(bin + "pg_restore", Self.pg(s, "postgres") + ["--create", "--exit-on-error", file], timeout: 1800)
+            }
+        case "mysql", "mariadb": r = DBTools.exec(bin + "mysql", Self.my(s), stdin: file, timeout: 1800)
+        default: throw DBTools.Failure("Restoring isn't available for \(s.type).")
+        }
+        guard r.ok else { throw DBTools.Failure("\(db): " + r.err) }
     }
 
     public func exists(_ path: String) -> Bool { FileManager.default.fileExists(atPath: path) }
