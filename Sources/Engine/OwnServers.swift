@@ -14,7 +14,19 @@ public struct OwnServer: Codable, Sendable, Identifiable, Hashable {
     public var port: UInt16
     public var atLogin: Bool
     public var created: Date
-    public var binaries: String?   // a folder with bin/ to use instead of Homebrew's (tests)
+    public var binaries: String?   // a folder with bin/ to use instead of Homebrew's (tests, or a version kept after an upgrade)
+    public var dataFolder: String? // the data folder's name in the server's folder; nil is "data"
+    public var previous: Previous? // the version it ran before an upgrade, kept until its data is deleted
+    /// What an upgrade replaced: enough to put the server back as it was, on the old data folder.
+    public struct Previous: Codable, Sendable, Hashable {
+        public var formula: String, version: String, name: String
+        public var binaries: String?
+        public var dataFolder: String
+        public var upgraded: Date
+        public init(formula: String, version: String, name: String, binaries: String?, dataFolder: String, upgraded: Date = Date()) {
+            self.formula = formula; self.version = version; self.name = name; self.binaries = binaries; self.dataFolder = dataFolder; self.upgraded = upgraded
+        }
+    }
     public init(engine: String, formula: String, version: String, name: String, port: UInt16, atLogin: Bool = false, created: Date = Date(), binaries: String? = nil) {
         self.id = "\(engine)-\(OwnServers.major(version, engine: engine))-\(port)"
         self.engine = engine; self.formula = formula; self.version = version; self.name = name; self.port = port
@@ -40,7 +52,7 @@ public enum OwnServers {
     public static var folder: String { Paths.support + "/Databases" }
     static var listFile: String { folder + "/servers.json" }
     public static func dir(_ s: OwnServer) -> String { folder + "/" + s.id }
-    public static func data(_ s: OwnServer) -> String { dir(s) + "/data" }
+    public static func data(_ s: OwnServer) -> String { dir(s) + "/" + (s.dataFolder ?? "data") }
     public static func log(_ s: OwnServer) -> String { dir(s) + "/server.log" }
     public static func label(_ s: OwnServer) -> String { "io.github.islandboymv.devtop.db." + s.id }
     /// Kept in the server's folder, or in ~/Library/LaunchAgents while it starts at login.

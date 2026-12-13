@@ -186,9 +186,10 @@ public enum DBTools {
         guard let a = try? FileManager.default.attributesOfItem(atPath: path) else { return nil }
         return Backup(path: path, database: db, date: a[.modificationDate] as? Date ?? Date(), bytes: (a[.size] as? NSNumber)?.uint64Value ?? 0)
     }
-    /// Replaces the database's contents with a backup. A copy of what is there now is taken first, so a restore can be undone.
-    public static func restore(_ s: DBServer, _ db: String, from b: Backup) throws {
-        _ = try? backup(s, db, note: "before-restore")
+    /// Replaces the database's contents with a backup. A copy of what is there now is taken first, so a restore can be undone
+    /// (`safetyCopy` false skips it, for a database that was just made empty).
+    public static func restore(_ s: DBServer, _ db: String, from b: Backup, safetyCopy: Bool = true) throws {
+        if safetyCopy { _ = try? backup(s, db, note: "before-restore") }
         let r: (ok: Bool, err: String)
         switch s.engine {
         case "postgresql": r = exec(s.binaries + "/bin/pg_restore", pg(s, db) + ["--clean", "--if-exists", "--no-owner", "--single-transaction", b.path], timeout: 1800)
