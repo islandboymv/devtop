@@ -15,6 +15,7 @@ public enum LogErrors {
         #"\b[A-Z][A-Za-z]*(Error|Exception)\b[:\s]"#,
         #"Traceback \(most recent call last\)"#,
         #"^panic: "#,
+        #"^Error: "#,                       // Node's thrown errors: "Error: listen EADDRINUSE…"
         #"PHP (Fatal|Parse) error"#,
         #"Unhandled(Promise)?Rejection"#,
         #"\bUncaught\b"#,

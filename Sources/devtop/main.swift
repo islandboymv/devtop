@@ -105,7 +105,11 @@ case "mcp":
     // Devtop.app/Contents/Helpers/devtop: the version is in Contents/Info.plist.
     let plist = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Info.plist")
     let version = (NSDictionary(contentsOf: plist)?["CFBundleShortVersionString"] as? String) ?? "dev"
-    MCPServer(version: version, instructions: DevtopTools.instructions, tools: DevtopTools.all()).run()
+    // For trying the server against made-up projects: their own data and log folders.
+    if let d = ProcessInfo.processInfo.environment["DEVTOP_DATA_DIR"] { Paths.support = d; StackFile.path = d + "/stacks.json" }
+    if let d = ProcessInfo.processInfo.environment["DEVTOP_LOG_DIR"] { Paths.logs = d; StackRunner.logs = d }
+    let env = DevtopTools.Env()
+    MCPServer(version: version, instructions: DevtopTools.instructions, tools: DevtopTools.all(env), resources: DevtopTools.resources(env)).run()
 case "help", "--help", "-h": print(usage)
 default: fail(usage, 2)
 }

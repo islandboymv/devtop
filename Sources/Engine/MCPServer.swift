@@ -7,11 +7,50 @@ public struct MCPTool: Sendable {
     public let schema: [String: any Sendable]
     /// Changes something (starts, stops, writes). Apps show these as actions that need the person's approval.
     public let changes: Bool
-    public let run: @Sendable ([String: Any]) throws -> String
+    public let run: @Sendable ([String: Any], MCPCall) throws -> String
     public init(_ name: String, _ description: String, changes: Bool = false, properties: [String: [String: any Sendable]] = [:],
                 required: [String] = [], run: @escaping @Sendable ([String: Any]) throws -> String) {
+        self.init(name, description, changes: changes, properties: properties, required: required) { a, _ in try run(a) }
+    }
+    /// A tool that may take a while and should stop when the app cancels the call.
+    public init(_ name: String, _ description: String, changes: Bool = false, properties: [String: [String: any Sendable]] = [:],
+                required: [String] = [], run: @escaping @Sendable ([String: Any], MCPCall) throws -> String) {
         self.name = name; self.description = description; self.changes = changes; self.run = run
         schema = ["type": "object", "properties": properties, "required": required]
+    }
+}
+
+/// One tools/call in progress: the app can cancel it with notifications/cancelled.
+public final class MCPCall: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false
+    private var onCancel: [@Sendable () -> Void] = []
+    public init() {}
+    public var isCancelled: Bool { lock.lock(); defer { lock.unlock() }; return cancelled }
+    public func cancel() {
+        lock.lock(); let run = cancelled ? [] : onCancel; cancelled = true; onCancel = []; lock.unlock()
+        run.forEach { $0() }
+    }
+    /// Runs `f` when the call is cancelled (at once if it already is).
+    public func whenCancelled(_ f: @escaping @Sendable () -> Void) {
+        lock.lock(); let now = cancelled; if !now { onCancel.append(f) }; lock.unlock()
+        if now { f() }
+    }
+}
+
+/// Readable things the server offers (resources/list, resources/read) and tells subscribers about when they change.
+public struct MCPResources: Sendable {
+    public struct Item: Sendable { public let uri, name, title, description: String
+        public init(uri: String, name: String, title: String, description: String) { self.uri = uri; self.name = name; self.title = title; self.description = description }
+    }
+    public var list: @Sendable () -> [Item]
+    /// The text of a resource, or nil when there is no such resource.
+    public var read: @Sendable (String) -> String?
+    /// Starts watching; `changed` is called with a resource's URI whenever it changes.
+    public var watch: @Sendable (_ changed: @escaping @Sendable (String) -> Void) -> Void
+    public init(list: @escaping @Sendable () -> [Item], read: @escaping @Sendable (String) -> String?,
+                watch: @escaping @Sendable (_ changed: @escaping @Sendable (String) -> Void) -> Void) {
+        self.list = list; self.read = read; self.watch = watch
     }
 }
 
@@ -24,25 +63,76 @@ public struct ToolFailure: Error, LocalizedError {
 
 /// The Model Context Protocol over stdin and stdout: one JSON-RPC message per line. This is how coding agents and
 /// assistant apps (Cursor, Codex, Gemini CLI and others) call Devtop's tools.
+///
+/// Tool calls run off the reading loop, so a long one (wait_for_problem, start_project) never holds up the next
+/// request; every message out goes through one lock, so lines never interleave.
 public struct MCPServer: Sendable {
     public static let versions = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
     public let name: String, version: String, instructions: String
     public let tools: [MCPTool]
-    public init(name: String = "devtop", version: String, instructions: String, tools: [MCPTool]) {
-        self.name = name; self.version = version; self.instructions = instructions; self.tools = tools
+    public let resources: MCPResources?
+    private let state = State()
+    public init(name: String = "devtop", version: String, instructions: String, tools: [MCPTool], resources: MCPResources? = nil) {
+        self.name = name; self.version = version; self.instructions = instructions; self.tools = tools; self.resources = resources
+    }
+
+    final class State: @unchecked Sendable {
+        let lock = NSLock()
+        var inFlight: [String: MCPCall] = [:]
+        var subscribed = Set<String>()
+        var watching = false
+        let group = DispatchGroup()
+        let writeLock = NSLock()
+        var out: @Sendable (String) -> Void = { line in FileHandle.standardOutput.write(Data((line + "\n").utf8)) }
+    }
+
+    /// Where messages go: stdout unless a test catches them. Each call is one whole line.
+    public func output(_ f: @escaping @Sendable (String) -> Void) { state.lock.lock(); state.out = f; state.lock.unlock() }
+    func send(_ line: String) {
+        state.lock.lock(); let out = state.out; state.lock.unlock()
+        state.writeLock.lock(); out(line); state.writeLock.unlock()
     }
 
     /// Reads requests until stdin closes.
     public func run() {
         setvbuf(stdout, nil, _IOLBF, 0)
-        while let line = readLine(strippingNewline: true) {
-            guard let reply = handle(line) else { continue }
-            FileHandle.standardOutput.write(Data((reply + "\n").utf8))
+        while let line = readLine(strippingNewline: true) { receive(line) }
+        // The app has gone: stop waiting, and let calls that are finishing write their answers.
+        state.lock.lock(); let calls = state.inFlight.values; state.lock.unlock()
+        calls.forEach { $0.cancel() }
+        state.group.wait()
+    }
+
+    /// Takes one message: tool calls go to a background queue and answer when done, everything else answers at once.
+    public func receive(_ line: String) {
+        guard let msg = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any],
+              msg["method"] as? String == "tools/call", let id = msg["id"] else {
+            if let reply = handle(line) { send(reply) }
+            return
+        }
+        let call = MCPCall(), key = Self.key(id)
+        state.lock.lock(); state.inFlight[key] = call; state.lock.unlock()
+        state.group.enter()
+        DispatchQueue.global(qos: .userInitiated).async { [self] in
+            let reply = handle(line, call: call)
+            state.lock.lock(); if state.inFlight[key] === call { state.inFlight[key] = nil }; state.lock.unlock()
+            // A cancelled request gets no answer (the spec says the app will ignore one).
+            if let reply, !call.isCancelled { send(reply) }
+            state.group.leave()
         }
     }
 
+    /// Waits for tool calls that are still running (tests and the end of input).
+    public func drain() { state.group.wait() }
+
+    private static func key(_ id: Any) -> String {
+        if let s = id as? String { return "s:" + s }
+        if let n = id as? NSNumber { return "n:" + n.stringValue }
+        return "?"
+    }
+
     /// One message in, at most one message out (notifications get no reply).
-    public func handle(_ line: String) -> String? {
+    public func handle(_ line: String, call: MCPCall = MCPCall()) -> String? {
         let text = line.trimmingCharacters(in: .whitespaces)
         guard !text.isEmpty else { return nil }
         guard let msg = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] else {
@@ -55,8 +145,10 @@ public struct MCPServer: Sendable {
         switch method {
         case "initialize":
             let asked = params["protocolVersion"] as? String ?? ""
+            var caps: [String: Any] = ["tools": ["listChanged": false]]
+            if resources != nil { caps["resources"] = ["subscribe": true, "listChanged": false] }
             result = ["protocolVersion": Self.versions.contains(asked) ? asked : Self.versions[0],
-                      "capabilities": ["tools": ["listChanged": false]],
+                      "capabilities": caps,
                       "serverInfo": ["name": name, "title": "Devtop", "version": version],
                       "instructions": instructions]
         case "ping": result = [:]
@@ -71,8 +163,37 @@ public struct MCPServer: Sendable {
                 return error(id, -32602, "Unknown tool: \(name)")
             }
             let args = params["arguments"] as? [String: Any] ?? [:]
-            do { result = ["content": [["type": "text", "text": try tool.run(args)]], "isError": false] }
+            do { result = ["content": [["type": "text", "text": try tool.run(args, call)]], "isError": false] }
             catch { result = ["content": [["type": "text", "text": error.localizedDescription]], "isError": true] }
+        case "notifications/cancelled":
+            if let rid = params["requestId"] {
+                state.lock.lock(); let c = state.inFlight[Self.key(rid)]; state.lock.unlock()
+                c?.cancel()
+            }
+            return nil
+        case "resources/list" where resources != nil:
+            result = ["resources": resources!.list().map { ["uri": $0.uri, "name": $0.name, "title": $0.title, "description": $0.description, "mimeType": "text/plain"] }]
+        case "resources/templates/list" where resources != nil:
+            result = ["resourceTemplates": [] as [Any]]
+        case "resources/read" where resources != nil:
+            let uri = params["uri"] as? String ?? ""
+            guard let text = resources!.read(uri) else { return error(id, -32002, "Resource not found: \(uri)") }
+            result = ["contents": [["uri": uri, "mimeType": "text/plain", "text": text]]]
+        case "resources/subscribe" where resources != nil, "resources/unsubscribe" where resources != nil:
+            guard let uri = params["uri"] as? String, !uri.isEmpty else { return error(id, -32602, "Give the resource's uri.") }
+            state.lock.lock()
+            if method == "resources/subscribe" { state.subscribed.insert(uri) } else { state.subscribed.remove(uri) }
+            let startWatch = !state.watching && method == "resources/subscribe"
+            if startWatch { state.watching = true }
+            state.lock.unlock()
+            if startWatch {
+                let state = self.state, server = self
+                resources!.watch { changed in
+                    state.lock.lock(); let wanted = state.subscribed.contains(changed); state.lock.unlock()
+                    if wanted { server.send(server.encode(["jsonrpc": "2.0", "method": "notifications/resources/updated", "params": ["uri": changed]])) }
+                }
+            }
+            result = [:]
         default:
             if id == nil { return nil } // notifications/initialized and the like
             return error(id, -32601, "Method not found: \(method)")
@@ -93,6 +214,7 @@ public struct MCPServer: Sendable {
 /// Reading arguments a tool was given.
 public extension Dictionary where Key == String, Value == Any {
     func string(_ k: String) -> String? { (self[k] as? String).flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 } }
+    func double(_ k: String) -> Double? { (self[k] as? Double) ?? (self[k] as? Int).map(Double.init) ?? (self[k] as? String).flatMap { Double($0) } }
     func int(_ k: String) -> Int? { (self[k] as? Int) ?? (self[k] as? Double).map { Int($0) } ?? (self[k] as? String).flatMap { Int($0) } }
     func bool(_ k: String) -> Bool { (self[k] as? Bool) ?? ((self[k] as? String) == "true") }
 }
