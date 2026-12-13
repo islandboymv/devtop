@@ -258,7 +258,13 @@ public final class StackRunner: @unchecked Sendable {
     public struct Started: Codable, Hashable, Sendable { public let root: String, part: String, pid: Int32, start: UInt64, log: String
         /// What it was started with beyond its command: "xdebug", "dumps".
         public var extras: [String]? = nil
-        public var key: ProcKey { ProcKey(pid: pid, start: start) } }
+        public var key: ProcKey { ProcKey(pid: pid, start: start) }
+        /// Still running. Without a start time (it couldn't be read when it was started) only the pid is checked.
+        public var isAlive: Bool {
+            if start != 0 { return Stop.alive(key) }
+            return kill(pid, 0) == 0 || errno == EPERM
+        }
+    }
     public enum Failure: Error, Equatable { case portTaken(UInt16, String), missingFolder(String), spawn(Int32) }
     /// How a part ended when nobody asked it to stop: its exit code, or the signal that ended it.
     public struct Exit: Sendable, Equatable {
@@ -285,6 +291,10 @@ public final class StackRunner: @unchecked Sendable {
     /// Called (on a background queue) when a part Devtop started exits without Devtop stopping it.
     public var exited: (@Sendable (Started, Exit) -> Void)?
     private var stopping = Set<Int32>()
+    /// Parts this runner spawned and reaps itself; the others (started by devtopd, or by the app before it was
+    /// relaunched) are watched until they are gone.
+    private var spawned = Set<Int32>()
+    private var watchingStop = Set<Int32>()
 
     public static var logs = Paths.logs
     private let file: String
@@ -292,10 +302,10 @@ public final class StackRunner: @unchecked Sendable {
     private var started: [Started]
     public init(file: String = Paths.support + "/running.json") {
         self.file = file
-        started = Self.read(file).filter { Stop.alive($0.key) }
+        started = Self.read(file).filter(\.isAlive)
     }
     /// Parts started by the app or devtopd that are still running, read from the shared file (for other processes).
-    public static func runningNow(_ file: String = Paths.support + "/running.json") -> [Started] { read(file).filter { Stop.alive($0.key) } }
+    public static func runningNow(_ file: String = Paths.support + "/running.json") -> [Started] { read(file).filter(\.isAlive) }
     static func read(_ file: String) -> [Started] {
         (FileManager.default.contents(atPath: file)).flatMap { try? JSONDecoder().decode([Started].self, from: $0) } ?? []
     }
@@ -305,7 +315,7 @@ public final class StackRunner: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         var seen = Set(started)
         for s in Self.read(file) where seen.insert(s).inserted { started.append(s) }
-        started = started.filter { Stop.alive($0.key) }
+        started = started.filter(\.isAlive)
         return started
     }
     public func started(_ root: String, _ part: String) -> Started? { running.first { $0.root == root && $0.part == part } }
@@ -353,23 +363,43 @@ public final class StackRunner: @unchecked Sendable {
         for _ in 0..<20 where key == nil { usleep(5_000); key = Kernel.identity(pid) }
         let extras = (php.env["XDEBUG_MODE"] != nil ? ["xdebug"] : []) + (php.env["VAR_DUMPER_FORMAT"] != nil ? ["dumps"] : [])
         let s = Started(root: root, part: part.name, pid: pid, start: key?.start ?? 0, log: log, extras: extras.isEmpty ? nil : extras)
-        // Reap it when it exits so it never lingers as a zombie of this app, and say how it ended.
-        DispatchQueue.global(qos: .utility).async { [weak self] in
+        // Reap it when it exits so it never lingers as a zombie of this app, and say how it ended. Holds the runner
+        // until then, so the exit is noted even when whoever started it has let the runner go.
+        DispatchQueue.global(qos: .utility).async {
             var st: Int32 = 0
             while waitpid(pid, &st, 0) == -1 && errno == EINTR {}
-            self?.reaped(s, Exit(status: st))
+            self.reaped(s, Exit(status: st))
         }
         _ = running
-        lock.lock(); started.append(s); let all = started; lock.unlock()
+        lock.lock(); started.append(s); spawned.insert(pid); let all = started; lock.unlock()
         persist(all)
         return s
     }
 
     /// Signals the part's whole process group (it was started as its own session), only if it is still the same process.
+    /// A part this runner didn't spawn (devtopd started it at login, or the app did before it was relaunched) is
+    /// noted in exits.jsonl as asked to stop before it is signalled, and taken out of running.json once it is gone,
+    /// so watchers don't take it for a part that stopped unexpectedly.
     @discardableResult
     public func stop(_ s: Started, force: Bool = false) -> Bool {
-        lock.lock(); stopping.insert(s.pid); lock.unlock()
-        guard Stop.alive(s.key) else { forget(s); return false }
+        lock.lock()
+        stopping.insert(s.pid)
+        let mine = spawned.contains(s.pid)
+        let watch = !mine && watchingStop.insert(s.pid).inserted
+        lock.unlock()
+        guard s.isAlive else {
+            if watch { lock.lock(); watchingStop.remove(s.pid); lock.unlock() }
+            forget(s); return false
+        }
+        if watch {
+            Self.record(ExitRecord(s, Exit(code: nil, signal: force ? SIGKILL : SIGTERM), asked: true), in: exitsFile)
+            DispatchQueue.global(qos: .utility).async {
+                let end = Date().addingTimeInterval(120)
+                while s.isAlive && Date() < end { usleep(100_000) }
+                self.lock.lock(); self.watchingStop.remove(s.pid); self.stopping.remove(s.pid); self.lock.unlock()
+                if !s.isAlive { self.forget(s) }
+            }
+        }
         return killpg(s.pid, force ? SIGKILL : SIGTERM) == 0 || kill(s.pid, force ? SIGKILL : SIGTERM) == 0
     }
 
@@ -377,7 +407,9 @@ public final class StackRunner: @unchecked Sendable {
     public func isStopping(_ s: Started) -> Bool { lock.lock(); defer { lock.unlock() }; return stopping.contains(s.pid) }
 
     private func reaped(_ s: Started, _ e: Exit) {
-        lock.lock(); let asked = stopping.remove(s.pid) != nil; lock.unlock()
+        lock.lock(); var asked = stopping.remove(s.pid) != nil; spawned.remove(s.pid); lock.unlock()
+        // Another process (the app, for a part devtopd started) may have been the one asked to stop it.
+        if !asked { asked = Self.askedToStop(s, in: exitsFile) }
         // Noted before it leaves running.json, so a watcher in another process (devtop mcp) never takes it for a
         // part that vanished without a word.
         Self.record(ExitRecord(s, e, asked: asked), in: exitsFile)
@@ -392,11 +424,14 @@ public final class StackRunner: @unchecked Sendable {
         /// Devtop was asked to stop it: not a problem.
         public let asked: Bool
         public let at: Date
-        public init(root: String, part: String, pid: Int32, log: String, code: Int32?, signal: Int32?, asked: Bool, at: Date = Date()) {
+        /// The process's start time, which tells it from a later process with the same pid. Nil in older records.
+        public let start: UInt64?
+        public init(root: String, part: String, pid: Int32, log: String, code: Int32?, signal: Int32?, asked: Bool, at: Date = Date(), start: UInt64? = nil) {
             self.root = root; self.part = part; self.pid = pid; self.log = log; self.code = code; self.signal = signal; self.asked = asked; self.at = at
+            self.start = start
         }
         init(_ s: Started, _ e: Exit, asked: Bool) {
-            self.init(root: s.root, part: s.part, pid: s.pid, log: s.log, code: e.code, signal: e.signal, asked: asked)
+            self.init(root: s.root, part: s.part, pid: s.pid, log: s.log, code: e.code, signal: e.signal, asked: asked, start: s.start == 0 ? nil : s.start)
         }
         public var exit: Exit { Exit(code: code, signal: signal) }
     }
@@ -421,6 +456,11 @@ public final class StackRunner: @unchecked Sendable {
         defer { close(fd) }
         let line = d + Data("\n".utf8)
         _ = line.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
+    }
+    /// Whether exits.jsonl says someone asked this very process to stop.
+    static func askedToStop(_ s: Started, in path: String) -> Bool {
+        guard let d = FileManager.default.contents(atPath: path) else { return false }
+        return readExits(d).contains { $0.asked && $0.pid == s.pid && ($0.start == nil || s.start == 0 || $0.start == s.start) && Date().timeIntervalSince($0.at) < 3600 }
     }
     public static func readExits(_ data: Data) -> [ExitRecord] {
         let dec = JSONDecoder(); dec.dateDecodingStrategy = .secondsSince1970

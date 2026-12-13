@@ -47,6 +47,77 @@ final class MCPServerTests: XCTestCase {
     }
 }
 
+/// Limits on tool calls: how many at once, waits, one change at a time, and ids.
+final class MCPLimitTests: XCTestCase {
+    final class Gate: @unchecked Sendable {
+        let lock = NSLock(); var open = false; var now = 0, most = 0
+        func enter() { lock.lock(); now += 1; most = Swift.max(most, now); lock.unlock() }
+        func leave() { lock.lock(); now -= 1; lock.unlock() }
+        func hold() { while true { lock.lock(); let o = open; lock.unlock(); if o { return }; usleep(5_000) } }
+        func release() { lock.lock(); open = true; lock.unlock() }
+        var max: Int { lock.lock(); defer { lock.unlock() }; return most }
+    }
+    let gate = Gate()
+    lazy var server: MCPServer = {
+        let g = gate
+        return MCPServer(version: "1", instructions: "", tools: [
+            MCPTool("hold", "Waits for the gate") { _ in g.hold(); return "done" },
+            MCPTool("wait", "Waits for the gate", concurrent: 2) { _, _ in g.hold(); return "done" },
+            MCPTool("change", "Changes something", changes: true) { _ in g.enter(); usleep(30_000); g.leave(); return "changed" },
+        ])
+    }()
+    func call(_ id: Int, _ tool: String) -> String { #"{"jsonrpc":"2.0","id":\#(id),"method":"tools/call","params":{"name":"\#(tool)","arguments":{}}}"# }
+    func waitFor(_ out: Flags, _ s: String, within: TimeInterval = 5) -> Bool {
+        let end = Date().addingTimeInterval(within)
+        while Date() < end { if out.all.contains(where: { $0.contains(s) }) { return true }; Thread.sleep(forTimeInterval: 0.01) }
+        return false
+    }
+
+    func testRefusesCallsBeyondTheLimitsAndDuplicateIds() {
+        let out = Flags(); server.output { out.add($0) }
+        server.receive(call(1, "wait")); server.receive(call(2, "wait"))
+        server.receive(call(3, "wait"))
+        XCTAssertTrue(waitFor(out, #""id":3"#))
+        XCTAssertTrue(out.all.first { $0.contains(#""id":3"#) }!.contains("already running 2 times"))
+        server.receive(call(1, "hold"))
+        XCTAssertTrue(waitFor(out, "still running"))
+        XCTAssertTrue(out.all.first { $0.contains("still running") }!.contains("-32600"))
+        for i in 10..<24 { server.receive(call(i, "hold")) }   // 16 in progress now
+        server.receive(call(99, "hold"))
+        XCTAssertTrue(waitFor(out, #""id":99"#))
+        XCTAssertTrue(out.all.first { $0.contains(#""id":99"#) }!.contains("Too many tool calls"))
+        gate.release()
+        server.drain()
+        XCTAssertEqual(out.all.filter { $0.contains(#""text":"done""#) }.count, 16)
+        // With the others finished, a new call is taken again.
+        server.receive(call(100, "hold")); server.drain()
+        XCTAssertTrue(out.all.contains { $0.contains(#""id":100"#) && $0.contains("done") })
+    }
+
+    func testChangesRunOneAtATime() {
+        let out = Flags(); server.output { out.add($0) }
+        for i in 0..<6 { server.receive(call(i, "change")) }
+        server.drain()
+        XCTAssertEqual(out.all.filter { $0.contains("changed") }.count, 6)
+        XCTAssertEqual(gate.max, 1)
+    }
+
+    func testACallCancelledWhileItWaitsItsTurnNeverRuns() {
+        let out = Flags(); server.output { out.add($0) }
+        let g = gate
+        let s = MCPServer(version: "1", instructions: "", tools: [
+            MCPTool("slow", "Holds the line", changes: true) { _ in g.hold(); return "slow" },
+            MCPTool("change", "Changes something", changes: true) { _ in g.enter(); g.leave(); return "changed" },
+        ])
+        s.output { out.add($0) }
+        s.receive(call(1, "slow")); s.receive(call(2, "change"))
+        s.receive(#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":2}}"#)
+        g.release(); s.drain()
+        XCTAssertEqual(g.max, 0)
+        XCTAssertFalse(out.all.contains { $0.contains(#""id":2"#) })
+    }
+}
+
 final class DevtopToolsTests: XCTestCase {
     let shop = Stack(root: "/w/shop", parts: [StackPart(name: "web", command: "npm run dev", port: 4100), StackPart(name: "api", folder: "api", command: "php artisan serve", port: 8100)])
     func proc(_ pid: Int32, root: String?, ports: [UInt16]) -> Proc {
@@ -57,6 +128,9 @@ final class DevtopToolsTests: XCTestCase {
         var e = DevtopTools.Env()
         let s = shop
         e.stacks = { [s] }; e.procs = { procs }; e.routes = { [] }; e.registry = { nil }; e.running = { [] }; e.wait = 0.2
+        var w = ProblemWatch.Sources(support: NSTemporaryDirectory() + "no-devtop-\(UUID().uuidString)")
+        w.stacks = { [s] }; w.running = { [] }; w.logPath = { "/nonexistent/\(($0 as NSString).lastPathComponent)/\($1).log" }
+        e.problems = ProblemWatch(w)
         return e
     }
 

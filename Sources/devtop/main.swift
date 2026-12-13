@@ -116,6 +116,8 @@ case "mcp":
     if let d = ProcessInfo.processInfo.environment["DEVTOP_DATA_DIR"] { Paths.support = d; StackFile.path = d + "/stacks.json" }
     if let d = ProcessInfo.processInfo.environment["DEVTOP_LOG_DIR"] { Paths.logs = d; StackRunner.logs = d }
     let env = DevtopTools.Env()
+    // Watching starts now, not at the first wait_for_problem, so a crash during start_project is seen.
+    DispatchQueue.global(qos: .utility).async { env.problems.start() }
     MCPServer(version: version, instructions: DevtopTools.instructions, tools: DevtopTools.all(env), resources: DevtopTools.resources(env)).run()
 case "help", "--help", "-h": print(usage)
 default: fail(usage, 2)

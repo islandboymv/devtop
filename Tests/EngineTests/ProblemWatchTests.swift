@@ -61,8 +61,8 @@ final class ProblemWatchTests: XCTestCase {
     }
     var runningBox = RunningBox()
 
-    func exitLine(_ pid: Int32, code: Int32?, signal: Int32? = nil, asked: Bool = false, at: Date? = nil) -> String {
-        let r = StackRunner.ExitRecord(root: "/w/shop", part: "web", pid: pid, log: web, code: code, signal: signal, asked: asked, at: at ?? clock.now())
+    func exitLine(_ pid: Int32, code: Int32?, signal: Int32? = nil, asked: Bool = false, at: Date? = nil, start: UInt64? = nil) -> String {
+        let r = StackRunner.ExitRecord(root: "/w/shop", part: "web", pid: pid, log: web, code: code, signal: signal, asked: asked, at: at ?? clock.now(), start: start)
         let e = JSONEncoder(); e.dateEncodingStrategy = .secondsSince1970
         return String(decoding: try! e.encode(r), as: UTF8.self) + "\n"
     }
@@ -171,6 +171,48 @@ final class ProblemWatchTests: XCTestCase {
         XCTAssertEqual(w.recent().count, 1)
     }
 
+    /// The app stopping a part devtopd started notes it as asked before the signal: not "stopped unexpectedly".
+    func testAPartAskedToStopByAnotherProcessIsNoProblem() {
+        let s = StackRunner.Started(root: "/w/shop", part: "web", pid: 600, start: 5, log: web)
+        running = [s]; alive["600"] = true
+        let w = watch(); w.poll()
+        files.append(exits, exitLine(600, code: nil, signal: SIGTERM, asked: true, start: 5))
+        alive["600"] = false
+        for _ in 0..<5 { w.poll() }
+        // devtopd reaping it late, before it knew it was asked, doesn't count either.
+        files.append(exits, exitLine(600, code: nil, signal: SIGTERM, start: 5))
+        w.poll()
+        XCTAssertTrue(w.recent().isEmpty, "\(w.recent().map(\.summary))")
+    }
+
+    /// A pid used again by a later process is a new process: its crash is told.
+    func testAReusedPidIsANewProcess() {
+        let first = StackRunner.Started(root: "/w/shop", part: "web", pid: 700, start: 1, log: web)
+        running = [first]; alive["700"] = true
+        let w = watch(); w.poll()
+        alive["700"] = false
+        for _ in 0..<4 { w.poll() }
+        XCTAssertEqual(w.recent().map(\.kind), [.vanished])
+        runningBox.list = [StackRunner.Started(root: "/w/shop", part: "web", pid: 700, start: 2, log: web)]
+        alive["700"] = true
+        w.poll()
+        files.append(exits, exitLine(700, code: 1, start: 2))
+        w.poll()
+        XCTAssertEqual(w.recent().map(\.kind), [.vanished, .crashed])
+    }
+
+    /// Without a start time a part is checked by its pid alone, so a running one isn't taken for gone.
+    func testAPartWithoutAStartTimeIsCheckedByPid() {
+        XCTAssertTrue(StackRunner.Started(root: "/w/shop", part: "web", pid: getpid(), start: 0, log: "").isAlive)
+        XCTAssertFalse(StackRunner.Started(root: "/w/shop", part: "web", pid: getpid(), start: 1, log: "").isAlive)
+        var s = ProblemWatch.Sources(support: "/support")
+        let me = StackRunner.Started(root: "/w/shop", part: "web", pid: getpid(), start: 0, log: web), fs = files
+        s.stacks = { [] }; s.running = { [me] }; s.files = fs.access
+        let w = ProblemWatch(s)
+        for _ in 0..<5 { w.poll() }
+        XCTAssertTrue(w.recent().isEmpty)
+    }
+
     func testCursorsBelongToTheirSession() {
         let w = watch(); w.poll()
         XCTAssertEqual(w.position(w.cursor(0)), 0)
@@ -202,6 +244,51 @@ final class ProblemWatchTests: XCTestCase {
 
 final class RunningBox: @unchecked Sendable { var list: [StackRunner.Started] = [] }
 
+/// How the runner notes the end of parts: its own, after whoever started it let it go, and others it is asked to stop.
+final class StackRunnerExitTests: XCTestCase {
+    var dir = "", logs = ""
+    override func setUp() {
+        dir = NSTemporaryDirectory() + "runner-\(UUID().uuidString)"
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        logs = StackRunner.logs; StackRunner.logs = dir + "/logs"
+    }
+    override func tearDown() { StackRunner.logs = logs; try? FileManager.default.removeItem(atPath: dir) }
+    var file: String { dir + "/running.json" }
+    func records() -> [StackRunner.ExitRecord] { FileManager.default.contents(atPath: dir + "/exits.jsonl").map(StackRunner.readExits) ?? [] }
+    func until(_ ok: () -> Bool, within: TimeInterval = 10) -> Bool {
+        let end = Date().addingTimeInterval(within)
+        while Date() < end { if ok() { return true }; usleep(50_000) }
+        return ok()
+    }
+
+    /// devtopd starts parts at login and keeps going; their crash is still noted with its exit code.
+    func testACrashIsNotedAfterTheRunnerIsLetGo() throws {
+        var runner: StackRunner? = StackRunner(file: file)
+        let s = try runner!.start(StackPart(name: "worker", command: "sleep 0.3; exit 3"), in: dir) { _ in nil }
+        runner = nil
+        XCTAssertTrue(until { self.records().contains { $0.pid == s.pid } }, "an exit record")
+        let r = try XCTUnwrap(records().first { $0.pid == s.pid })
+        XCTAssertEqual(r.code, 3); XCTAssertFalse(r.asked); XCTAssertEqual(r.start, s.start)
+        XCTAssertFalse(StackRunner.read(file).contains(s))
+    }
+
+    /// Stopping a part another process started: noted as asked before the signal, gone from running.json after.
+    func testStoppingAPartItDidntStartNotesItAsAsked() throws {
+        let p = Process(); p.executableURL = URL(fileURLWithPath: "/bin/sleep"); p.arguments = ["30"]
+        try p.run()
+        defer { if p.isRunning { p.terminate() } }
+        let key = try XCTUnwrap(Kernel.identity(p.processIdentifier))
+        let s = StackRunner.Started(root: dir, part: "web", pid: key.pid, start: key.start, log: "")
+        try JSONEncoder().encode([s]).write(to: URL(fileURLWithPath: file))
+        let runner = StackRunner(file: file)
+        XCTAssertTrue(runner.stop(s))
+        let r = try XCTUnwrap(records().first { $0.pid == s.pid })
+        XCTAssertTrue(r.asked); XCTAssertEqual(r.start, s.start)
+        XCTAssertTrue(until { !StackRunner.read(self.file).contains(s) }, "taken out of running.json once gone")
+        XCTAssertEqual(records().count, 1, "one record")
+    }
+}
+
 /// wait_for_problem and the problems resources, against real files in a temporary folder and a running watch.
 final class WaitForProblemTests: XCTestCase {
     var dir = "", log = ""
@@ -228,12 +315,21 @@ final class WaitForProblemTests: XCTestCase {
             let h = FileHandle(forWritingAtPath: path)!; h.seekToEndOfFile(); h.write(Data(s.utf8)); try? h.close()
         }
     }
+    /// Appends once a wait_for_problem is waiting, so the line is new to it however long the watch took to start.
+    func appendWhenWaiting(_ s: String) {
+        let w = env.problems
+        DispatchQueue.global().async {
+            let end = Date().addingTimeInterval(10)
+            while w.waiting == 0 && Date() < end { usleep(10_000) }
+            self.append(s, after: 0)
+        }
+    }
     func cursor(_ text: String) -> String? {
         text.components(separatedBy: "cursor: ").last?.split(separator: " ").first.map(String.init)
     }
 
     func testWaitsForTheNextErrorAndHandsBackACursor() throws {
-        append("GET /cart 500 12ms\n", after: 0.3)
+        appendWhenWaiting("GET /cart 500 12ms\n")
         let t = Date()
         let text = try DevtopTools.waitForProblem(["project": "shop", "timeout_seconds": 10], env, MCPCall())
         XCTAssertLessThan(Date().timeIntervalSince(t), 5)
@@ -257,6 +353,26 @@ final class WaitForProblemTests: XCTestCase {
         let text = try DevtopTools.waitForProblem(["since": "0000aaaa-4", "timeout_seconds": 0.1], env, MCPCall())
         XCTAssertTrue(text.hasPrefix("That cursor is from an earlier session"), text)
         XCTAssertThrowsError(try DevtopTools.waitForProblem(["project": "blog"], env, MCPCall()))
+    }
+
+    /// A part that crashes while start_project waits for its ports is still there for the wait that follows.
+    func testACrashDuringStartIsCaughtWithStartsCursor() throws {
+        let path = log
+        env.ask = { _ in
+            let h = FileHandle(forWritingAtPath: path)!; h.seekToEndOfFile(); h.write(Data("Error: Cannot find module 'next'\n".utf8)); try? h.close()
+            return true
+        }
+        env.wait = 0.5
+        let started = try DevtopTools.all(env).first { $0.name == "start_project" }!.run(["project": "shop"], MCPCall())
+        XCTAssertTrue(started.contains("hasn't opened :4100"), started)
+        let c = try XCTUnwrap(cursor(started))
+        let caught = try DevtopTools.waitForProblem(["since": c, "timeout_seconds": 5], env, MCPCall())
+        XCTAssertTrue(caught.contains("Cannot find module 'next'"), caught)
+    }
+
+    func testSubscribingToAnUnknownResourceIsAnError() {
+        let (s, _) = server()
+        XCTAssertTrue(s.handle(#"{"jsonrpc":"2.0","id":1,"method":"resources/subscribe","params":{"uri":"devtop://projects/blog/problems"}}"#)!.contains("-32602"))
     }
 
     func testCancellingEndsTheWait() {
@@ -315,6 +431,8 @@ final class WaitForProblemTests: XCTestCase {
         XCTAssertTrue(waitFor(out, #""id":"p""#, within: 2))
         XCTAssertTrue(waitFor(out, #""id":"l""#, within: 2))
         XCTAssertFalse(out.all.contains { $0.contains(#""id":"w""#) })
+        let end = Date().addingTimeInterval(5)
+        while env.problems.waiting == 0 && Date() < end { Thread.sleep(forTimeInterval: 0.01) }
         append("FATAL out of memory\n", after: 0)
         XCTAssertTrue(waitFor(out, #""id":"w""#))
         XCTAssertTrue(out.all.first { $0.contains(#""id":"w""#) }!.contains("FATAL out of memory"))

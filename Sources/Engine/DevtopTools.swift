@@ -9,8 +9,10 @@ public enum DevtopTools {
     Use these tools instead of starting servers yourself: start_project and stop_project keep logs, ports and domains \
     the way the developer set them up. Before picking a port, call free_port. When something fails, read_logs and \
     find_problems say why. After starting a project or changing its code or config, call wait_for_problem to hear at \
-    once if a part crashes or logs an error, instead of checking the logs over and over; pass the cursor it returns to \
-    the next call so nothing is missed. Never stop a process you didn't start without asking.
+    once if a part crashes or logs an error, instead of checking the logs over and over. start_project, stop_project \
+    and restart_project end with a cursor taken before they acted: pass it to wait_for_problem as `since` so a crash \
+    during the start isn't missed, and pass the cursor each wait_for_problem returns to the next call. Never stop a \
+    process you didn't start without asking.
     """
 
     /// Where things live; tests point these elsewhere.
@@ -47,18 +49,20 @@ public enum DevtopTools {
             MCPTool("list_projects", "The developer's saved projects: each part with its command, port, whether it is running and its local domain. Also lists projects that are running without being saved.") { _ in
                 listProjects(env)
             },
-            MCPTool("start_project", "Start a saved project, or one part of it, the way the developer set it up (their ports, env and log files). Waits up to 30 seconds for its ports to open and says what happened.",
+            MCPTool("start_project", "Start a saved project, or one part of it, the way the developer set it up (their ports, env and log files). Waits up to 30 seconds for its ports to open and says what happened. Ends with a cursor from before the start: pass it to wait_for_problem as `since` to hear about anything that went wrong while it started.",
                     changes: true, properties: ["project": project, "folder": folder, "part": part]) { a in
-                try control("start", a, env)
+                try withCursor(env) { try control("start", a, env) }
             },
-            MCPTool("stop_project", "Stop a saved project, or one part of it, that Devtop is running.",
+            MCPTool("stop_project", "Stop a saved project, or one part of it, that Devtop is running. Ends with a cursor for wait_for_problem's `since`.",
                     changes: true, properties: ["project": project, "folder": folder, "part": part]) { a in
-                try control("stop", a, env)
+                try withCursor(env) { try control("stop", a, env) }
             },
-            MCPTool("restart_project", "Stop a saved project (or one part) and start it again, for example after changing .env or installing packages.",
+            MCPTool("restart_project", "Stop a saved project (or one part) and start it again, for example after changing .env or installing packages. Ends with a cursor from before the restart: pass it to wait_for_problem as `since`.",
                     changes: true, properties: ["project": project, "folder": folder, "part": part]) { a in
-                _ = try control("stop", a, env)
-                return try control("start", a, env)
+                try withCursor(env) {
+                    _ = try control("stop", a, env)
+                    return try control("start", a, env)
+                }
             },
             MCPTool("read_logs", "The latest output of a saved project's parts: what its servers printed, errors included.",
                     properties: ["project": project, "folder": folder, "part": part,
@@ -69,10 +73,10 @@ public enum DevtopTools {
             MCPTool("find_problems", "What is wrong right now: ports used by the wrong project, clashes, servers stuck at high CPU or with growing memory, processes left behind, and why parts of saved projects failed to start.") { _ in
                 findProblems(env)
             },
-            MCPTool("wait_for_problem", "Wait until something goes wrong in a project, then say what: a part crashed or stopped unexpectedly, or printed a new error (with the lines around it and the likely cause). Use it after start_project, restart_project, or a change to code, .env or config, to see whether it broke something; also while the developer tries the app. Returns at once when a problem is already waiting after `since`. Ends after timeout_seconds with \"No new problems\". Every answer ends with a cursor: pass it as `since` next time so problems in between aren't missed.",
-                    properties: ["project": project, "folder": folder,
+            MCPTool("wait_for_problem", "Wait until something goes wrong in a project, then say what: a part crashed or stopped unexpectedly, or printed a new error (with the lines around it and the likely cause). Use it after start_project, restart_project, or a change to code, .env or config, to see whether it broke something; also while the developer tries the app. Returns at once when a problem is already waiting after `since`. Ends after timeout_seconds with \"No new problems\". Every answer ends with a cursor: pass it as `since` next time so problems in between aren't missed. After start_project, stop_project or restart_project, pass the cursor they returned.",
+                    concurrent: 4, properties: ["project": project, "folder": folder,
                                  "timeout_seconds": ["type": "number", "description": "How long to wait. 60 when left out; at most 300."],
-                                 "since": ["type": "string", "description": "The cursor from the last wait_for_problem. Leave out to wait for problems from now on."]]) { a, call in
+                                 "since": ["type": "string", "description": "The cursor from the last wait_for_problem, start_project, stop_project or restart_project. Leave out to wait for problems from now on."]]) { a, call in
                 try waitForProblem(a, env, call)
             },
             MCPTool("list_ports", "Every TCP port listening on this Mac: the process, its project, and which project the port registry gives it to.",
@@ -168,6 +172,15 @@ public enum DevtopTools {
             }
         }
         return out.isEmpty ? "No projects are saved and none are running." : out.joined(separator: "\n")
+    }
+
+    /// Runs a start or stop with a wait_for_problem cursor taken before it, at the end of the answer, so a crash while
+    /// it starts is still there to hear about.
+    static func withCursor(_ env: Env, _ work: () throws -> String) throws -> String {
+        let w = env.problems
+        w.start() // already running from `devtop mcp`'s start; this waits for its first look if it isn't done yet
+        let before = w.cursor(w.current)
+        return try work() + "\n\ncursor: \(before) (pass it as since to wait_for_problem to hear about crashes and errors from this point on)"
     }
 
     static func control(_ verb: String, _ a: [String: Any], _ env: Env) throws -> String {

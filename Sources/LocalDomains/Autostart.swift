@@ -5,6 +5,9 @@ import Foundation
 /// Starts the stacks marked "Start when you log in", once per boot (devtopd may restart later without starting them twice).
 enum Autostart {
     static var marker: String { LocalDomainsConfig.directory + "/autostarted" }
+    /// Kept for the life of devtopd: it reaps the parts it started and notes how each one ended (exits.jsonl), and
+    /// takes them out of running.json, so a crash is reported with its exit code and a stop isn't taken for one.
+    static let runner = StackRunner()
 
     static func bootTime() -> Int {
         var tv = timeval(), size = MemoryLayout<timeval>.size
@@ -19,7 +22,7 @@ enum Autostart {
         FileManager.default.createFile(atPath: marker, contents: Data(boot.utf8), attributes: [.posixPermissions: 0o600])
         let stacks = StackFile.load().filter { $0.autoStart == true }
         guard !stacks.isEmpty else { return }
-        let runner = StackRunner()
+        let runner = Self.runner
         for s in stacks {
             for part in s.parts where runner.started(s.root, part.name) == nil {
                 do {

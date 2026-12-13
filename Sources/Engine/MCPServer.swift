@@ -7,15 +7,17 @@ public struct MCPTool: Sendable {
     public let schema: [String: any Sendable]
     /// Changes something (starts, stops, writes). Apps show these as actions that need the person's approval.
     public let changes: Bool
+    /// How many calls of it may run at once (nil: no limit of its own). For tools that wait a long time.
+    public let concurrent: Int?
     public let run: @Sendable ([String: Any], MCPCall) throws -> String
     public init(_ name: String, _ description: String, changes: Bool = false, properties: [String: [String: any Sendable]] = [:],
                 required: [String] = [], run: @escaping @Sendable ([String: Any]) throws -> String) {
         self.init(name, description, changes: changes, properties: properties, required: required) { a, _ in try run(a) }
     }
     /// A tool that may take a while and should stop when the app cancels the call.
-    public init(_ name: String, _ description: String, changes: Bool = false, properties: [String: [String: any Sendable]] = [:],
+    public init(_ name: String, _ description: String, changes: Bool = false, concurrent: Int? = nil, properties: [String: [String: any Sendable]] = [:],
                 required: [String] = [], run: @escaping @Sendable ([String: Any], MCPCall) throws -> String) {
-        self.name = name; self.description = description; self.changes = changes; self.run = run
+        self.name = name; self.description = description; self.changes = changes; self.concurrent = concurrent; self.run = run
         schema = ["type": "object", "properties": properties, "required": required]
     }
 }
@@ -65,9 +67,12 @@ public struct ToolFailure: Error, LocalizedError {
 /// assistant apps (Cursor, Codex, Gemini CLI and others) call Devtop's tools.
 ///
 /// Tool calls run off the reading loop, so a long one (wait_for_problem, start_project) never holds up the next
-/// request; every message out goes through one lock, so lines never interleave.
+/// request; every message out goes through one lock, so lines never interleave. At most `maxCalls` run at once (a
+/// tool can set a lower limit of its own), and tools that change things run one at a time, in the order asked.
 public struct MCPServer: Sendable {
     public static let versions = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
+    /// Tool calls that may be in progress at once; more are refused until some finish.
+    public static let maxCalls = 16
     public let name: String, version: String, instructions: String
     public let tools: [MCPTool]
     public let resources: MCPResources?
@@ -79,9 +84,13 @@ public struct MCPServer: Sendable {
     final class State: @unchecked Sendable {
         let lock = NSLock()
         var inFlight: [String: MCPCall] = [:]
+        /// Tool name → calls of it in progress.
+        var running: [String: Int] = [:]
         var subscribed = Set<String>()
         var watching = false
         let group = DispatchGroup()
+        /// Tools that change things (start, stop, checkpoint) run here, one at a time.
+        let changing = DispatchQueue(label: "Devtop MCP changes", qos: .userInitiated)
         let writeLock = NSLock()
         var out: @Sendable (String) -> Void = { line in FileHandle.standardOutput.write(Data((line + "\n").utf8)) }
     }
@@ -111,11 +120,25 @@ public struct MCPServer: Sendable {
             return
         }
         let call = MCPCall(), key = Self.key(id)
-        state.lock.lock(); state.inFlight[key] = call; state.lock.unlock()
+        let name = (msg["params"] as? [String: Any])?["name"] as? String ?? ""
+        let tool = tools.first { $0.name == name }
+        state.lock.lock()
+        let refusal: String?
+        if state.inFlight[key] != nil { refusal = "A request with this id is still running." }
+        else if state.inFlight.count >= Self.maxCalls { refusal = "Too many tool calls at once (\(Self.maxCalls)). Wait for some to finish." }
+        else if let limit = tool?.concurrent, state.running[name, default: 0] >= limit { refusal = "\(name) is already running \(limit) times. Wait for one to finish." }
+        else { refusal = nil; state.inFlight[key] = call; if tool != nil { state.running[name, default: 0] += 1 } }
+        state.lock.unlock()
+        if let refusal { if let r = error(id, refusal.hasPrefix("A request") ? -32600 : -32000, refusal) { send(r) }; return }
         state.group.enter()
-        DispatchQueue.global(qos: .userInitiated).async { [self] in
-            let reply = handle(line, call: call)
-            state.lock.lock(); if state.inFlight[key] === call { state.inFlight[key] = nil }; state.lock.unlock()
+        let queue = tool?.changes == true ? state.changing : DispatchQueue.global(qos: .userInitiated)
+        queue.async { [self] in
+            // Cancelled while it waited its turn: never started.
+            let reply = call.isCancelled ? nil : handle(line, call: call)
+            state.lock.lock()
+            if state.inFlight[key] === call { state.inFlight[key] = nil }
+            if tool != nil { state.running[name, default: 1] -= 1 }
+            state.lock.unlock()
             // A cancelled request gets no answer (the spec says the app will ignore one).
             if let reply, !call.isCancelled { send(reply) }
             state.group.leave()
@@ -181,6 +204,9 @@ public struct MCPServer: Sendable {
             result = ["contents": [["uri": uri, "mimeType": "text/plain", "text": text]]]
         case "resources/subscribe" where resources != nil, "resources/unsubscribe" where resources != nil:
             guard let uri = params["uri"] as? String, !uri.isEmpty else { return error(id, -32602, "Give the resource's uri.") }
+            if method == "resources/subscribe", !resources!.list().contains(where: { $0.uri == uri }) {
+                return error(id, -32602, "Resource not found: \(uri)")
+            }
             state.lock.lock()
             if method == "resources/subscribe" { state.subscribed.insert(uri) } else { state.subscribed.remove(uri) }
             let startWatch = !state.watching && method == "resources/subscribe"
