@@ -50,7 +50,7 @@ public final class NgrokTunnel: PublicTunnel, @unchecked Sendable {
     public func start() throws {
         guard let bin = Self.binary else { throw DBTools.Failure("ngrok isn't installed.") }
         process.executableURL = URL(fileURLWithPath: bin)
-        var args = ["http", String(port), "--log", "stdout", "--log-format", "json"]
+        var args = ["http", ProjectService.loopbackURL(port), "--log", "stdout", "--log-format", "json"]
         if let url { args += ["--url", url.hasPrefix("http") ? url : "https://" + url] }
         if let host { args += ["--host-header", host] }
         process.arguments = args

@@ -393,21 +393,44 @@ final class Watchers: @unchecked Sendable {
         }
     }
 
-    private func startParts(_ stack: Stack, parts: [StackPart]?, procs: [Proc]) {
+    /// Whether something accepts connections on this port on 127.0.0.1 or [::1].
+    nonisolated static func answers(_ port: UInt16) -> Bool {
+        SystemLookup.connects(host: "127.0.0.1", port: port, timeout: 0.3) || SystemLookup.connects(host: "::1", port: port, timeout: 0.3)
+    }
+
+    private func startParts(_ stack: Stack, parts: [StackPart]?, procs: [Proc], tries: Int = 0) {
         if Demo.on { for p in parts ?? stack.parts { problems[stack.root + "|" + p.name] = "Demo mode: nothing is started." }; return }
+        var later: [StackPart] = []
         for part in parts ?? stack.parts {
             let k = stack.root + "|" + part.name
-            if case .stopped = state(part, stack.root, procs: procs) {} else { continue }
+            var st = state(part, stack.root, procs: procs)
+            switch st {
+            case .ours(let s) where runner.isStopping(s):
+                // Stopped a moment ago (a restart): start it once the old process has exited.
+                if tries < 40 { later.append(part) }
+                continue
+            case .elsewhere, .blocked:
+                // The snapshot can be a moment old: a server that has just stopped still shows on its port.
+                if let port = part.port, !Self.answers(port) { st = .stopped }
+            default: break
+            }
+            if case .stopped = st {} else { continue }
             crashes[k] = nil; clashes[k] = nil; logErrors[k] = nil; restarting[k] = nil
             Notifier.askOnce() // crash alerts need permission, asked the first time something is started
             do {
                 _ = try runner.start(part, in: stack.root) { port in
-                    procs.first { $0.listeners.contains { $0.port == port } }.map { "\($0.label)\($0.project.map { " in \($0)" } ?? "")" }
+                    // Asked of the port itself: the snapshot can be seconds old (longer while the window is closed),
+                    // and still show a server that has just stopped.
+                    guard Self.answers(port) else { return nil }
+                    return procs.first { $0.listeners.contains { $0.port == port } }.map { "\($0.label)\($0.project.map { " in \($0)" } ?? "")" } ?? "another process"
                 }
                 problems[k] = nil
             } catch StackRunner.Failure.portTaken(let p, let o) { problems[k] = "Port \(p) is already used by \(o)."; clashes[k] = p }
             catch StackRunner.Failure.missingFolder(let f) { problems[k] = "The folder \(f) doesn't exist." }
             catch { problems[k] = "It couldn't be started." }
+        }
+        if !later.isEmpty {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in self?.startParts(stack, parts: later, procs: [], tries: tries + 1) }
         }
         objectWillChange.send()
     }

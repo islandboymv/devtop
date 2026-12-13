@@ -43,7 +43,17 @@ func projectCommand(_ verb: String) {
         }
         usleep(500_000)
     }
-    print(want ? "Still starting after 30 seconds. See: devtop logs \(stack.name)" : "Still running after 30 seconds.")
+    guard want else { print("Still running after 30 seconds."); return }
+    // Say which parts didn't open their port and why, as far as their output tells.
+    let open = Set(Sampler().sample().procs.flatMap { $0.listeners.map(\.port) })
+    let late = stack.parts.filter { (part == nil || $0.name == part) && $0.port.map { !open.contains($0) } ?? false }
+    print("Not running after 30 seconds: " + late.map { "\($0.name) :\($0.port ?? 0)" }.joined(separator: ", "))
+    for p in late {
+        let tail = StackRunner.tail(StackRunner.logPath(stack.root, p.name), lines: 6)
+        if let f = StartDiagnosis.diagnose(tail, root: stack.root) { print("  \(p.name): " + LogText.clean("\(f.title). \(f.detail)")) }
+        else if let last = tail.last { print("  \(p.name): \(LogText.clean(last))") }
+    }
+    print("See: devtop logs \(stack.name)")
 }
 
 func projectStatus() {

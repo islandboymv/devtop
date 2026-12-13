@@ -50,4 +50,21 @@ extension ProjectService {
         a.sin_family = sa_family_t(AF_INET); a.sin_port = port.bigEndian; a.sin_addr.s_addr = inet_addr("127.0.0.1")
         return withUnsafePointer(to: &a) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) == 0 } }
     }
+
+    /// Where a tunnel should dial a local port: the loopback address that answers on it. "localhost" can resolve to [::1]
+    /// while the server only listens on 127.0.0.1, or the other way round. Devtop's own proxy port may not take direct
+    /// connections while its domains are forwarded from ports 80 and 443 on their address, so that address is tried too.
+    public static func loopback(_ port: UInt16, settings: LocalDomainsSettings = .load()) -> (host: String, port: UInt16) {
+        if SystemLookup.connects(host: "127.0.0.1", port: port, timeout: 0.3) { return ("127.0.0.1", port) }
+        if SystemLookup.connects(host: "::1", port: port, timeout: 0.3) { return ("::1", port) }
+        let forwarded: UInt16? = port == settings.httpPort ? 80 : port == settings.httpsPort ? 443 : nil
+        if let f = forwarded, SystemLookup.connects(host: settings.address, port: f, timeout: 0.3) { return (settings.address, f) }
+        return ("127.0.0.1", port)
+    }
+
+    /// `loopback` as "http://host:port", with brackets around an IPv6 address.
+    public static func loopbackURL(_ port: UInt16, scheme: String = "http") -> String {
+        let l = loopback(port)
+        return "\(scheme)://\(l.host.contains(":") ? "[\(l.host)]" : l.host):\(l.port)"
+    }
 }

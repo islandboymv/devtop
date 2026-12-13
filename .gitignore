@@ -7,3 +7,4 @@ dist/
 xcuserdata/
 # Local reports and screenshots made by scripts
 docs/report/
+bundle.log

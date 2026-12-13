@@ -23,7 +23,7 @@ public final class QuickTunnel: @unchecked Sendable {
     public func start() throws {
         guard let bin = Self.binary else { throw DBTools.Failure("cloudflared isn't installed.") }
         process.executableURL = URL(fileURLWithPath: bin)
-        var args = ["tunnel", "--no-autoupdate", "--url", "http://127.0.0.1:\(port)"]
+        var args = ["tunnel", "--no-autoupdate", "--url", ProjectService.loopbackURL(port)]
         if let host { args += ["--http-host-header", host] }
         process.arguments = args
         let err = Pipe()

@@ -294,6 +294,8 @@ public final class StackRunner: @unchecked Sendable {
         self.file = file
         started = Self.read(file).filter { Stop.alive($0.key) }
     }
+    /// Parts started by the app or devtopd that are still running, read from the shared file (for other processes).
+    public static func runningNow(_ file: String = Paths.support + "/running.json") -> [Started] { read(file).filter { Stop.alive($0.key) } }
     static func read(_ file: String) -> [Started] {
         (FileManager.default.contents(atPath: file)).flatMap { try? JSONDecoder().decode([Started].self, from: $0) } ?? []
     }
@@ -370,6 +372,9 @@ public final class StackRunner: @unchecked Sendable {
         guard Stop.alive(s.key) else { forget(s); return false }
         return killpg(s.pid, force ? SIGKILL : SIGTERM) == 0 || kill(s.pid, force ? SIGKILL : SIGTERM) == 0
     }
+
+    /// Asked to stop and not yet exited.
+    public func isStopping(_ s: Started) -> Bool { lock.lock(); defer { lock.unlock() }; return stopping.contains(s.pid) }
 
     private func reaped(_ s: Started, _ e: Exit) {
         lock.lock(); let asked = stopping.remove(s.pid) != nil; lock.unlock()

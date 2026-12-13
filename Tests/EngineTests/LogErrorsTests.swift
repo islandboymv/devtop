@@ -29,3 +29,18 @@ final class LogErrorsTests: XCTestCase {
         XCTAssertEqual(w.new(in: path), [])
     }
 }
+
+final class MissingThingsTests: XCTestCase {
+    /// A part whose command can't run: its only line is the error, and both the error filter and the start diagnosis see it.
+    func testMissingFilesAndCommandsAreErrorsWithAReason() {
+        let py = "/usr/bin/python3: can't open file '/w/shop/missing.py': [Errno 2] No such file or directory"
+        XCTAssertTrue(LogErrors.isError(py))
+        XCTAssertEqual(StartDiagnosis.diagnose([py], root: "/w/shop")?.title, "A file it runs is missing")
+        XCTAssertEqual(StartDiagnosis.diagnose([py], root: "/w/shop")?.detail, "missing.py doesn't exist. Check the part's command and folder.")
+        let zsh = "zsh:1: command not found: pnpm"
+        XCTAssertTrue(LogErrors.isError(zsh))
+        XCTAssertEqual(StartDiagnosis.diagnose(["zsh: command not found: pnpm"], root: "/w")?.title, "pnpm isn't installed")
+        XCTAssertEqual(StartDiagnosis.diagnose(["bash: line 1: bunx: command not found"], root: "/w")?.title, "bunx isn't installed")
+        XCTAssertFalse(LogErrors.isError("web listening on 4023"))
+    }
+}

@@ -89,6 +89,15 @@ public enum StartDiagnosis {
         if has("System limit for number of file watchers reached|EMFILE: too many open files") {
             return Finding(title: "Too many open files", detail: "The file watcher hit the system limit.", fix: nil)
         }
+        let tool = match(#"(?:zsh|bash|sh)(?:: line \d+)?: (?:command not found: ([\w.@/-]+)|([\w.@/-]+): command not found)"#)
+        if tool.count == 3, let name = [tool[1], tool[2]].first(where: { !$0.isEmpty }) {
+            return Finding(title: "\(name) isn't installed", detail: "Its command runs \(name), which this Mac's shell can't find.", fix: nil)
+        }
+        let file = match(#"can't open file '([^']+)'|Cannot find module '([^']+)'|(\S+): No such file or directory"#)
+        if file.count == 4, let f = file[1...].first(where: { !$0.isEmpty }) {
+            let short = f.hasPrefix(root + "/") ? String(f.dropFirst(root.count + 1)) : f
+            return Finding(title: "A file it runs is missing", detail: "\(short) doesn't exist. Check the part's command and folder.", fix: nil)
+        }
         return nil
     }
 

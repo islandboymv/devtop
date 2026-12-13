@@ -114,3 +114,34 @@ final class TunnelLiveTests: XCTestCase {
         print("LIVE insight:", insight.title.replacingOccurrences(of: t.url!, with: "<url>"), "|", insight.text)
     }
 }
+
+final class LoopbackTests: XCTestCase {
+    /// A tunnel dials the address that answers: an IPv6-only server must not be dialled on 127.0.0.1, nor the other way round.
+    func testLoopbackPicksTheAddressThatAnswers() throws {
+        for (family, host) in [(AF_INET, "127.0.0.1"), (AF_INET6, "::1")] {
+            let fd = socket(family, SOCK_STREAM, 0)
+            XCTAssertGreaterThanOrEqual(fd, 0)
+            defer { close(fd) }
+            var port: UInt16 = 0
+            if family == AF_INET {
+                var a = sockaddr_in(); a.sin_family = sa_family_t(AF_INET); a.sin_addr.s_addr = inet_addr("127.0.0.1")
+                _ = withUnsafePointer(to: &a) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
+                var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+                _ = withUnsafeMutablePointer(to: &a) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &len) } }
+                port = UInt16(bigEndian: a.sin_port)
+            } else {
+                var on: Int32 = 1; setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &on, socklen_t(MemoryLayout<Int32>.size))
+                var a = sockaddr_in6(); a.sin6_family = sa_family_t(AF_INET6); a.sin6_addr = in6addr_loopback
+                _ = withUnsafePointer(to: &a) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in6>.size)) } }
+                var len = socklen_t(MemoryLayout<sockaddr_in6>.size)
+                _ = withUnsafeMutablePointer(to: &a) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &len) } }
+                port = UInt16(bigEndian: a.sin6_port)
+            }
+            XCTAssertEqual(listen(fd, 4), 0)
+            let found = ProjectService.loopback(port, settings: .init())
+            XCTAssertEqual(found.host, host)
+            XCTAssertEqual(found.port, port)
+            XCTAssertEqual(ProjectService.loopbackURL(port), host.contains(":") ? "http://[::1]:\(port)" : "http://127.0.0.1:\(port)")
+        }
+    }
+}

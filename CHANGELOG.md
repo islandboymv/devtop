@@ -37,6 +37,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - **Start from a domain.** A domain with nothing listening has a Start button in place of Open when a saved part starts on its port. When none does, the button opens the project's stack with a new part on that port, so you can say how it starts.
 
 ### Fixed
+- **Restarting a part works the first time.** Starting a part straight after stopping it (Restart, `restart_project`, `devtop stop` then `devtop start`) could do nothing: Devtop still saw the old server on its port, especially with its window closed. It now asks the port itself, and waits for a part that is still exiting.
+- A part that can't start because its file or command is missing says so ("missing_file.py doesn't exist", "pnpm isn't installed"), in find_problems, its error lines and `devtop start`, which now names the parts that didn't open their port.
+- `free_port` starts from the "Next free" ports in your PORTS.md, so new ports follow the registry instead of filling old gaps, and never offers a port below 1024. `recent_requests` takes a domain written as a URL.
+- **Public links to a Devtop domain load again.** ngrok was told only a port, dialled `localhost` as [::1] and got "connection refused" (ERR_NGROK_8012); and while ports 80 and 443 are forwarded, Devtop's proxy port doesn't take connections straight to 127.0.0.1:8180. ngrok, cloudflared and the password gate now dial the address that answers: 127.0.0.1, [::1], or the domain's own address on port 80.
 - Mail and SSH can be switched off in Settings › Modules (Mail was missing from the list).
 - Moving a project to another port, and agents asking for a free port, never pick a port Devtop itself uses (mail 8135, dumps 8139, local domains 8143, 8153, 8180).
 - **Long replies from devtopd arrive whole.** Replies over about 8 KB (such as the request log once it filled up) were cut short, so `devtop domains log` and the request list failed to load.

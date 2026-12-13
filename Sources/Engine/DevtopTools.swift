@@ -29,6 +29,8 @@ public enum DevtopTools {
             let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/open"); p.arguments = ["-g", url.absoluteString]
             do { try p.run(); p.waitUntilExit(); return p.terminationStatus == 0 } catch { return false }
         }
+        /// Parts the app (or devtopd) started that are still running.
+        public var running: @Sendable () -> [StackRunner.Started] = { StackRunner.runningNow() }
         public var wait: TimeInterval = 30
         public init() {}
     }
@@ -73,7 +75,7 @@ public enum DevtopTools {
                 return portOwner(p, env)
             },
             MCPTool("free_port", "A port that is free now and not given to another project in the developer's registry. Use it before adding a server or writing a port into .env or a config file.",
-                    properties: ["from": ["type": "integer", "description": "Search from this port up. 4000 for frontends, 8100 for backends when left out."],
+                    properties: ["from": ["type": "integer", "description": "Search from this port up. When left out: the registry's next free port for that kind, else 4000 for frontends and 8100 for backends."],
                                  "kind": ["type": "string", "enum": ["frontend", "backend"]]]) { a in
                 try freePort(a, env)
             },
@@ -165,11 +167,17 @@ public enum DevtopTools {
         guard let url = c.url, env.ask(url) else { throw ToolFailure("Couldn't reach the Devtop app. Is it installed in Applications?") }
         let ports = chosen.compactMap(\.port), want = verb == "start"
         let label = st.name + (a.string("part") != nil ? " · \(chosen[0].name)" : "")
-        guard !ports.isEmpty else { return "\(want ? "Starting" : "Stopping") \(label). Its parts have no port to watch; see read_logs." }
+        let names = Set(chosen.map(\.name))
+        // Stopped means the processes have exited, not only that the ports closed, so a start right after works.
+        func exited() -> Bool { !env.running().contains { $0.root == st.root && names.contains($0.part) } }
+        guard !ports.isEmpty else {
+            if !want { let end = Date().addingTimeInterval(env.wait); while !exited() && Date() < end { Thread.sleep(forTimeInterval: 0.25) } }
+            return "\(want ? "Starting" : exited() ? "Stopped" : "Stopping") \(label)." + (want ? " Its parts have no port to watch; see read_logs." : "")
+        }
         let end = Date().addingTimeInterval(env.wait)
         while true {
             let open = Set(env.procs().flatMap { $0.listeners.map(\.port) })
-            if ports.allSatisfy({ open.contains($0) == want }) {
+            if ports.allSatisfy({ open.contains($0) == want }) && (want || exited()) {
                 return want ? "\(label) is running on " + ports.map { ":\($0)" }.joined(separator: " ") + "." : "\(label) stopped."
             }
             if Date() >= end { break }
@@ -248,7 +256,14 @@ public enum DevtopTools {
     static func freePort(_ a: [String: Any], _ env: Env) throws -> String {
         let used = Set(env.procs().flatMap { $0.listeners.map(\.port) }), r = env.registry()
         let saved = Set(env.stacks().flatMap { $0.parts.compactMap(\.port) })
-        let from = a.int("from").flatMap(UInt16.init(exactly:)) ?? (a.string("kind") == "backend" ? 8100 : 4000)
+        let backend = a.string("kind") == "backend"
+        // Without a starting point: the registry's "Next free" for this kind, else 4000 or 8100. Never below 1024.
+        let declared = r?.declaredNext.filter { d in
+            let words = Set(d.label.lowercased().split { !$0.isLetter }.map(String.init))
+            return !words.isDisjoint(with: backend ? ["be", "api", "backend", "backends"] : ["fe", "web", "frontend", "frontends"])
+        }.map(\.port) ?? []
+        let base: UInt16 = backend ? 8100 : 4000
+        let from = max(1024, a.int("from").flatMap(UInt16.init(exactly:)) ?? declared.first { $0 / 100 == base / 100 } ?? declared.first ?? base)
         let avoid = DevtopPorts.own.union([5000, 7000]) // Devtop's own, and AirPlay Receiver
         guard let p = (from...UInt16.max).first(where: { !used.contains($0) && !saved.contains($0) && !avoid.contains($0) && r?.owner($0) == nil }) else { throw ToolFailure("No free port above \(from).") }
         return "\(p)" + (r == nil ? "" : " (free now and not in the developer's port registry; add it there when you use it)")
@@ -276,7 +291,13 @@ public enum DevtopTools {
     }
 
     static func recentRequests(_ a: [String: Any]) throws -> String {
-        let domain = a.string("domain").map(DomainName.normalize)
+        // "shop.test", "https://Shop.test/", "shop.test:443/path" all mean shop.test.
+        let domain = a.string("domain").map { d -> String in
+            var h = d.trimmingCharacters(in: .whitespaces)
+            if let r = h.range(of: "://") { h = String(h[r.upperBound...]) }
+            if let slash = h.firstIndex(of: "/") { h = String(h[..<slash]) }
+            return DomainName.normalize(h)
+        }
         let all: [AccessEntry]
         do { all = try DaemonClient().logs(limit: 200, domain: domain) } catch { throw ToolFailure("Devtop's local domains aren't running, so there are no requests to show.") }
         let rows = a.bool("failed_only") ? all.filter { $0.status >= 400 || $0.error != nil } : all

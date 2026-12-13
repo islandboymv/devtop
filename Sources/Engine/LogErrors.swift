@@ -20,6 +20,7 @@ public enum LogErrors {
         #"\bUncaught\b"#,
         #"(^|["\s])(GET|POST|PUT|PATCH|DELETE)\s+\S+.*\s5\d\d(\s|$)"#,
         #"\[(error|fatal)\]"#,
+        #"can't open file|No such file or directory|\[Errno \d+\]|command not found|Cannot find module"#,
     ].map { try! NSRegularExpression(pattern: $0, options: [.anchorsMatchLines]) }
 
     /// Lines that mention errors without being one.

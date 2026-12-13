@@ -56,7 +56,7 @@ final class DevtopToolsTests: XCTestCase {
     func env(procs: [Proc]) -> DevtopTools.Env {
         var e = DevtopTools.Env()
         let s = shop
-        e.stacks = { [s] }; e.procs = { procs }; e.routes = { [] }; e.registry = { nil }; e.wait = 0.2
+        e.stacks = { [s] }; e.procs = { procs }; e.routes = { [] }; e.registry = { nil }; e.running = { [] }; e.wait = 0.2
         return e
     }
 
@@ -95,6 +95,28 @@ final class DevtopToolsTests: XCTestCase {
         XCTAssertEqual(try DevtopTools.freePort(["kind": "backend"], e), "8101")
     }
 
+    func testFreePortFollowsTheRegistrysNextFreeAndNeverGoesLow() throws {
+        var e = env(procs: [])
+        let md = "Next free: Scout FE **3014** · Scout BE **8014** · other FE **4023** · other BE **8140**.\n\n| Port | Project |\n|---|---|\n| 8102 | x |\n"
+        e.registry = { PortRegistry(markdown: md) }
+        XCTAssertTrue(try DevtopTools.freePort([:], e).hasPrefix("4023 "))
+        XCTAssertTrue(try DevtopTools.freePort(["kind": "backend"], e).hasPrefix("8140 "))
+        XCTAssertTrue(try DevtopTools.freePort(["from": 8100], e).hasPrefix("8101 "))   // an explicit start wins
+        XCTAssertEqual(Int(try DevtopTools.freePort(["from": 0], env(procs: [])))!, 1024)
+    }
+
+    /// A restart right after a stop needs the old process gone, not only its port closed.
+    func testStopWaitsUntilTheProcessesHaveExited() throws {
+        var e = env(procs: [])
+        let left = Box()
+        left.count = 3
+        let gone = StackRunner.Started(root: "/w/shop", part: "web", pid: 1, start: 1, log: "")
+        e.running = { left.count -= 1; return left.count > 0 ? [gone] : [] }
+        e.wait = 5
+        XCTAssertEqual(try DevtopTools.control("stop", ["project": "shop", "part": "web"], e), "shop · web stopped.")
+        XCTAssertEqual(left.count, 0)
+    }
+
     func testStopPortLeavesThingsOutsideProjectsAlone() {
         XCTAssertThrowsError(try DevtopTools.stopPort(5432, env(procs: [proc(9, root: nil, ports: [5432])]))) {
             XCTAssertTrue($0.localizedDescription.contains("isn't in a project folder"))
@@ -114,7 +136,7 @@ final class DevtopToolsTests: XCTestCase {
     }
 }
 
-final class Box: @unchecked Sendable { var urls: [URL] = [] }
+final class Box: @unchecked Sendable { var urls: [URL] = []; var count = 0 }
 
 final class AssistantLinkTests: XCTestCase {
     var home = ""

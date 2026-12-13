@@ -18,6 +18,15 @@ public final class LinkGate: @unchecked Sendable {
     private var seen = Set<String>()
     public var counted: Counts { lock.lock(); defer { lock.unlock() }; return counts }
     private var listener: NWListener?
+    private var _upstream: (host: String, port: UInt16)?
+    /// Where requests go, worked out once (it probes addresses) and again after a connection to it fails.
+    private var upstream: (host: String, port: UInt16) {
+        lock.lock(); let u = _upstream; lock.unlock()
+        if let u { return u }
+        let found = ProjectService.loopback(target)
+        lock.lock(); _upstream = found; lock.unlock()
+        return found
+    }
     private let queue = DispatchQueue(label: "devtop.gate", attributes: .concurrent)
 
     public init(target: UInt16, hostHeader: String?, password: String? = nil) {
@@ -85,8 +94,9 @@ public final class LinkGate: @unchecked Sendable {
         }
         if let h = hostHeader { lines.insert("Host: \(h)", at: 1) }
         if !upgrade { lines.append("Connection: close") }
-        let up = NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: target)!, using: .tcp)
-        up.stateUpdateHandler = { s in
+        let to = upstream
+        let up = NWConnection(host: NWEndpoint.Host(to.host), port: NWEndpoint.Port(rawValue: to.port)!, using: .tcp)
+        up.stateUpdateHandler = { [weak self] s in
             switch s {
             case .ready:
                 up.send(content: Data((lines.joined(separator: "\r\n") + "\r\n\r\n").utf8) + rest, completion: .contentProcessed { _ in })
@@ -94,6 +104,7 @@ public final class LinkGate: @unchecked Sendable {
             case .failed, .cancelled:
                 c.cancel()
             case .waiting:
+                if let self { self.lock.lock(); self._upstream = nil; self.lock.unlock() }
                 let r = "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
                 c.send(content: Data(r.utf8), contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in c.cancel() })
                 up.cancel()
