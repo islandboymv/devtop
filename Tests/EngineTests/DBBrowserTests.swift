@@ -4,7 +4,7 @@ import XCTest
 final class DBBrowserTests: XCTestCase {
     func testOnlyQueriesThatReadAreAllowed() {
         for ok in ["SELECT 1", "select * from users;", "  WITH t AS (SELECT 1) SELECT * FROM t", "SHOW TABLES", "EXPLAIN SELECT 1",
-                   "select ';' as semi", "select 1 -- just a note", "select /* note */ 1", "DESCRIBE users", "(SELECT 1)",
+                   "select ';' as semi", "select '-- not a comment', '#', '/*', '$$' as x", "select 1 - -1", "DESCRIBE users", "(SELECT 1)",
                    "select start, release, \"update\" from events", "select replace(name, 'a', 'b') from t", "select 'it''s'",
                    "select * from orders where status = 'paid' order by created_at desc"] {
             XCTAssertNil(DBBrowser.refusal(ok), ok)
@@ -19,7 +19,9 @@ final class DBBrowserTests: XCTestCase {
                     "SELECT '\\'; COMMIT; DROP TABLE t; SELECT '", "SELECT 1--1; ROLLBACK; SET SESSION TRANSACTION READ WRITE; DROP TABLE t",
                     "SELECT 1 /*! ; DROP TABLE t */", "select * into\noutfile '/tmp/x' from t", "select * from t into dumpfile '/tmp/x'",
                     "SELECT 'unclosed; DROP TABLE t", "select lo_export(1, '/tmp/x')", "SELECT pg_terminate_backend(42)",
-                    "select set_config('default_transaction_read_only', 'off', false)", "select 1 for share"] {
+                    "select set_config('default_transaction_read_only', 'off', false)", "select 1 for share", "select 1 -- just a note", "select /* note */ 1",
+                    "SELECT 1 -- '\n; COMMIT; BEGIN READ WRITE; DELETE FROM users; COMMIT; --'", "SELECT 1 /* ' */; DROP TABLE t; /* ' */",
+                    "SELECT 1 # '\n; DROP TABLE t; # '", "SELECT $$'$$; DROP TABLE t; SELECT '$$'", "SELECT $a$'$a$"] {
             XCTAssertNotNil(DBBrowser.refusal(bad), bad)
         }
     }
@@ -49,7 +51,7 @@ final class DBBrowserTests: XCTestCase {
         let my = DBServer(id: "t", name: "t", type: "MySQL", version: "8", port: 3306, running: true, managed: false)
         let t = DBBrowser.Table(schema: "app", name: "we\"ird", rows: nil)
         XCTAssertEqual(DBBrowser.select(pg, table: t, filter: " id > 3 ", sort: ("created at", false), offset: 500),
-                       "SELECT * FROM \"app\".\"we\"\"ird\" WHERE id > 3 ORDER BY \"created at\" DESC LIMIT 500 OFFSET 500")
+                       "SELECT * FROM \"app\".\"we\"\"ird\" WHERE (id > 3) ORDER BY \"created at\" DESC LIMIT 500 OFFSET 500")
         XCTAssertEqual(DBBrowser.select(my, table: .init(schema: nil, name: "a`b", rows: nil), filter: "", sort: nil, offset: -5),
                        "SELECT * FROM `a``b` LIMIT 500 OFFSET 0")
     }

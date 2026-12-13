@@ -64,7 +64,7 @@ public enum DBBrowser {
     /// How many rows match, counted exactly.
     public static func count(_ s: DBServer, _ db: String, table: Table, filter: String = "") throws -> Int {
         let f = filter.trimmingCharacters(in: .whitespacesAndNewlines)
-        let r = try run(s, db, "SELECT COUNT(*) FROM \(qualified(s, table))" + (f.isEmpty ? "" : " WHERE \(f)"))
+        let r = try run(s, db, "SELECT COUNT(*) FROM \(qualified(s, table))" + (f.isEmpty ? "" : " WHERE (\(f))"))
         return r.rows.first?.first.flatMap { $0.flatMap(Int.init) } ?? 0
     }
 
@@ -74,7 +74,7 @@ public enum DBBrowser {
     static func select(_ s: DBServer, table: Table, filter: String, sort: (column: String, ascending: Bool)?, offset: Int) -> String {
         let f = filter.trimmingCharacters(in: .whitespacesAndNewlines)
         var q = "SELECT * FROM \(qualified(s, table))"
-        if !f.isEmpty { q += " WHERE \(f)" }
+        if !f.isEmpty { q += " WHERE (\(f))" }
         if let sort { q += " ORDER BY \(ident(s, sort.column)) \(sort.ascending ? "ASC" : "DESC")" }
         return q + " LIMIT \(limit) OFFSET \(max(0, offset))"
     }
@@ -91,7 +91,9 @@ public enum DBBrowser {
         // A backslash means different things to each server and to the mysql client (\! runs a shell command).
         if sql.contains("\\") { return "Backslashes aren't allowed here: the servers and their clients read them differently." }
         if sql.unicodeScalars.contains(where: { $0.value < 32 && $0 != "\n" && $0 != "\r" && $0 != "\t" }) { return "The query has control characters in it." }
-        let bare = stripped(sql)
+        guard let bare = stripped(sql) else {
+            return "Comments and $-quoted text aren't allowed here: PostgreSQL and MySQL read them differently, so Devtop can't be sure the query only reads."
+        }
         var body = bare.trimmingCharacters(in: .whitespacesAndNewlines)
         while body.hasSuffix(";") { body = String(body.dropLast()).trimmingCharacters(in: .whitespacesAndNewlines) }
         if body.isEmpty { return "Type a query first." }
@@ -115,10 +117,11 @@ public enum DBBrowser {
     }
 
     /// The SQL with strings and quoted names blanked out, read the way both servers agree on: '…' with '' inside, "…"
-    /// and `…` with the quote doubled. Comments are not set aside, since the servers don't agree on them (MySQL needs a
-    /// space after --, runs /*! … */, and takes # as a comment where PostgreSQL takes it as an operator): what is in
-    /// them counts as code, so a ";" there refuses the query. Backslashes never get here.
-    static func stripped(_ sql: String) -> String {
+    /// and `…` with the quote doubled. Nil when there is a comment or $-quoting outside them, which the servers don't
+    /// agree on (MySQL needs a space after --, runs /*! … */ and takes # as a comment where PostgreSQL takes it as an
+    /// operator; $$ … $$ is a string only to PostgreSQL), so a quote inside one could hide a second statement.
+    /// Backslashes never get here.
+    static func stripped(_ sql: String) -> String? {
         var out = "", i = sql.startIndex
         while i < sql.endIndex {
             let c = sql[i]
@@ -136,6 +139,8 @@ public enum DBBrowser {
                 guard closed else { out.append(contentsOf: sql[i...]); break }
                 out += c == "'" ? "''" : "x"; i = j; continue
             }
+            let next = sql.index(after: i) < sql.endIndex ? sql[sql.index(after: i)] : nil
+            if c == "#" || c == "$" || (c == "-" && next == "-") || (c == "/" && next == "*") { return nil }
             out.append(c); i = sql.index(after: i)
         }
         return out
@@ -157,14 +162,14 @@ public enum DBBrowser {
         while body.hasSuffix(";") { body = String(body.dropLast()) }
         switch s.engine {
         case "postgresql":
-            let out = try exec(s.binaries + "/bin/psql", DBTools.pg(s, db) + ["-X", "--csv", "-v", "ON_ERROR_STOP=1", "-c", body],
+            let out = try exec(s.binaries + "/bin/psql", DBTools.pg(s, db) + ["-X", "--csv", "-v", "ON_ERROR_STOP=1", "-v", "FETCH_COUNT=1000", "-c", body],
                                env: ["PGOPTIONS": "-c default_transaction_read_only=on -c statement_timeout=15000"])
             return parseCSV(out)
         case "mysql", "mariadb":
             let script = "SET SESSION TRANSACTION READ ONLY; SET SESSION max_execution_time = 15000; START TRANSACTION READ ONLY; \(body); ROLLBACK;"
             // MariaDB names the timeout differently and ignores a setting it doesn't know only when told to.
             let fixed = s.engine == "mariadb" ? script.replacingOccurrences(of: "SET SESSION max_execution_time = 15000; ", with: "SET SESSION max_statement_time = 15; ") : script
-            let out = try exec(s.binaries + "/bin/mysql", DBTools.my(s) + ["--batch", "--binary-mode", "--default-character-set=utf8mb4", "--database=" + db, "-e", fixed], env: [:])
+            let out = try exec(s.binaries + "/bin/mysql", DBTools.my(s) + ["--batch", "--quick", "--binary-mode", "--default-character-set=utf8mb4", "--database=" + db, "-e", fixed], env: [:])
             return parseTabs(out)
         default:
             throw Refused(message: "\(s.type) has no tables to browse.")

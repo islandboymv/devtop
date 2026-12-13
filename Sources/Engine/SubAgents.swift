@@ -52,13 +52,21 @@ public enum SubAgents {
         let base_ = Git.branch(cwd)
         return found.map { a in
             var a = a
-            if let w = a.worktree, fm.fileExists(atPath: w) {
-                a.changed = Git.info(w).map { $0.changed + $0.untracked }
-                if let b = a.branch, let main = base_ { a.commits = Git.count(cwd, "\(main)..\(b)") }
-            }
+            guard let w = a.worktree, fm.fileExists(atPath: w) else { return a }
+            // git runs only while the agent works; a finished one keeps the figures it ended with.
+            let key = a.id + "|" + w
+            if !a.working(), let c = cached(key) { a.changed = c.changed; a.commits = c.commits; return a }
+            a.changed = Git.info(w).map { $0.changed + $0.untracked }
+            if let b = a.branch, let main = base_ { a.commits = Git.count(cwd, "\(main)..\(b)") }
+            let figures = (a.changed, a.commits)
+            cacheLock.lock(); gitCache[key] = figures; cacheLock.unlock()
             return a
         }
     }
+
+    private static let cacheLock = NSLock()
+    nonisolated(unsafe) private static var gitCache: [String: (changed: Int?, commits: Int?)] = [:]
+    private static func cached(_ key: String) -> (changed: Int?, commits: Int?)? { cacheLock.lock(); defer { cacheLock.unlock() }; return gitCache[key] }
 
     static func parse(_ data: Data, id: String, started: Date, lastActive: Date) -> SubAgent? {
         guard let j = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }

@@ -22,7 +22,9 @@ struct DatabaseBrowser: View {
     @State private var table: DBBrowser.Table?
     @State private var filter = ""
     @State private var applied = ""
-    @State private var sort: (column: String, ascending: Bool)?
+    @State private var sort: (index: Int, ascending: Bool)?
+    /// Each load's number: a result arriving after a newer request started is dropped.
+    @State private var generation = 0
     @State private var offset = 0
     @State private var total: Int?
     @State private var sql = ""
@@ -57,7 +59,10 @@ struct DatabaseBrowser: View {
         }
         .frame(minWidth: 980, idealWidth: 1100, minHeight: 620, idealHeight: 700)
         .task { await loadTables() }
-        .onChange(of: mode) { _, m in if m == .rows { Task { await loadRows() } } else { result = nil; problem = nil; took = nil } }
+        .onChange(of: mode) { _, m in
+            sort = nil; generation += 1 // a sort or load from the other mode doesn't carry over
+            if m == .rows { Task { await loadRows() } } else { result = nil; problem = nil; took = nil; loading = false }
+        }
     }
 
     // MARK: Tables
@@ -114,15 +119,15 @@ struct DatabaseBrowser: View {
                 Notice(symbol: "exclamationmark.triangle", tone: .critical, title: mode == .query ? "The query didn't run" : "Couldn't read it", text: problem)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else if let result, !result.columns.isEmpty {
-                DataGrid(result: result, sortColumn: sort?.column, ascending: sort?.ascending ?? true) { c in
+                DataGrid(result: result, sortIndex: sort?.index, ascending: sort?.ascending ?? true) { i in
+                    let asc = sort?.index == i ? !(sort?.ascending ?? true) : true
+                    sort = (i, asc)
                     if mode == .rows {
-                        sort = sort?.column == c ? (c, !(sort?.ascending ?? true)) : (c, true); offset = 0
+                        offset = 0
                         Task { await loadRows() }
                     } else {
                         // A query's result is sorted here; its own ORDER BY is untouched.
-                        let asc = sort?.column == c ? !(sort?.ascending ?? true) : true
-                        sort = (c, asc)
-                        if let i = result.columns.firstIndex(of: c) {
+                        if i < result.columns.count {
                             self.result?.rows.sort { a, b in
                                 let x = a[i] ?? "", y = b[i] ?? ""
                                 let o = Double(x).flatMap { dx in Double(y).map { dx < $0 } } ?? (x.localizedStandardCompare(y) == .orderedAscending)
@@ -197,22 +202,34 @@ struct DatabaseBrowser: View {
 
     private func loadRows() async {
         guard mode == .rows, let t = table else { return }
-        loading = true; problem = nil; defer { loading = false }
-        let s = self.s, db = request.database, f = applied, sort = self.sort, offset = self.offset, start = Date()
-        do {
-            let r = try await Task.detached { try DBBrowser.rows(s, db, table: t, filter: f, sort: sort, offset: offset) }.value
-            took = Date().timeIntervalSince(start); result = r
-            if total == nil { total = try? await Task.detached { try DBBrowser.count(s, db, table: t, filter: f) }.value }
-        } catch { result = nil; problem = error.localizedDescription }
+        generation += 1
+        let mine = generation
+        loading = true; problem = nil
+        // Sorting is by the column's position in the last result, so two columns with one name stay apart.
+        let column = sort.flatMap { s in result.flatMap { s.index < $0.columns.count ? $0.columns[s.index] : nil }.map { ($0, s.ascending) } }
+        let s = self.s, db = request.database, f = applied, offset = self.offset, start = Date(), wantTotal = total == nil
+        let outcome = await Task.detached { Result { try DBBrowser.rows(s, db, table: t, filter: f, sort: column, offset: offset) } }.value
+        let count = wantTotal ? (try? await Task.detached { try DBBrowser.count(s, db, table: t, filter: f) }.value) : nil
+        guard mine == generation else { return } // a newer table, page or sort is on its way
+        loading = false
+        switch outcome {
+        case .success(let r): took = Date().timeIntervalSince(start); result = r; if wantTotal { total = count }
+        case .failure(let e): result = nil; problem = e.localizedDescription
+        }
     }
 
     private func runQuery() async {
-        loading = true; problem = nil; sort = nil; defer { loading = false }
+        generation += 1
+        let mine = generation
+        loading = true; problem = nil; sort = nil
         let s = self.s, db = request.database, q = sql, start = Date()
-        do {
-            let r = try await Task.detached { try DBBrowser.query(s, db, q) }.value
-            took = Date().timeIntervalSince(start); result = r
-        } catch { result = nil; problem = error.localizedDescription }
+        let outcome = await Task.detached { Result { try DBBrowser.query(s, db, q) } }.value
+        guard mine == generation else { return }
+        loading = false
+        switch outcome {
+        case .success(let r): took = Date().timeIntervalSince(start); result = r
+        case .failure(let e): result = nil; problem = e.localizedDescription
+        }
     }
 }
 
@@ -220,9 +237,9 @@ struct DatabaseBrowser: View {
 /// Click a column's title to sort by it; right-click a cell to copy it or its row.
 struct DataGrid: NSViewRepresentable {
     let result: DBBrowser.Result
-    var sortColumn: String?
+    var sortIndex: Int?
     var ascending = true
-    var onSort: (String) -> Void
+    var onSort: (Int) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -267,8 +284,7 @@ struct DataGrid: NSViewRepresentable {
             }
         }
         for col in table.tableColumns {
-            let name = col.title
-            table.setIndicatorImage(name == sortColumn ? NSImage(named: ascending ? "NSAscendingSortIndicator" : "NSDescendingSortIndicator") : nil, in: col)
+            table.setIndicatorImage(Int(col.identifier.rawValue) == sortIndex ? NSImage(named: ascending ? "NSAscendingSortIndicator" : "NSDescendingSortIndicator") : nil, in: col)
         }
         table.reloadData()
     }
@@ -284,7 +300,7 @@ struct DataGrid: NSViewRepresentable {
     final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate {
         weak var table: NSTableView?
         var result: DBBrowser.Result?
-        var onSort: (String) -> Void = { _ in }
+        var onSort: (Int) -> Void = { _ in }
         private let font = NSFont.monospacedSystemFont(ofSize: NSFont.smallSystemFontSize + 1, weight: .regular)
 
         func numberOfRows(in tableView: NSTableView) -> Int { result?.rows.count ?? 0 }
@@ -307,7 +323,7 @@ struct DataGrid: NSViewRepresentable {
             return field
         }
 
-        func tableView(_ tableView: NSTableView, didClick tableColumn: NSTableColumn) { onSort(tableColumn.title) }
+        func tableView(_ tableView: NSTableView, didClick tableColumn: NSTableColumn) { if let i = Int(tableColumn.identifier.rawValue) { onSort(i) } }
 
         // Right-click: copy the cell, or the selected rows.
         func menuNeedsUpdate(_ menu: NSMenu) {

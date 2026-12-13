@@ -369,7 +369,7 @@ struct AgentCard: View {
             while !Task.isCancelled {
                 let found = await Task.detached(priority: .utility) { SubAgents.of(cwd: cwd, since: since) }.value
                 if found != agents { withAnimation(Motion.content) { agents = found } }
-                try? await Task.sleep(for: .seconds(5))
+                try? await Task.sleep(for: .seconds(found.contains { $0.working() } ? 5 : 30)) // quiet once they're done
             }
         }
     }
