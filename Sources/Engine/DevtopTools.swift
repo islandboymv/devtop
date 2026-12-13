@@ -8,7 +8,9 @@ public enum DevtopTools {
     worker…), each with a fixed port from the developer's port registry, and often a local domain such as shop.test.
     Use these tools instead of starting servers yourself: start_project and stop_project keep logs, ports and domains \
     the way the developer set them up. Before picking a port, call free_port. When something fails, read_logs and \
-    find_problems say why. Never stop a process you didn't start without asking.
+    find_problems say why. After starting a project or changing its code or config, call wait_for_problem to hear at \
+    once if a part crashes or logs an error, instead of checking the logs over and over; pass the cursor it returns to \
+    the next call so nothing is missed. Never stop a process you didn't start without asking.
     """
 
     /// Where things live; tests point these elsewhere.
@@ -32,6 +34,8 @@ public enum DevtopTools {
         /// Parts the app (or devtopd) started that are still running.
         public var running: @Sendable () -> [StackRunner.Started] = { StackRunner.runningNow() }
         public var wait: TimeInterval = 30
+        /// Follows every project's logs and crashes for wait_for_problem and the problems resources.
+        public var problems = ProblemWatch()
         public init() {}
     }
 
@@ -64,6 +68,12 @@ public enum DevtopTools {
             },
             MCPTool("find_problems", "What is wrong right now: ports used by the wrong project, clashes, servers stuck at high CPU or with growing memory, processes left behind, and why parts of saved projects failed to start.") { _ in
                 findProblems(env)
+            },
+            MCPTool("wait_for_problem", "Wait until something goes wrong in a project, then say what: a part crashed or stopped unexpectedly, or printed a new error (with the lines around it and the likely cause). Use it after start_project, restart_project, or a change to code, .env or config, to see whether it broke something; also while the developer tries the app. Returns at once when a problem is already waiting after `since`. Ends after timeout_seconds with \"No new problems\". Every answer ends with a cursor: pass it as `since` next time so problems in between aren't missed.",
+                    properties: ["project": project, "folder": folder,
+                                 "timeout_seconds": ["type": "number", "description": "How long to wait. 60 when left out; at most 300."],
+                                 "since": ["type": "string", "description": "The cursor from the last wait_for_problem. Leave out to wait for problems from now on."]]) { a, call in
+                try waitForProblem(a, env, call)
             },
             MCPTool("list_ports", "Every TCP port listening on this Mac: the process, its project, and which project the port registry gives it to.",
                     properties: ["project": ["type": "string", "description": "Only this project's ports."]]) { a in
@@ -229,6 +239,65 @@ public enum DevtopTools {
             out.append("• Port \(c.port) is saved for more than one project: " + c.owners.map { "\(($0.root as NSString).lastPathComponent) · \($0.part)" }.joined(separator: ", "))
         }
         return out.isEmpty ? "Nothing is wrong right now." : out.joined(separator: "\n")
+    }
+
+    // MARK: - Problems as they happen
+
+    static func waitForProblem(_ a: [String: Any], _ env: Env, _ call: MCPCall) throws -> String {
+        let w = env.problems
+        var roots: Set<String>? = nil, label = "your projects"
+        if a.string("project") != nil || a.string("folder") != nil {
+            let st = try stack(a, env); roots = [st.root]; label = st.name
+        } else if env.stacks().isEmpty && env.running().isEmpty {
+            throw ToolFailure("No projects are saved in Devtop and none are running, so there is nothing to watch.")
+        }
+        w.start()
+        let timeout = min(max(a.double("timeout_seconds") ?? 60, 0), 300)
+        var note = ""
+        let after: Int
+        if let since = a.string("since") {
+            if let n = w.position(since) { after = n } else { after = w.current; note = "That cursor is from an earlier session of Devtop's tools, so this watched from now.\n" }
+        } else { after = w.current }
+        call.whenCancelled { w.wake() }
+        let r = w.wait(after: after, roots: roots, until: w.sources.now().addingTimeInterval(timeout), cancelled: { call.isCancelled })
+        if call.isCancelled { throw ToolFailure("Cancelled.") }
+        let cursor = "\n\ncursor: \(w.cursor(r.next)) (pass it as since to the next wait_for_problem)"
+        if r.problems.isEmpty {
+            let secs = timeout == timeout.rounded() ? "\(Int(timeout))" : String(format: "%.1f", timeout)
+            return note + "No new problems in \(label) in \(secs) seconds." + cursor
+        }
+        let shown = r.problems.suffix(10)
+        let more = r.problems.count > shown.count ? "\(r.problems.count - shown.count) earlier problems not shown.\n\n" : ""
+        return note + more + shown.map(\.text).joined(separator: "\n\n") + cursor
+    }
+
+    /// One resource per saved project, devtop://projects/<name>/problems: its recent problems as text. Subscribers
+    /// hear when a new one arrives.
+    public static func resources(_ env: Env = Env()) -> MCPResources {
+        @Sendable func uri(_ st: Stack) -> String { "devtop://projects/\(st.name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? st.name)/problems" }
+        return MCPResources(list: {
+            env.problems.start()
+            return env.stacks().sorted { $0.name.lowercased() < $1.name.lowercased() }.map {
+                .init(uri: uri($0), name: "\($0.name) problems", title: "\($0.name): problems",
+                      description: "Crashes and new errors in \($0.name)'s parts while Devtop's tools are connected. Subscribe to hear about new ones.")
+            }
+        }, read: { u in
+            guard let st = env.stacks().first(where: { uri($0) == u }) else { return nil }
+            env.problems.start()
+            let list = env.problems.recent(st.root)
+            let f = DateFormatter(); f.dateFormat = "HH:mm:ss"
+            let from = env.problems.since.map { " since \(f.string(from: $0))" } ?? ""
+            if list.isEmpty { return "No problems in \(st.name)\(from)." }
+            return "Problems in \(st.name)\(from), newest last:\n\n" + list.map(\.text).joined(separator: "\n\n")
+                + "\n\ncursor: \(env.problems.cursor(env.problems.current))"
+        }, watch: { changed in
+            let stacks = env.stacks
+            env.problems.observe { p in
+                // A project saved under another name than its folder still maps by its root.
+                if let st = stacks().first(where: { $0.root == p.root }) { changed(uri(st)) }
+            }
+            env.problems.start()
+        })
     }
 
     // MARK: - Ports

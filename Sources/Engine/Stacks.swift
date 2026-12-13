@@ -378,8 +378,53 @@ public final class StackRunner: @unchecked Sendable {
 
     private func reaped(_ s: Started, _ e: Exit) {
         lock.lock(); let asked = stopping.remove(s.pid) != nil; lock.unlock()
+        // Noted before it leaves running.json, so a watcher in another process (devtop mcp) never takes it for a
+        // part that vanished without a word.
+        Self.record(ExitRecord(s, e, asked: asked), in: exitsFile)
         forget(s)
         if !asked { exited?(s, e) }
+    }
+
+    /// How a part ended, kept in exits.jsonl beside running.json so other processes can hear about crashes.
+    public struct ExitRecord: Codable, Sendable, Equatable {
+        public let root: String, part: String, pid: Int32, log: String
+        public let code: Int32?, signal: Int32?
+        /// Devtop was asked to stop it: not a problem.
+        public let asked: Bool
+        public let at: Date
+        public init(root: String, part: String, pid: Int32, log: String, code: Int32?, signal: Int32?, asked: Bool, at: Date = Date()) {
+            self.root = root; self.part = part; self.pid = pid; self.log = log; self.code = code; self.signal = signal; self.asked = asked; self.at = at
+        }
+        init(_ s: Started, _ e: Exit, asked: Bool) {
+            self.init(root: s.root, part: s.part, pid: s.pid, log: s.log, code: e.code, signal: e.signal, asked: asked)
+        }
+        public var exit: Exit { Exit(code: code, signal: signal) }
+    }
+    public var exitsFile: String { Self.exitsFile(running: file) }
+    public static func exitsFile(running: String = Paths.support + "/running.json") -> String {
+        (running as NSString).deletingLastPathComponent + "/exits.jsonl"
+    }
+    /// Appends one line; keeps the file small by dropping the oldest lines past 64 KB.
+    static func record(_ r: ExitRecord, in path: String) {
+        let enc = JSONEncoder(); enc.dateEncodingStrategy = .secondsSince1970
+        guard let d = try? enc.encode(r) else { return }
+        let lockFD = open(path + ".lock", O_CREAT | O_RDWR, 0o600)
+        if lockFD >= 0 { flock(lockFD, LOCK_EX) }
+        defer { if lockFD >= 0 { flock(lockFD, LOCK_UN); close(lockFD) } }
+        try? FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        if let old = FileManager.default.contents(atPath: path), old.count > 65_536 {
+            let lines = String(decoding: old, as: UTF8.self).split(separator: "\n").suffix(100)
+            FileManager.default.createFile(atPath: path, contents: Data((lines.joined(separator: "\n") + "\n").utf8), attributes: [.posixPermissions: 0o600])
+        }
+        let fd = open(path, O_WRONLY | O_APPEND | O_CREAT, 0o600)
+        guard fd >= 0 else { return }
+        defer { close(fd) }
+        let line = d + Data("\n".utf8)
+        _ = line.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
+    }
+    public static func readExits(_ data: Data) -> [ExitRecord] {
+        let dec = JSONDecoder(); dec.dateDecodingStrategy = .secondsSince1970
+        return data.split(separator: UInt8(ascii: "\n")).compactMap { try? dec.decode(ExitRecord.self, from: Data($0)) }
     }
 
     /// The last lines a part wrote, for saying why it stopped.
