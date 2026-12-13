@@ -247,6 +247,7 @@ struct RootView: View {
         .windowBackdrop() // behind the whole window, title bar and full screen included
         .sheet(item: $model.logs) { LogViewer(request: $0) }
         .sheet(item: $model.dbSetup) { DatabaseSetupSheet(request: $0, model: model) }
+        .sheet(item: $model.dbBrowse) { DatabaseBrowser(request: $0) }
         .sheet(isPresented: $model.diagnoseSheet) { DiagnoseSheet(model: model) }
         .sheet(item: $model.domainTarget) { DomainSheet(server: $0, model: model, store: model.domains) }
         .sheet(isPresented: $welcome) { WelcomeSheet(model: model, store: model.modules) }
@@ -257,6 +258,11 @@ struct RootView: View {
         .onReceive(NotificationCenter.default.publisher(for: Tour.open)) { n in
             if n.object as? String == "welcome" { welcome = true } else if n.object as? String == "close" { welcome = false }
             if (n.object as? String)?.hasPrefix("settings") == true { openSettings() }
+            // Screenshots of the database browser: DEVTOP_SHOT_DB="<port> <database> <binaries folder> <type>" names a real server to read.
+            if n.object as? String == "db-browse", Demo.on, let spec = ProcessInfo.processInfo.environment["DEVTOP_SHOT_DB"]?.split(separator: " ").map(String.init),
+               spec.count == 4, let port = UInt16(spec[0]) {
+                model.dbBrowse = DBBrowseRequest(server: DBServer(id: "shot", name: spec[3], type: spec[3], version: "", port: port, running: true, managed: false, binaries: spec[2]), database: spec[1])
+            }
         }
         .onAppear {
             model.openMain = { openWindow(id: "main") }

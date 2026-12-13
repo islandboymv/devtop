@@ -299,6 +299,13 @@ struct DatabaseCard: View {
                 if s.managed { ActionButton("Logs", symbol: "doc.text") { logs() } }
                 MoreMenu(help: "More actions") {
                     if ["postgresql", "mysql", "mariadb"].contains(s.engine) { Button("New Database…") { model.dbSetup = DBSetupRequest(server: s) } }
+                    if DBBrowser.supports(s), s.running, !dbs.isEmpty {
+                        Menu("Browse") {
+                            ForEach(dbs.filter { !DBBrowser.isSystem($0.name, engine: s.engine) }.map(\.name), id: \.self) { n in
+                                Button(n) { model.dbBrowse = DBBrowseRequest(server: s, database: n) }
+                            }
+                        }
+                    }
                     Button("Copy Connection URL") { Format.copy(connectionURL) }
                     Button("Copy Command-Line Client Command") { Format.copy(clientCommand) }
                     Divider()

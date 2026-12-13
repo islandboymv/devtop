@@ -4,7 +4,8 @@ import Foundation
 /// Nearest git root above a directory, or else the nearest folder with a package manifest.
 struct ProjectFinder {
     private var cache: [String: String?] = [:]
-    private let home = NSHomeDirectory()
+    private let home: String
+    init(home: String = NSHomeDirectory()) { self.home = home }
     private static let manifests = ["package.json", "composer.json", "Cargo.toml", "go.mod", "pyproject.toml", "Package.swift", "Gemfile"]
 
     /// Folders become projects (git init, clone) and stop being ones, so answers are only kept briefly.
@@ -24,7 +25,10 @@ struct ProjectFinder {
             if manifest == nil, Self.manifests.contains(where: { Self.exists(d + "/" + $0) }) { manifest = d }
             d = (d as NSString).deletingLastPathComponent
         }
-        let r = found ?? manifest.map { Self.workspace(of: $0, home: home) ?? $0 }
+        var r = found ?? manifest.map { Self.workspace(of: $0, home: home) ?? $0 }
+        // A checkout kept in a hidden folder inside another project (an agent's worktree in .claude/worktrees, a tool's
+        // copy in .worktrees) is that project's work, not a project of its own.
+        if let inner = r, let hidden = Self.hiddenPart(inner, below: home), let outer = root(for: hidden) { r = outer }
         cache[dir] = .some(r)
         return r
     }
@@ -45,6 +49,15 @@ struct ProjectFinder {
         let apps = dirs.filter { d in manifests.contains { exists(parent + "/" + d + "/" + $0) } }
         guard apps.count >= 2, workspaceMarkers.contains(where: { exists(parent + "/" + $0) }) else { return nil }
         return parent
+    }
+
+    /// The folder holding the first hidden folder on the path ("/h/dev/shop" for "/h/dev/shop/.claude/worktrees/x"),
+    /// when there is a folder above it below home (~/.config/tool is not inside a project).
+    static func hiddenPart(_ path: String, below home: String) -> String? {
+        guard path.hasPrefix(home + "/") else { return nil }
+        let parts = path.dropFirst(home.count + 1).split(separator: "/")
+        guard let i = parts.firstIndex(where: { $0.hasPrefix(".") }), i >= 1 else { return nil }
+        return home + "/" + parts[..<i].joined(separator: "/")
     }
 
     private static func exists(_ p: String) -> Bool { var s = stat(); return lstat(p, &s) == 0 }

@@ -188,6 +188,8 @@ struct Digest {
     private var moduleWatch: AnyCancellable?
     @Published var logs: LogRequest?
     @Published var dbSetup: DBSetupRequest?
+    /// Opens the database browser.
+    @Published var dbBrowse: DBBrowseRequest?
     /// Asks Services to open New Database Server (from the welcome).
     @Published var newDBServer = false
     /// A project page to open on Projects (its folder), from a link, the menu bar or a notification.

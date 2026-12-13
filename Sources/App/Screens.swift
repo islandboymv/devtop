@@ -211,6 +211,51 @@ struct TimeAxis: View, Animatable {
     }
 }
 
+/// The agents a session started (Claude Code's subagents): what each was asked to do, whether it is still working,
+/// and the copy of the repo it works in.
+struct SubAgentList: View {
+    let agents: [SubAgent]
+    @State private var all = false
+    var body: some View {
+        let working = agents.filter { $0.working() }.count
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                Text("Agents").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                Text(working > 0 ? "\(working) of \(agents.count) working" : "\(agents.count) finished").font(.caption).foregroundStyle(.tertiary)
+            }
+            .help("Agents this session started. They run inside its process, so they have no processes of their own; Devtop reads Claude Code's short note about each, never the conversation.")
+            ForEach(Array(agents.prefix(all ? agents.count : 4))) { a in row(a) }
+            if agents.count > 4 { ShowAllButton(count: agents.count, expanded: all) { all.toggle() } }
+        }
+    }
+    private func row(_ a: SubAgent) -> some View {
+        let on = a.working(), end = on ? Date() : a.lastActive
+        return HStack(spacing: 8) {
+            Dot(tone: on ? .good : .neutral)
+            Text(a.task).lineLimit(1).truncationMode(.tail)
+            if let b = a.branch {
+                Text([b.replacingOccurrences(of: "worktree-", with: ""), a.changed.flatMap { $0 > 0 ? "\($0) changed" : nil }, a.commits.flatMap { $0 > 0 ? "\($0) \($0 == 1 ? "commit" : "commits")" : nil }]
+                        .compactMap { $0 }.joined(separator: " · "))
+                    .foregroundStyle(Color(nsColor: (a.changed ?? 0) > 0 ? Tone.warning.color : Tone.info.color)).lineLimit(1).truncationMode(.middle)
+            }
+            Spacer(minLength: 8)
+            Text(on ? AgentAnalysis.span(end.timeIntervalSince(a.started)) : "done · " + AgentAnalysis.span(end.timeIntervalSince(a.started)))
+                .monospacedDigit().foregroundStyle(.secondary).fixedSize()
+        }
+        .font(.caption)
+        .contentShape(Rectangle())
+        .help([a.task, [a.kind, a.model].compactMap { $0 }.joined(separator: " · "), on ? "Working" : "Last active \(a.lastActive.formatted(date: .omitted, time: .shortened))", a.worktree.map { "Works in \($0)" }].compactMap { $0 }.joined(separator: "\n"))
+        .contextMenu {
+            if let w = a.worktree, FileManager.default.fileExists(atPath: w) {
+                if let e = Integrations.editor { Button("Open Its Worktree in \(e.name)") { Integrations.open(w, in: e) } }
+                Button("Show Its Worktree in Finder") { NSWorkspace.shared.open(URL(fileURLWithPath: w)) }
+                if let b = a.branch { Button("Copy Branch Name") { Format.copy(b) } }
+            }
+            Button("Copy Task") { Format.copy(a.task) }
+        }
+    }
+}
+
 /// One session across the axis: a quiet track while it ran, green where it was working.
 struct SessionLane: View, Animatable {
     let record: AgentRecord
@@ -241,6 +286,8 @@ struct AgentCard: View {
     var cores = 1
     var ram: UInt64 = 0
     private var folder: String { session.projectRoot ?? session.proc.cwd }
+    @State private var agents: [SubAgent] = []
+    private var agentsWorking: Bool { agents.contains { $0.working() } }
     var body: some View {
         let notes = AgentAnalysis.notes(session: session, record: record, git: git)
         let top = session.children.sorted { ($0.cpu ?? 0, $0.memory ?? 0) > ($1.cpu ?? 0, $1.memory ?? 0) }
@@ -253,7 +300,7 @@ struct AgentCard: View {
                     Text("\(session.tool) · since \(since)").font(.callout).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 8)
-                StatusTag(session.working ? "Working" : "Idle", session.working ? .good : .neutral)
+                StatusTag(session.working || agentsWorking ? "Working" : "Idle", session.working || agentsWorking ? .good : .neutral)
             }
             // One line of load, branch and what it started.
             HStack(spacing: 8) {
@@ -282,6 +329,7 @@ struct AgentCard: View {
                     }
                 }
             }
+            if !agents.isEmpty { SubAgentList(agents: agents) }
             let worth = notes.filter { $0.tone != .good }.prefix(2)
             ForEach(Array(worth)) { n in
                 Label { Text(n.text).lineLimit(1) } icon: { Image(systemName: n.icon).foregroundStyle(Color(nsColor: n.tone.color)) }
@@ -315,6 +363,15 @@ struct AgentCard: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .contentPanel(cornerRadius: Metrics.radius)
         .help(folder)
+        .task(id: session.proc.key) { // the agents it started: read from Claude Code's notes about them, every few seconds
+            guard session.tool == "Claude Code" else { return }
+            let cwd = session.proc.cwd, since = Date(timeIntervalSince1970: Double(session.proc.key.start) / 1e6)
+            while !Task.isCancelled {
+                let found = await Task.detached(priority: .utility) { SubAgents.of(cwd: cwd, since: since) }.value
+                if found != agents { withAnimation(Motion.content) { agents = found } }
+                try? await Task.sleep(for: .seconds(5))
+            }
+        }
     }
 
     /// "19:17" today, "3 Dec 19:17" before.

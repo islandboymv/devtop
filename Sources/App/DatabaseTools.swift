@@ -234,6 +234,10 @@ struct ProjectDatabases: View {
             case .ready(let s)? where u.engine != "redis" && u.database != nil:
                 let db = u.database ?? "", list = backups[key(u)] ?? []
                 HStack(spacing: 6) {
+                    if DBBrowser.supports(s) {
+                        ActionButton("Browse", symbol: "tablecells") { model.dbBrowse = DBBrowseRequest(server: s, database: db) }
+                            .help("Look at \(db)'s tables and rows, and run queries that read")
+                    }
                     ActionButton(working == key(u) ? "Backing Up…" : "Back Up", symbol: "arrow.down.doc") { backup(u, s) }.disabled(working != nil)
                     Menu {
                         if list.isEmpty { Text("No backups yet") }
