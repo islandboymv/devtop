@@ -43,6 +43,13 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - **Start from a domain.** A domain with nothing listening has a Start button in place of Open when a saved part starts on its port. When none does, the button opens the project's stack with a new part on that port, so you can say how it starts.
 
 ### Fixed
+- The database browser also checks functions called through quoted names, and refuses `pg_sleep`, statistics resets and advisory locks.
+- Test runs set `CI=true` only for Jest and Vitest, so Playwright and other runners behave as they do by hand.
+- A saved project that can't be read (edited by hand, say) no longer hides the others; the file as it was is kept beside it as `stacks.json.unreadable`.
+- .env: an app folder (or its example file) linked to somewhere outside the project is refused with a clear message instead of being written through.
+- .env: a quoted value that never closes properly no longer swallows the lines after it; a team secrets file that sets the same setting twice is refused; a value holding a line or page separator is refused by name while the other settings are still written; a byte order mark is no longer read as part of the first key.
+- Database upgrades: MySQL and MariaDB grants are applied after the databases are restored; MySQL 5.7 and early 8.0 servers with users of their own can be upgraded; an upgrade to MySQL 8.4 or later names the users that sign in with mysql_native_password and stops before changing anything.
+- Database upgrades: rows are counted in the backup's own snapshot (PostgreSQL), or with writes paused while each database is backed up (MySQL, MariaDB), so an app writing during the backup no longer fails the check; a mismatch names the tables that differ.
 - The database browser only runs one statement that reads: queries with comments, `$`-quoting or backslashes are refused (PostgreSQL and MySQL read them differently), the mysql client's own commands are off, server functions with side effects are refused, filters can't reach past their WHERE, and results stream with a cap. A result that arrives after you picked another table is dropped, and sorting follows the column you clicked even when two share a name.
 - Writing .env no longer empties a file it can't read or that isn't UTF-8; nothing is written and the reason is shown.
 - Filling .env from 1Password lists every vault, item and field and asks first, in the app and in `devtop env fill` (`--yes` to skip). It's no longer part of Set Up Everything, a vault a project hasn't used before is pointed out, and references found only in `.env.example` get a warning.
