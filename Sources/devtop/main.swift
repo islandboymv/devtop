@@ -10,6 +10,7 @@ devtop start [project] [part] start a project's stack (default: the project you'
 devtop stop [project] [part]  stop it again
 devtop open [project]         open it in the browser (its local domain when it has one)
 devtop logs [project] [-f]    its output, every part together; -f keeps following
+devtop test [project] [--failed]  run its tests; --failed re-runs only the last failures
 devtop stop <port> [--yes]    stop whatever is listening on a port (SIGTERM; asks first)
 devtop free [from]            next free port, skipping ports in the registry
 devtop projects [--json]      usage by project
@@ -23,7 +24,10 @@ devtop mcp                    serve Devtop's tools to coding agents and assistan
 """
 let args = Array(CommandLine.arguments.dropFirst()), json = args.contains("--json")
 // DEVTOP_SUPPORT points the project commands at another Devtop folder (tests).
-if let d = ProcessInfo.processInfo.environment["DEVTOP_SUPPORT"] { StackFile.path = d + "/stacks.json"; StackRunner.logs = d + "/logs" }
+if let d = ProcessInfo.processInfo.environment["DEVTOP_SUPPORT"] {
+    StackFile.path = d + "/stacks.json"; StackRunner.logs = d + "/logs"
+    TestFile.path = d + "/test-commands.json"; TestFile.resultsPath = d + "/test-results.json"
+}
 let s = Sampler()
 func twice() -> Snapshot { _ = s.sample(); usleep(700_000); return s.sample() }
 func out(_ rows: [[String: Any]]) {
@@ -53,6 +57,7 @@ case "stop" where args.count < 2 || UInt16(args[1]) == nil: projectCommand("stop
 case "down": projectCommand("stop")
 case "open": openProject()
 case "logs": projectLogs()
+case "test", "tests": testCommand()
 case "stop":
     let n = port(), f = s.sample().procs.filter { $0.listeners.contains { $0.port == n } }
     if f.isEmpty { fail("Nothing of yours is listening on \(n).") }
