@@ -28,8 +28,13 @@ public enum EnvSecrets {
         var indent: String
     }
     /// The file's rows (without line ends) and every assignment in it, in order. A quoted value runs until its closing
-    /// quote, over several lines if need be; one that never closes is read as the rest of its line.
-    static func parse(_ text: String) -> (rows: [String], items: [Assignment], crlf: Bool) {
+    /// quote, over several lines only if that quote ends its line (nothing after it but spaces or a `#` comment); one
+    /// that never closes that way, such as `KEY="abc` or `KEY="abc\"`, is read as the rest of its own line, so it
+    /// can't swallow the lines after it. A UTF-8 byte order mark at the start is skipped (`bom` says there was one),
+    /// not read as part of the first key; `merge` drops it.
+    static func parse(_ text: String) -> (rows: [String], items: [Assignment], crlf: Bool, bom: Bool) {
+        let bom = text.unicodeScalars.first == "\u{FEFF}"
+        let text = bom ? String(String.UnicodeScalarView(text.unicodeScalars.dropFirst())) : text
         let crlf = text.contains("\r\n")
         var rows = text.isEmpty ? [] : text.components(separatedBy: "\n")
         if crlf { rows = rows.map { $0.hasSuffix("\r") ? String($0.dropLast()) : $0 } }
@@ -49,6 +54,8 @@ public enum EnvSecrets {
                 var acc = rest, j = i
                 var close = closing(acc, q)
                 while close == nil, j + 1 < rows.count { j += 1; acc += "\n" + rows[j]; close = closing(acc, q) }
+                // Over several lines only when the closing quote ends its line.
+                if j > i, let c = close, !endsLine(acc[acc.index(after: c)...]) { close = nil }
                 if let c = close {
                     let inner = String(acc[acc.index(after: acc.startIndex)..<c])
                     value = q == "\"" ? unescape(inner) : inner
@@ -62,7 +69,12 @@ public enum EnvSecrets {
             items.append(Assignment(key: k, value: value, start: i, end: end, exported: exported, indent: indent))
             i = end + 1
         }
-        return (rows, items, crlf)
+        return (rows, items, crlf, bom)
+    }
+    /// Nothing but spaces, or spaces and a `#` comment.
+    static func endsLine(_ s: Substring) -> Bool {
+        let t = s.drop { $0 == " " || $0 == "\t" }
+        return t.isEmpty || t.hasPrefix("#")
     }
     /// Where a value that opens with `q` closes: the next `q` not escaped by a backslash (in double quotes).
     static func closing(_ s: String, _ q: Character) -> String.Index? {
@@ -136,6 +148,16 @@ public enum EnvSecrets {
         return "\(key)=\"\(e)\""
     }
 
+    /// Why a value can't go into a .env line, or nil if it can: a line or page separator other than a line break
+    /// (U+2028, U+2029, U+0085, vertical tab, form feed). `line` can only escape `\n` and `\r` the same way for every
+    /// loader, and these would split the line for some loaders and not others.
+    public static func unwritable(_ value: String) -> String? {
+        let odd: [Unicode.Scalar: String] = ["\u{2028}": "a line separator (U+2028)", "\u{2029}": "a paragraph separator (U+2029)",
+                                             "\u{85}": "a next-line character (U+0085)", "\u{0B}": "a vertical tab", "\u{0C}": "a form feed"]
+        guard let c = value.unicodeScalars.first(where: { odd[$0] != nil }) else { return nil }
+        return "its value holds \(odd[c]!), which a .env line can't hold the same way for every app"
+    }
+
     /// A value as the screen may show it: never more than its last four characters, and only for long values.
     public static func mask(_ value: String) -> String {
         value.isEmpty ? "(empty)" : value.count >= 12 ? "••••" + value.suffix(4) : "••••"
@@ -181,11 +203,13 @@ public enum EnvSecrets {
         if !added.isEmpty, let last = out.last, !last.isEmpty { out.append("") }
         out += added
         let nl = p.crlf ? "\r\n" : "\n"
+        // A byte order mark the file began with is dropped: UTF-8 needs none, and some loaders (Node's dotenv) read it
+        // as part of the first key.
         return out.isEmpty ? "" : out.joined(separator: nl) + nl
     }
 
     public enum WriteError: Error, LocalizedError, Equatable {
-        case unreadable(String, String), notUTF8(String), outside(String, String), noFolder(String), badKey(String)
+        case unreadable(String, String), notUTF8(String), outside(String, String), noFolder(String), badKey(String), badValue(String, String), exists(String)
         public var errorDescription: String? {
             switch self {
             case .unreadable(let p, let why): "Couldn't read \(p) (\(why)), so nothing was written: writing would replace what it holds."
@@ -193,6 +217,8 @@ public enum EnvSecrets {
             case .outside(let p, let t): "\(p) leads outside the project (to \(t)). Devtop doesn't write there; nothing was written."
             case .noFolder(let p): "There's no folder \(p)."
             case .badKey(let k): "“\(printable(k))” isn't a .env name: use letters, digits, _ and ., starting with a letter or _."
+            case .badValue(let k, let why): "\(printable(k)) wasn't written: \(why). Nothing was written."
+            case .exists(let p): "\(p) is already there, so it wasn't replaced."
             }
         }
     }
@@ -244,8 +270,23 @@ public enum EnvSecrets {
     public static func write(_ dir: String, _ pairs: [(key: String, value: String)], root: String? = nil) throws {
         guard !pairs.isEmpty else { return }
         if let bad = pairs.first(where: { !isValidKey($0.key) }) { throw WriteError.badKey(bad.key) }
+        for p in pairs { if let why = unwritable(p.value) { throw WriteError.badValue(p.key, why) } }
         try writeLines(dir, pairs.map { line($0.key, $0.value) }, root: root ?? dir)
     }
+    /// A new .env in `dir` with the text of its example file (`example`, a name in that folder). The folder, the
+    /// example and the new file must all be inside `root`, wherever links take them: an app folder linked to another
+    /// place is refused rather than written into. An .env already there is left alone. The new file is readable by
+    /// you alone.
+    public static func createEnv(_ dir: String, from example: String, root: String) throws {
+        let path = try target(dir, root: root, file: ".env")
+        if FileManager.default.fileExists(atPath: path) { throw WriteError.exists(path) }
+        guard let realRoot = real(root) else { throw WriteError.noFolder(root) }
+        guard let src = real(dir + "/" + example) else { throw WriteError.unreadable(dir + "/" + example, "it isn't there") }
+        guard inside(src, realRoot) else { throw WriteError.outside(example, src) }
+        let text = try readExisting(src)
+        try replace(path, with: Data(text.utf8), permissions: 0o600)
+    }
+
     /// The key a `KEY=value` (or `export KEY=value`) line sets; nil for a comment or a line without one.
     static func lineKey(_ l: String) -> String? {
         let t = l.trimmingCharacters(in: .whitespaces)
@@ -491,7 +532,11 @@ public enum EnvSecrets {
         var result = FillResult(), pairs: [(key: String, value: String)] = []
         for r in refs {
             let x = run(op, ["read", "--no-newline", r.ref])
-            if x.status == 0 { pairs.append((r.key, x.out)); result.filled.append(r.key); continue }
+            if x.status == 0 {
+                // A value .env can't hold is reported for its key; the others are still written.
+                if let why = unwritable(x.out) { result.failed.append(.init(key: r.key, reason: why)); continue }
+                pairs.append((r.key, x.out)); result.filled.append(r.key); continue
+            }
             if OnePassword.signedOut(x.err) { throw FillError.signedOut(OnePassword.message(x.err)) }
             result.failed.append(.init(key: r.key, reason: OnePassword.message(x.err)))
         }
@@ -526,10 +571,11 @@ public enum EnvSecrets {
     }
 
     public enum FileError: Error, LocalizedError, Equatable {
-        case notASecretsFile, unsupportedVersion(String), wrongPassphrase, damaged, unsafeEntry(String)
+        case notASecretsFile, unsupportedVersion(String), wrongPassphrase, damaged, unsafeEntry(String), duplicate(String)
         public var errorDescription: String? {
             switch self {
             case .unsafeEntry(let e): "This secrets file has a setting Devtop won't write (\(e)): names must be letters, digits, _ and ., and folders inside the project. Nothing was written."
+            case .duplicate(let e): "This secrets file sets \(e) more than once, so it's unclear which value is meant. Make the file again with each setting once. Nothing was written."
             case .notASecretsFile: "This isn't a Devtop secrets file."
             case .unsupportedVersion(let v): "This secrets file is version \(v); update Devtop to open it."
             case .wrongPassphrase: "Wrong passphrase, or the file was changed. Nothing was written."
@@ -586,6 +632,9 @@ public enum EnvSecrets {
         if let bad = p.entries.first(where: { !isValidKey($0.key) || !isValidFolder($0.folder) }) {
             throw FileError.unsafeEntry(printable(bad.folder.isEmpty ? bad.key : bad.folder + "/" + bad.key))
         }
+        // The same setting twice would put two values in one .env: refuse the file rather than pick one.
+        var seen = Set<String>()
+        if let dup = p.entries.first(where: { !seen.insert($0.id).inserted }) { throw FileError.duplicate(printable(dup.id)) }
         return p.entries
     }
     struct Payload: Codable { var entries: [Entry] }
@@ -610,7 +659,8 @@ public enum EnvSecrets {
     // MARK: Importing
 
     public struct Change: Sendable, Equatable, Identifiable {
-        public enum Kind: Sendable, Equatable { case add, replace, same, noFolder }
+        /// `unwritable`: the value can't go into a .env line (see `EnvSecrets.unwritable`), so it's skipped.
+        public enum Kind: Sendable, Equatable { case add, replace, same, noFolder, unwritable }
         public let entry: Entry
         public let kind: Kind
         public let current: String?
@@ -632,6 +682,7 @@ public enum EnvSecrets {
                   let rr = real(root), let rd = real(dir), inside(rd, rr) else {
                 return Change(entry: e, kind: .noFolder, current: nil)
             }
+            if unwritable(e.value) != nil { return Change(entry: e, kind: .unwritable, current: nil) }
             let have = cache[dir] ?? values((try? String(contentsOfFile: envPath(dir), encoding: .utf8)) ?? "")
             cache[dir] = have
             let cur = have[e.key]

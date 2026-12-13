@@ -99,9 +99,10 @@ public enum DBTools {
     /// (`EnvSecrets.backupFolder`), never in the project. An .env that exists but can't be read, or isn't UTF-8, is
     /// left alone with an error; so is one linked outside the project (see `EnvSecrets.writeLines`).
     /// In a monorepo the settings go to the part that uses them (see `EnvFolders.target`).
-    /// `exact` writes to this folder's .env whatever it holds (for keys read from this folder's own example).
-    public static func applyEnv(root: String, lines: [String], exact: Bool = false) throws {
-        let dir = exact ? root : EnvFolders.target(root, keys: lines)
+    /// `folder` writes to that folder's .env whatever it holds (for keys read from that folder's own example); it
+    /// must be inside `root`, the project, wherever links take it, or nothing is written.
+    public static func applyEnv(root: String, lines: [String], folder: String? = nil) throws {
+        let dir = folder ?? EnvFolders.target(root, keys: lines)
         // Always .env here (not .env.local), as before.
         try EnvSecrets.writeLines(dir, lines, root: root, file: ".env")
     }

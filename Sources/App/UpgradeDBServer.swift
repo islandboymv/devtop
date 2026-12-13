@@ -80,7 +80,8 @@ struct UpgradeDBServerSheet: View {
                 Text(server.engine == "redis" ? "Its data, copied to a new folder" : "Every database with its users, backed up first").foregroundStyle(.secondary)
                     .help(server.engine == "redis"
                           ? "The data folder is copied while Redis is stopped; the old folder stays as it is"
-                          : "Backed up with \(server.version) into Devtop's Backups, restored into a new data folder with owners and grants, and checked table by table and row by row. The old data folder stays as it is")
+                          : "Backed up with \(server.version) into Devtop's Backups, restored into a new data folder with owners and grants, and checked table by table and row by row. The old data folder stays as it is"
+                            + (server.engine == "postgresql" ? "" : ". While each database is backed up, apps can read it but their writes wait until it's done"))
             }
         }
         .font(.callout)
