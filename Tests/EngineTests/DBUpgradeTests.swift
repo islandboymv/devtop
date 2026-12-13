@@ -22,6 +22,9 @@ final class FakeUpgradeRunner: UpgradeRunner, @unchecked Sendable {
     var savedByID: [String: OwnServer] = [:]
     var otherOnPort: String?            // another server answering on the port
     var broken: Set<String> = []        // binaries folders whose programs no longer run
+    var accounts: DBUpgrade.Accounts?   // MySQL: the users and grants backupUsers finds (PostgreSQL: roles.sql)
+    var nativeUsers: [String] = []      // MySQL accounts on mysql_native_password
+    var writesDuringBackup = false      // an app adds a row to shop's orders right after its backup
 
     func failure(_ key: String) -> String? { log.append(key); return failing[key] }
     func check(_ key: String) throws { if let e = failure(key) { throw DBTools.Failure(e) } }
@@ -83,18 +86,31 @@ final class FakeUpgradeRunner: UpgradeRunner, @unchecked Sendable {
         // Each table has ten rows; one goes missing from shop's orders in a lossy restore.
         var r = Dictionary(uniqueKeysWithValues: (0..<n).map { ("t\($0)", 10) })
         if db == "shop", n > 0, rowsLost[OwnServers.data(s)] == true { r["t0"] = 9 }
+        if db == "shop", n > 0, rowsAdded[OwnServers.data(s)] == true { r["t0"] = 11 }
         return r
     }
     var rowsLost: [String: Bool] = [:]
     func keyCount(_ s: OwnServer) throws -> Int { try up(s); return keys[OwnServers.data(s)] ?? 0 }
-    func backup(_ s: OwnServer, _ db: String) throws -> String {
+    func backup(_ s: OwnServer, _ db: String) throws -> DBUpgrade.Backup {
         try check("backup \(db)"); try up(s)
         let file = "/backups/\(db)-\(s.version).dump"
         backups[file] = folders[OwnServers.data(s)]![db]!
-        return file
+        // Counted in the backup's own data, whatever is written to the server afterwards.
+        let b = DBUpgrade.Backup(file: file, tables: try tableCount(s, db), rows: try rowCounts(s, db))
+        if writesDuringBackup && db == "shop" { rowsAdded[OwnServers.data(s)] = true }
+        return b
     }
-    func backupUsers(_ s: OwnServer) throws -> String? { try check("users"); return s.engine == "postgresql" ? "/backups/roles.sql" : nil }
+    var rowsAdded: [String: Bool] = [:]
+    func backupUsers(_ s: OwnServer) throws -> DBUpgrade.Accounts? {
+        try check("users"); return s.engine == "postgresql" ? .init(users: "/backups/roles.sql") : accounts
+    }
     func restoreUsers(_ s: OwnServer, from file: String) throws { try check("restore users"); try up(s) }
+    func restoreGrants(_ s: OwnServer, from file: String) throws {
+        try check("restore grants"); try up(s)
+        // Grants on a routine or column fail unless its database is there already.
+        guard folders[OwnServers.data(s)]?["shop"] != nil else { throw DBTools.Failure("FUNCTION shop.total does not exist") }
+    }
+    func nativePasswordUsers(_ s: OwnServer) throws -> [String] { try check("native users"); try up(s); return nativeUsers }
     func restore(_ s: OwnServer, _ db: String, from file: String) throws {
         try check("restore \(db)"); try up(s)
         folders[OwnServers.data(s)]![db] = backups[file]! - (dropTables && db == "shop" ? 1 : 0)
@@ -311,10 +327,76 @@ final class DBUpgradeTests: XCTestCase {
         let f = fake(pg); f.loseRows = true
         let r = DBUpgrade.run(.init(server: pg, target: pg18), runner: f)
         XCTAssertEqual(r.failed, .verify)
-        XCTAssertEqual(r.error, "shop: t0 has 9 rows; it had 10.")
+        XCTAssertEqual(r.error?.hasPrefix("shop: t0 has 9 rows; it had 10. The rows before were counted in the backup itself"), true, r.error ?? "")
         XCTAssertEqual(f.running, pg)
         XCTAssertEqual(r.checks.first { $0.name == "shop" }?.rows, 140)
         XCTAssertFalse(r.checks.first { $0.name == "shop" }!.matches)
+    }
+
+    func testWritesDuringTheBackupDontFailTheCheck() {
+        // The rows are counted in the backup's own snapshot, so a row added after it isn't expected after the restore.
+        let f = fake(pg); f.writesDuringBackup = true
+        let r = DBUpgrade.run(.init(server: pg, target: pg18), runner: f)
+        XCTAssertTrue(r.ok, r.error ?? "")
+        XCTAssertFalse(f.log.contains { $0.hasPrefix("rowCounts") })
+    }
+
+    func testManyDifferingTablesAreNamed() {
+        let c = DBUpgrade.Check(name: "shop", before: 5, after: 5, rowsBefore: ["a": 1, "b": 2, "c": 3, "d": 4, "e": 5], rowsAfter: ["a": 0, "b": 0, "c": 0, "d": 0, "e": 5])
+        XCTAssertEqual(c.rowProblem, "shop: a has 0 rows; it had 1; b has 0 rows; it had 2; c has 0 rows; it had 3; and 1 more tables differ.")
+    }
+
+    // MARK: MySQL users and grants
+
+    let my80 = OwnServer(engine: "mysql", formula: "mysql@8.0", version: "8.0.40", name: "MySQL 8", port: 3311)
+
+    func testGrantsAreAppliedAfterTheDatabases() {
+        let f = fake(my80)
+        f.accounts = .init(users: "/backups/users.sql", grants: "/backups/grants.sql")
+        let r = DBUpgrade.run(.init(server: my80, target: .init(formula: "mysql@8.0", version: "8.0.44", installed: true, deprecated: false)), runner: f)
+        XCTAssertTrue(r.ok, r.error ?? "")
+        let users = f.log.firstIndex(of: "restore users")!, shop = f.log.firstIndex(of: "restore shop")!, grants = f.log.firstIndex(of: "restore grants")!
+        XCTAssertLessThan(users, shop); XCTAssertLessThan(shop, grants)
+        // A failing grant still rolls back, named as part of the restore.
+        let g = fake(my80); g.accounts = .init(users: "/backups/users.sql", grants: "/backups/grants.sql"); g.failing["restore grants"] = "boom"
+        let r2 = DBUpgrade.run(.init(server: my80, target: .init(formula: "mysql@8.0", version: "8.0.44", installed: true, deprecated: false)), runner: g)
+        XCTAssertEqual(r2.failed, .restore); XCTAssertEqual(g.running?.version, "8.0.40"); XCTAssertEqual(g.running?.dataFolder, nil)
+    }
+
+    func testNativePasswordUsersStopAnUpgradeTo84BeforeAnythingChanges() {
+        let mysql84 = OwnServers.Offer(formula: "mysql@8.4", version: "8.4.7", installed: false, deprecated: false)
+        let plan = DBUpgrade.Plan(server: my80, target: mysql84)
+        XCTAssertTrue(DBUpgrade.dropsNativePassword(plan))
+        XCTAssertFalse(DBUpgrade.dropsNativePassword(.init(server: my80, target: .init(formula: "mysql@8.0", version: "8.0.44", installed: true, deprecated: false))))
+        XCTAssertFalse(DBUpgrade.dropsNativePassword(.init(server: pg, target: pg18)))
+
+        for running in [true, false] {
+            let f = fake(my80, running: running)
+            f.nativeUsers = ["'shop_app'@'localhost'", "'blog'@'%'"]
+            let r = DBUpgrade.run(plan, runner: f)
+            XCTAssertEqual(r.failed, .install)
+            XCTAssertTrue(r.error?.contains("'shop_app'@'localhost', 'blog'@'%' sign in with mysql_native_password") == true, r.error ?? "")
+            XCTAssertTrue(r.error?.contains("ALTER USER 'shop_app'@'localhost' IDENTIFIED WITH caching_sha2_password") == true, r.error ?? "")
+            XCTAssertTrue(f.installed.isEmpty, "nothing installed")
+            XCTAssertFalse(f.log.contains { $0.hasPrefix("backup") })
+            XCTAssertEqual(f.saved, my80)
+            XCTAssertEqual(f.running, running ? my80 : nil, "left as it was")
+        }
+        // Without such users it goes ahead.
+        let f = fake(my80)
+        XCTAssertTrue(DBUpgrade.run(plan, runner: f).ok)
+        XCTAssertTrue(f.log.contains("native users"))
+    }
+
+    func testPasswordHashesAsHexOnlyWhereTheServerHasIt() {
+        XCTAssertFalse(DBUpgrade.showsHashesAsHex("5.7.44-log"))
+        XCTAssertFalse(DBUpgrade.showsHashesAsHex("8.0.16"))
+        XCTAssertTrue(DBUpgrade.showsHashesAsHex("8.0.17"))
+        XCTAssertTrue(DBUpgrade.showsHashesAsHex("8.0.40"))
+        XCTAssertTrue(DBUpgrade.showsHashesAsHex("8.4.3"))
+        XCTAssertTrue(DBUpgrade.showsHashesAsHex("9.1.0"))
+        XCTAssertFalse(DBUpgrade.showsHashesAsHex("10.11.6-MariaDB"))
+        XCTAssertFalse(DBUpgrade.showsHashesAsHex(""))
     }
 
     // MARK: Cut short

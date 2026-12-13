@@ -32,12 +32,19 @@ public protocol UpgradeRunner: Sendable {
     /// The rows in each table of a database (exact counts), by table.
     func rowCounts(_ s: OwnServer, _ db: String) throws -> [String: Int]
     func keyCount(_ s: OwnServer) throws -> Int
-    /// A full backup of one database; returns the file.
-    func backup(_ s: OwnServer, _ db: String) throws -> String
-    /// Server-wide settings a database backup leaves out (PostgreSQL's roles, MySQL's users and grants); returns the
-    /// file, or nil if none.
-    func backupUsers(_ s: OwnServer) throws -> String?
+    /// A full backup of one database, with its tables and rows counted in the very data the backup holds (the same
+    /// snapshot), so an app writing meanwhile can't make the counts disagree with it.
+    func backup(_ s: OwnServer, _ db: String) throws -> DBUpgrade.Backup
+    /// Server-wide settings a database backup leaves out (PostgreSQL's roles, MySQL's users and their grants), or nil
+    /// if there are none. Grants come apart from the users: some name routines or columns, which only exist once the
+    /// databases are restored.
+    func backupUsers(_ s: OwnServer) throws -> DBUpgrade.Accounts?
+    /// Makes the users (PostgreSQL: the roles), before the databases, which may name them as owners.
     func restoreUsers(_ s: OwnServer, from file: String) throws
+    /// Gives the users their grants, once the databases they name are there.
+    func restoreGrants(_ s: OwnServer, from file: String) throws
+    /// MySQL's accounts that sign in with mysql_native_password, as 'user'@'host' (MySQL 8.4 turns it off).
+    func nativePasswordUsers(_ s: OwnServer) throws -> [String]
     /// Makes the database if it isn't there and restores the backup into it.
     func restore(_ s: OwnServer, _ db: String, from file: String) throws
 
@@ -89,6 +96,29 @@ public enum DBUpgrade {
         }
     }
 
+    /// One database's backup, and its tables and rows as the backup holds them.
+    public struct Backup: Sendable, Equatable {
+        public let file: String, tables: Int, rows: [String: Int]
+        public init(file: String, tables: Int, rows: [String: Int]) { self.file = file; self.tables = tables; self.rows = rows }
+    }
+    /// The files a server's users go to: making them, and (MySQL, MariaDB) their grants.
+    public struct Accounts: Sendable, Equatable {
+        public let users: String, grants: String?
+        public init(users: String, grants: String? = nil) { self.users = users; self.grants = grants }
+    }
+
+    /// MySQL 8.4 and later turn off mysql_native_password (9.0 removes it), so accounts using it can't be made there.
+    public static func dropsNativePassword(_ plan: Plan) -> Bool {
+        plan.server.engine == "mysql" && plan.target.version.compare("8.4", options: .numeric) != .orderedAscending
+    }
+    /// A MySQL server can show password hashes as hex (`print_identified_with_as_hex`) from 8.0.17; older ones, and
+    /// MariaDB, don't have that setting. `version` is what `SELECT VERSION()` says ("8.0.36", "5.7.44-log").
+    public static func showsHashesAsHex(_ version: String) -> Bool {
+        guard !version.localizedCaseInsensitiveContains("mariadb") else { return false }
+        let number = String(version.prefix { $0.isNumber || $0 == "." })
+        return !number.isEmpty && number.compare("8.0.17", options: .numeric) != .orderedAscending
+    }
+
     /// One database's tables and rows (or Redis's keys) before and after.
     public struct Check: Sendable, Equatable, Identifiable {
         public let name: String, before: Int
@@ -102,13 +132,13 @@ public enum DBUpgrade {
         public init(name: String, before: Int, after: Int? = nil, rowsBefore: [String: Int] = [:], rowsAfter: [String: Int]? = nil) {
             self.name = name; self.before = before; self.after = after; self.rowsBefore = rowsBefore; self.rowsAfter = rowsAfter
         }
-        /// The first table whose rows differ, in words.
+        /// The tables whose rows differ (the first three), in words.
         public var rowProblem: String? {
             guard let after = rowsAfter else { return nil }
-            for t in Set(rowsBefore.keys).union(after.keys).sorted() where rowsBefore[t] != after[t] {
-                return "\(name): \(t) has \(after[t].map(String.init) ?? "no") rows; it had \(rowsBefore[t].map(String.init) ?? "none")."
-            }
-            return nil
+            let differ = Set(rowsBefore.keys).union(after.keys).sorted().filter { rowsBefore[$0] != after[$0] }
+            guard !differ.isEmpty else { return nil }
+            let said = differ.prefix(3).map { t in "\(t) has \(after[t].map(String.init) ?? "no") rows; it had \(rowsBefore[t].map(String.init) ?? "none")" }
+            return "\(name): " + said.joined(separator: "; ") + (differ.count > 3 ? "; and \(differ.count - 3) more tables differ" : "") + "."
         }
     }
 
@@ -200,6 +230,27 @@ public enum DBUpgrade {
         // Marked before anything changes, so an upgrade cut short can be put right.
         record(old, marked: true)
 
+        // MySQL 8.4 can't make accounts that sign in with mysql_native_password: say which before changing anything,
+        // rather than failing halfway through the restore.
+        if dropsNativePassword(plan) {
+            let first = plan.steps.first ?? .backup
+            if !wasRunning {
+                if let who = runner.portTaken(old) {
+                    return fail(first, "Port \(old.port) is answered by \(who), not by \(old.name), so its users can't be checked. Stop \(who) and try again.")
+                }
+                oldStarted = true
+                if let e = runner.start(old) { return fail(first, "It had to be started to check its users: " + e) }
+            }
+            do {
+                let users = try runner.nativePasswordUsers(old)
+                if !users.isEmpty {
+                    let who = users.prefix(5).joined(separator: ", ") + (users.count > 5 ? " and \(users.count - 5) more" : "")
+                    return fail(first, "\(who) \(users.count == 1 ? "signs" : "sign") in with mysql_native_password, which MySQL \(plan.target.version) turns off, so \(users.count == 1 ? "it" : "they") couldn't be carried over. "
+                        + "Switch each to caching_sha2_password first (ALTER USER \(users[0]) IDENTIFIED WITH caching_sha2_password BY '…its password…';) and update the apps' .env if the password changes, then upgrade again. Nothing was changed.")
+                }
+            } catch { return fail(first, "Couldn't check which users sign in with mysql_native_password: " + message(error)) }
+        }
+
         // Homebrew replaces the program in place (and `brew cleanup` later deletes the old one): keep a copy of the
         // version installed now in the server's own folder, for this server and any other of Devtop's on the formula.
         if plan.sameFormula {
@@ -230,13 +281,13 @@ public enum DBUpgrade {
             if let e = runner.install(plan.target.formula, upgrade: plan.sameFormula) { return fail(.install, e) }
         }
 
-        var backups: [(db: String, file: String)] = [], users: String?
+        var backups: [(db: String, file: String)] = [], users: Accounts?
         var keysBefore: Int?
         if plan.redis {
             if wasRunning { keysBefore = try? runner.keyCount(old) }
         } else {
             progress(.backup, nil)
-            if !wasRunning {
+            if !wasRunning && !oldStarted {
                 // Another server on the port would answer instead, and its databases would be the ones copied.
                 if let who = runner.portTaken(old) {
                     return fail(.backup, "Port \(old.port) is answered by \(who), not by \(old.name), so its databases can't be backed up. Stop \(who) and try again.")
@@ -249,8 +300,9 @@ public enum DBUpgrade {
                 users = try runner.backupUsers(old)
                 for (i, db) in dbs.enumerated() {
                     progress(.backup, "\(db) (\(i + 1) of \(dbs.count))")
-                    checks.append(Check(name: db, before: try runner.tableCount(old, db), rowsBefore: try runner.rowCounts(old, db)))
-                    backups.append((db, try runner.backup(old, db)))
+                    let b = try runner.backup(old, db)
+                    checks.append(Check(name: db, before: b.tables, rowsBefore: b.rows))
+                    backups.append((db, b.file))
                 }
             } catch { return fail(.backup, message(error)) }
         }
@@ -285,11 +337,13 @@ public enum DBUpgrade {
         if !plan.redis {
             progress(.restore, nil)
             do {
-                if let users { try runner.restoreUsers(n, from: users) }
+                // Users first (databases may name them as owners), grants last (they may name routines and columns).
+                if let users { try runner.restoreUsers(n, from: users.users) }
                 for (i, b) in backups.enumerated() {
                     progress(.restore, "\(b.db) (\(i + 1) of \(backups.count))")
                     try runner.restore(n, b.db, from: b.file)
                 }
+                if let g = users?.grants { progress(.restore, "grants"); try runner.restoreGrants(n, from: g) }
             } catch { return fail(.restore, message(error)) }
         }
 
@@ -313,7 +367,11 @@ public enum DBUpgrade {
                 if let c = checks.first(where: { $0.after != $0.before }) {
                     return fail(.verify, "\(c.name) has \(c.after ?? 0) tables; it had \(c.before).")
                 }
-                if let p = checks.lazy.compactMap(\.rowProblem).first { return fail(.verify, p) }
+                if let p = checks.lazy.compactMap(\.rowProblem).first {
+                    // The counts before were taken in the backup's own snapshot, so writes during the backup can't
+                    // cause this; the restore lost rows, or an app wrote to the new server once it started.
+                    return fail(.verify, p + " The rows before were counted in the backup itself, so the restore didn't bring them all back, or an app wrote to the new server once it started. Stop the apps using this server and try again.")
+                }
             }
         } catch { return fail(.verify, message(error)) }
 
@@ -512,21 +570,30 @@ public struct LiveUpgradeRunner: UpgradeRunner {
         default: throw DBTools.Failure("\(s.type) has no databases to list.")
         }
     }
-    public func tableCount(_ s: OwnServer, _ db: String) throws -> Int {
+    public func tableCount(_ s: OwnServer, _ db: String) throws -> Int { try tableCount(s, db, snapshot: nil) }
+    /// PostgreSQL: `snapshot` is an exported snapshot to count in (see `backup`).
+    func tableCount(_ s: OwnServer, _ db: String, snapshot: String?) throws -> Int {
         let bin = OwnServers.binaries(s) + "/bin/"
         let out: String
         switch s.engine {
         case "postgresql":
-            out = try Self.query(bin + "psql", Self.pg(s, db) + ["-Atq", "-c",
+            out = try Self.query(bin + "psql", Self.pg(s, db) + ["-Atq"] + Self.inSnapshot(snapshot) + ["-c",
                 "SELECT count(*) FROM information_schema.tables WHERE table_type = 'BASE TABLE' AND table_schema NOT IN ('pg_catalog', 'information_schema')"])
         default:
             out = try Self.query(bin + "mysql", Self.my(s) + ["-N", "-B", "-e",
                 "SELECT count(*) FROM information_schema.tables WHERE table_type = 'BASE TABLE' AND table_schema = \(Self.myString(db))"])
         }
-        guard let n = Int(out.trimmingCharacters(in: .whitespacesAndNewlines)) else { throw DBTools.Failure("Couldn't count the tables in \(db).") }
+        guard let n = out.lines.last.flatMap({ Int($0) }) else { throw DBTools.Failure("Couldn't count the tables in \(db).") }
         return n
     }
-    public func rowCounts(_ s: OwnServer, _ db: String) throws -> [String: Int] {
+    /// psql arguments that run what follows inside an exported snapshot: a read-only transaction that sees exactly
+    /// what the snapshot's own transaction sees.
+    static func inSnapshot(_ id: String?) -> [String] {
+        guard let id else { return [] }
+        return ["-c", "BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY", "-c", "SET TRANSACTION SNAPSHOT '\(id)'"]
+    }
+    public func rowCounts(_ s: OwnServer, _ db: String) throws -> [String: Int] { try rowCounts(s, db, snapshot: nil) }
+    func rowCounts(_ s: OwnServer, _ db: String, snapshot: String?) throws -> [String: Int] {
         let bin = OwnServers.binaries(s) + "/bin/"
         var out: [String: Int] = [:]
         switch s.engine {
@@ -536,7 +603,7 @@ public struct LiveUpgradeRunner: UpgradeRunner {
             SELECT format('%I.%I', table_schema, table_name), (xpath('/row/c/text()', query_to_xml(format('SELECT count(*) AS c FROM %I.%I', table_schema, table_name), false, true, '')))[1]::text \
             FROM information_schema.tables WHERE table_type = 'BASE TABLE' AND table_schema NOT IN ('pg_catalog', 'information_schema')
             """
-            let text = try Self.query(bin + "psql", Self.pg(s, db) + ["-Atq", "-F", "\u{1F}", "-R", "\u{1E}", "-c", sql], timeout: 600)
+            let text = try Self.query(bin + "psql", Self.pg(s, db) + ["-Atq", "-F", "\u{1F}", "-R", "\u{1E}"] + Self.inSnapshot(snapshot) + ["-c", sql], timeout: 600)
             for row in text.split(separator: "\u{1E}") {
                 let f = row.split(separator: "\u{1F}", omittingEmptySubsequences: false)
                 if f.count == 2, let n = Int(f[1].trimmingCharacters(in: .whitespacesAndNewlines)) { out[String(f[0]).trimmingCharacters(in: .newlines)] = n }
@@ -583,52 +650,157 @@ public struct LiveUpgradeRunner: UpgradeRunner {
         return d + "/" + name
     }
     /// pg_dump with --create (the database's owner, encoding and template flag come along) or mysqldump with
-    /// --databases (its character set), routines, triggers and events.
-    public func backup(_ s: OwnServer, _ db: String) throws -> String {
+    /// --databases (its character set), routines, triggers and events. The tables and rows are counted in the same
+    /// data the backup holds, so an app writing meanwhile can't make the check after the restore fail:
+    /// - PostgreSQL: a read-only transaction exports its snapshot; the counts import it and pg_dump uses it
+    ///   (`--snapshot`). Apps keep working throughout.
+    /// - MySQL, MariaDB: mysqldump's own snapshot can't be shared, so writes are paused (FLUSH TABLES WITH READ LOCK,
+    ///   held by a session of Devtop's) while the database is counted and backed up. Apps can read meanwhile; a write
+    ///   waits until the backup is done. The lock goes with the session, so it can't outlive Devtop.
+    public func backup(_ s: OwnServer, _ db: String) throws -> DBUpgrade.Backup {
         let file = try backupFile(s, db), bin = OwnServers.binaries(s) + "/bin/"
         let r: (ok: Bool, err: String)
+        let tables: Int, rows: [String: Int]
         switch s.engine {
-        case "postgresql": r = DBTools.exec(bin + "pg_dump", Self.pg(s, db) + ["-Fc", "--create", "-f", file], timeout: 1800)
+        case "postgresql":
+            let held = try Held(bin + "psql", Self.pg(s, db) + ["-X", "-q", "-A", "-t", "-v", "ON_ERROR_STOP=1"])
+            defer { held.finish("COMMIT;\n") }
+            let snapFile = NSTemporaryDirectory() + "devtop-snapshot-" + UUID().uuidString
+            defer { try? FileManager.default.removeItem(atPath: snapFile) }
+            held.send("BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY;\nSELECT pg_export_snapshot() \\g '\(snapFile)'\n")
+            var snapshot = ""
+            try held.wait(timeout: 60, "\(db): couldn't take a snapshot to back up") {
+                snapshot = ((try? String(contentsOfFile: snapFile, encoding: .utf8)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                return !snapshot.isEmpty
+            }
+            guard snapshot.allSatisfy({ $0.isHexDigit || $0 == "-" }) else { throw DBTools.Failure("\(db): PostgreSQL gave an unexpected snapshot name.") }
+            tables = try tableCount(s, db, snapshot: snapshot)
+            rows = try rowCounts(s, db, snapshot: snapshot)
+            r = DBTools.exec(bin + "pg_dump", Self.pg(s, db) + ["-Fc", "--create", "--snapshot=" + snapshot, "-f", file], timeout: 1800)
         case "mysql", "mariadb":
+            let held = try Held(bin + "mysql", Self.my(s) + ["-N", "-B", "-n"])
+            defer { held.finish("UNLOCK TABLES;\n") }
+            held.send("SET SESSION lock_wait_timeout = 60;\nFLUSH TABLES WITH READ LOCK;\nSELECT 'devtop-writes-paused';\n")
+            try held.wait(timeout: 90, "\(db): couldn't pause writes to back it up (an app may hold a long transaction; stop the apps using this server and try again)") {
+                held.output.contains("devtop-writes-paused")
+            }
+            tables = try tableCount(s, db)
+            rows = try rowCounts(s, db)
             let tool = FileManager.default.isExecutableFile(atPath: bin + "mysqldump") ? "mysqldump" : "mariadb-dump"
             r = DBTools.exec(bin + tool, Self.my(s) + ["--single-transaction", "--routines", "--triggers", "--events", "--result-file=" + file, "--databases", db], timeout: 1800)
         default: throw DBTools.Failure("Backups aren't available for \(s.type).")
         }
         guard r.ok else { try? FileManager.default.removeItem(atPath: file); throw DBTools.Failure("\(db): " + r.err) }
-        return file
+        return DBUpgrade.Backup(file: file, tables: tables, rows: rows)
     }
-    /// PostgreSQL's roles (pg_dumpall --globals-only); MySQL's and MariaDB's users with their grants (SHOW CREATE USER
-    /// and SHOW GRANTS for each one but root and the server's own accounts).
-    public func backupUsers(_ s: OwnServer) throws -> String? {
+
+    /// A client session kept open while other tools work (holding a snapshot or a lock), fed statements on its
+    /// standard input. Whatever it holds ends with it.
+    final class Held: @unchecked Sendable {
+        let p = Process()
+        let input = Pipe(), out = Pipe(), err = Pipe()
+        let lock = NSLock()
+        var outData = Data(), errData = Data()
+        init(_ exe: String, _ args: [String]) throws {
+            guard FileManager.default.isExecutableFile(atPath: exe) else { throw DBTools.Failure("\((exe as NSString).lastPathComponent) wasn't found next to the server.") }
+            p.executableURL = URL(fileURLWithPath: exe); p.arguments = args
+            var env = ProcessInfo.processInfo.environment; env["PGCONNECT_TIMEOUT"] = "5"; env["MYSQL_PWD"] = nil; p.environment = env
+            p.standardInput = input; p.standardOutput = out; p.standardError = err
+            // A write after the client has gone fails with EPIPE instead of a signal that would end Devtop.
+            _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+            // Empty data means the client closed it: no more calls, rather than one after another.
+            out.fileHandleForReading.readabilityHandler = { [weak self] h in
+                let d = h.availableData
+                if d.isEmpty { h.readabilityHandler = nil } else { self?.lock.withLock { self?.outData.append(d) } }
+            }
+            err.fileHandleForReading.readabilityHandler = { [weak self] h in
+                let d = h.availableData
+                if d.isEmpty { h.readabilityHandler = nil } else { self?.lock.withLock { self?.errData.append(d) } }
+            }
+            do { try p.run() } catch { stopReading(); throw DBTools.Failure(error.localizedDescription) }
+        }
+        var output: String { lock.withLock { String(decoding: outData, as: UTF8.self) } }
+        var errors: String { lock.withLock { String(decoding: errData, as: UTF8.self) } }
+        func send(_ text: String) {
+            let fd = input.fileHandleForWriting.fileDescriptor
+            Data(text.utf8).withUnsafeBytes { b in
+                var off = 0
+                while off < b.count {
+                    let n = Darwin.write(fd, b.baseAddress! + off, b.count - off)
+                    if n < 0 { if errno == EINTR { continue }; return }
+                    off += n
+                }
+            }
+        }
+        /// Waits until `done`; throws `failure` with the client's own words if it stops first or time runs out.
+        func wait(timeout: Double, _ failure: String, until done: () -> Bool) throws {
+            let end = Date().addingTimeInterval(timeout)
+            while !done() {
+                if !p.isRunning || Date() > end {
+                    let said = errors.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty }
+                    throw DBTools.Failure(failure + (said.map { ": " + $0 } ?? (p.isRunning ? ": it took too long." : ".")))
+                }
+                usleep(50_000)
+            }
+        }
+        /// Sends the last statement, ends its input and waits for it to quit (ended after 30 seconds).
+        func finish(_ last: String) {
+            if p.isRunning { send(last) }
+            try? input.fileHandleForWriting.close()
+            let end = Date().addingTimeInterval(30)
+            while p.isRunning && Date() < end { usleep(50_000) }
+            if p.isRunning { p.terminate(); p.waitUntilExit() }
+            stopReading()
+        }
+        private func stopReading() { out.fileHandleForReading.readabilityHandler = nil; err.fileHandleForReading.readabilityHandler = nil }
+    }
+    /// PostgreSQL's roles (pg_dumpall --globals-only); MySQL's and MariaDB's users (SHOW CREATE USER) and, in a file
+    /// of their own, their grants (SHOW GRANTS), for each one but root and the server's own accounts.
+    public func backupUsers(_ s: OwnServer) throws -> DBUpgrade.Accounts? {
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
         let bin = OwnServers.binaries(s) + "/bin/"
         if s.engine == "postgresql" {
             let file = folder + "/roles.sql"
             let r = DBTools.exec(bin + "pg_dumpall", ["-h", "127.0.0.1", "-p", "\(s.port)", "-U", "postgres", "-w", "--globals-only", "--no-tablespaces", "-f", file], timeout: 120)
             guard r.ok else { throw DBTools.Failure(r.err) }
-            return file
+            return DBUpgrade.Accounts(users: file)
         }
         guard s.engine == "mysql" || s.engine == "mariadb" else { return nil }
-        let system: Set<String> = ["root", "mysql.sys", "mysql.session", "mysql.infoschema", "mariadb.sys", "PUBLIC", ""]
+        let system = Self.systemAccounts
         let accounts = try Self.query(bin + "mysql", Self.my(s) + ["-N", "-B", "-r", "-e", "SELECT user, host FROM mysql.user"]).lines.compactMap { l -> (String, String)? in
             let f = l.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
             return f.count == 2 && !system.contains(f[0]) ? (f[0], f[1]) : nil
         }
         guard !accounts.isEmpty else { return nil }
+        // MySQL 8.0.17 and later can show a password hash as hex, so it survives being written to a file; older ones
+        // don't have the setting (their mysql_native_password hashes are text), nor does MariaDB (text already).
+        let version = (try? Self.query(bin + "mysql", Self.my(s) + ["-N", "-B", "-e", "SELECT VERSION()"]))?.lines.first ?? s.version
+        let hex = s.engine == "mysql" && DBUpgrade.showsHashesAsHex(version) ? "SET SESSION print_identified_with_as_hex = ON; " : ""
         var creates: [String] = [], grants: [String] = []
         for (u, h) in accounts {
             let who = Self.myString(u) + "@" + Self.myString(h)
-            // MySQL can show a password hash as hex, so it survives being written to a file; MariaDB's are text already.
-            let hex = s.engine == "mysql" ? "SET SESSION print_identified_with_as_hex = ON; " : ""
             let out = try Self.query(bin + "mysql", Self.my(s) + ["-N", "-B", "-r", "-e", hex + "SHOW CREATE USER \(who); SHOW GRANTS FOR \(who)"]).lines
             guard let first = out.first else { continue }
             creates.append(first.replacingOccurrences(of: "CREATE USER ", with: "CREATE USER IF NOT EXISTS ", options: .anchored) + ";")
             grants += out.dropFirst().map { $0 + ";" }
         }
-        let file = folder + "/users.sql"
-        try (creates + grants + ["FLUSH PRIVILEGES;"]).joined(separator: "\n").write(toFile: file, atomically: true, encoding: .utf8)
+        let file = folder + "/users.sql", grantFile = folder + "/grants.sql"
+        try (creates + ["FLUSH PRIVILEGES;"]).joined(separator: "\n").write(toFile: file, atomically: true, encoding: .utf8)
         chmod(file, 0o600)
-        return file
+        guard !grants.isEmpty else { return DBUpgrade.Accounts(users: file) }
+        try (grants + ["FLUSH PRIVILEGES;"]).joined(separator: "\n").write(toFile: grantFile, atomically: true, encoding: .utf8)
+        chmod(grantFile, 0o600)
+        return DBUpgrade.Accounts(users: file, grants: grantFile)
+    }
+    /// Accounts every MySQL or MariaDB server makes itself.
+    static let systemAccounts: Set<String> = ["root", "mysql.sys", "mysql.session", "mysql.infoschema", "mariadb.sys", "PUBLIC", ""]
+    public func nativePasswordUsers(_ s: OwnServer) throws -> [String] {
+        guard s.engine == "mysql" else { return [] }
+        let bin = OwnServers.binaries(s) + "/bin/"
+        return try Self.query(bin + "mysql", Self.my(s) + ["-N", "-B", "-r", "-e", "SELECT user, host FROM mysql.user WHERE plugin = 'mysql_native_password'"]).lines.compactMap { l in
+            let f = l.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
+            return f.count == 2 && !Self.systemAccounts.contains(f[0]) ? Self.myString(f[0]) + "@" + Self.myString(f[1]) : nil
+        }
     }
     public func restoreUsers(_ s: OwnServer, from file: String) throws {
         let bin = OwnServers.binaries(s) + "/bin/"
@@ -639,7 +811,12 @@ public struct LiveUpgradeRunner: UpgradeRunner {
             return
         }
         let r = DBTools.exec(bin + "mysql", Self.my(s), stdin: file, timeout: 120)
-        guard r.ok else { throw DBTools.Failure("Users and grants: " + r.err) }
+        guard r.ok else { throw DBTools.Failure("Users: " + r.err) }
+    }
+    public func restoreGrants(_ s: OwnServer, from file: String) throws {
+        guard s.engine == "mysql" || s.engine == "mariadb" else { return }
+        let r = DBTools.exec(OwnServers.binaries(s) + "/bin/mysql", Self.my(s), stdin: file, timeout: 120)
+        guard r.ok else { throw DBTools.Failure("Grants: " + r.err) }
     }
     /// With owners as they were (the roles are restored first). PostgreSQL: the backup creates its database (with its
     /// owner, encoding and template flag), except `postgres`, which every new server has.
