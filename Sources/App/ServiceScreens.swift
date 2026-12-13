@@ -18,6 +18,7 @@ struct DatabasesScreen: View {
     @State private var problem: String?
     @State private var selection: String?
     @State private var newServer = false
+    @State private var upgrading: OwnServer?
     var body: some View {
         Group {
             if !loaded { Loading(text: "Looking for services…") }
@@ -86,7 +87,9 @@ struct DatabasesScreen: View {
                                 DatabaseCard(server: d, info: info[d.id], usage: usage.filter { DatabaseAnalysis.uses($0, d) }, busy: busy.contains(d.id),
                                              proc: live.snapshot?.procs.first { p in p.listeners.contains { $0.port == d.port } }, tablePlus: tablePlus(d), model: model,
                                              logs: { model.showLogs(d.name, extra: logs(d)) }, start: { perform(d, start: true) }, stop: { stop(d, usage.filter { DatabaseAnalysis.uses($0, d) }) },
-                                             changed: { Task { await load() } }, remove: { remove(d, usage.filter { DatabaseAnalysis.uses($0, d) }) })
+                                             changed: { Task { await load() } }, remove: { remove(d, usage.filter { DatabaseAnalysis.uses($0, d) }) },
+                                             upgrade: { if Demo.on { problem = "Demo mode: database servers can't be changed." } else { upgrading = OwnServers.server(d) } },
+                                             rollBack: { rollBack(d, usage.filter { DatabaseAnalysis.uses($0, d) }) }, deleteOldData: { deleteOldData(d) })
                             } else if let b = others.first(where: { $0.id == current }) {
                                 ServiceDetail(service: b, procs: live.snapshot?.procs ?? [], busy: busy.contains(b.id), model: model, act: { act(b, $0) })
                             }
@@ -99,6 +102,9 @@ struct DatabasesScreen: View {
         .task { while !Task.isCancelled { await load(); try? await Task.sleep(for: .seconds(15)) } }
         .onReceive(model.$newDBServer) { if $0 { newServer = true; model.newDBServer = false } }
         .sheet(isPresented: $newServer) { NewDBServerSheet(model: model, existing: servers) { Task { await load() } } }
+        .sheet(item: $upgrading) { own in
+            UpgradeDBServerSheet(model: model, server: own, users: Set(usage.filter { $0.port == own.port }.map(\.project)).sorted()) { Task { await load() } }
+        }
     }
 
     /// A row's cells: icon, name and version, status, ports.
@@ -208,6 +214,38 @@ struct DatabasesScreen: View {
             await load(); model.tick(full: true)
         }
     }
+    /// Back to the version before an upgrade, on its old data; what was written since moves to the Trash with the newer data.
+    private func rollBack(_ s: DBServer, _ users: [ProjectDB]) {
+        guard let own = OwnServers.server(s), let p = own.previous else { return }
+        if Demo.on { problem = "Demo mode: database servers can't be changed."; return }
+        let a = NSAlert(); a.messageText = "Roll \(own.name) back to \(p.version)?"
+        a.informativeText = "It goes back to its data from before the upgrade, on the same port. Anything changed since then is in the \(own.version) data, which moves to the Trash."
+            + (users.isEmpty ? "" : "\n\nUsed by \(Set(users.map(\.project)).sorted().joined(separator: ", ")).")
+        a.addButton(withTitle: "Roll Back"); a.addButton(withTitle: "Cancel")
+        guard model.ask(a) else { return }
+        busy.insert(s.id); problem = nil
+        Task {
+            let r = await Task.detached { DBUpgrade.rollBack(own, runner: LiveUpgradeRunner()) }.value
+            busy.remove(s.id)
+            if let err = r.error { problem = "\(own.name): \(err)" }
+            await load(); model.tick(full: true)
+        }
+    }
+    /// Forgets the version before an upgrade: its data folder moves to the Trash.
+    private func deleteOldData(_ s: DBServer) {
+        guard let own = OwnServers.server(s), let p = own.previous else { return }
+        if Demo.on { problem = "Demo mode: database servers can't be changed."; return }
+        let a = NSAlert(); a.messageText = "Delete the \(p.version) data of \(own.name)?"
+        a.informativeText = "Its folder from before the upgrade moves to the Trash, and the upgrade can no longer be rolled back."
+        a.addButton(withTitle: "Move to Trash"); a.addButton(withTitle: "Cancel")
+        a.buttons.first?.hasDestructiveAction = true
+        guard model.ask(a) else { return }
+        Task {
+            let r = await Task.detached { DBUpgrade.deleteOldData(own, runner: LiveUpgradeRunner()) }.value
+            if let err = r.error { problem = "\(own.name): \(err)" }
+            await load()
+        }
+    }
     private func perform(_ s: DBServer, start: Bool) {
         if Demo.on { problem = "Demo mode: database servers can't be changed."; return }
         busy.insert(s.id); problem = nil
@@ -232,6 +270,9 @@ struct DatabaseCard: View {
     let logs: () -> Void, start: () -> Void, stop: () -> Void
     var changed: () -> Void = {}
     var remove: () -> Void = {}
+    var upgrade: () -> Void = {}
+    var rollBack: () -> Void = {}
+    var deleteOldData: () -> Void = {}
     @State private var all = false
     var body: some View {
         let s = server
@@ -317,6 +358,13 @@ struct DatabaseCard: View {
                             OwnServers.save(OwnServers.load().map { $0.id == t.id ? t : $0 }); changed()
                         }))
                         Button("Show Data in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: OwnServers.data(own))]) }
+                        Divider()
+                        Button("Upgrade…") { upgrade() }
+                        if let p = own.previous {
+                            Button("Roll Back to \(p.version)…") { rollBack() }
+                            Button("Delete Old Data…") { deleteOldData() }
+                        }
+                        Divider()
                         Button("Delete Server…", role: .destructive) { remove() }
                     }
                 }

@@ -57,12 +57,12 @@ public enum Brew {
         return said.map { $0.replacingOccurrences(of: "Error: ", with: "") } ?? "brew services \(action.rawValue) \(name) failed."
     }
 
-    public static func run(_ args: [String], timeout: Double) -> (status: Int32, output: String, errors: String)? {
+    public static func run(_ args: [String], timeout: Double, env extra: [String: String] = [:]) -> (status: Int32, output: String, errors: String)? {
         guard let path else { return nil }
         let p = Process(), out = Pipe(), err = Pipe()
         p.executableURL = URL(fileURLWithPath: path); p.arguments = args
         p.environment = ["HOME": NSHomeDirectory(), "USER": NSUserName(), "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
-                         "HOMEBREW_NO_AUTO_UPDATE": "1", "HOMEBREW_NO_ANALYTICS": "1", "HOMEBREW_NO_ENV_HINTS": "1", "HOMEBREW_NO_COLOR": "1"]
+                         "HOMEBREW_NO_AUTO_UPDATE": "1", "HOMEBREW_NO_ANALYTICS": "1", "HOMEBREW_NO_ENV_HINTS": "1", "HOMEBREW_NO_COLOR": "1"].merging(extra) { $1 }
         p.standardOutput = out; p.standardError = err; p.standardInput = FileHandle.nullDevice
         guard (try? p.run()) != nil else { return nil }
         let kill = DispatchWorkItem { if p.isRunning { p.terminate() } }
