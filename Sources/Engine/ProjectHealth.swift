@@ -7,6 +7,8 @@ public enum ProjectHealth {
         case command(String)          // run in the project folder
         case createEnv(from: String)  // copy the example
         case addKeys(example: String, keys: [String])
+        case fillSecrets(keys: [String])   // read from 1Password with `op read`
+        case importSecrets(file: String)   // decrypt a team secrets file, after the person picks what to write
     }
     public struct Check: Sendable, Equatable, Identifiable {
         public let id: String
@@ -79,6 +81,18 @@ public enum ProjectHealth {
                                      ok: false))
                 }
             }
+        }
+        // Values that live in 1Password, and a team secrets file that can fill what's missing.
+        let refs = EnvSecrets.unfilled(root)
+        if !refs.isEmpty {
+            let k = refs.map(\.key)
+            out.append(Check(id: "secrets", title: "1Password",
+                             detail: "\(k.count) \(k.count == 1 ? "setting" : "settings") to fill: " + k.prefix(3).joined(separator: ", ") + (k.count > 3 ? "…" : ""),
+                             ok: false, fix: .fillSecrets(keys: k)))
+        }
+        if has(EnvSecrets.teamFile), !env.hasEnv || !env.missing.isEmpty {
+            out.append(Check(id: "secrets-file", title: "Team secrets", detail: "\(EnvSecrets.teamFile) can fill missing settings",
+                             ok: false, fix: .importSecrets(file: EnvSecrets.teamFile)))
         }
         // A branch preview (a worktree) whose .env has drifted from the main copy's.
         if let main = mainWorktree(root), let a = try? String(contentsOfFile: root + "/.env", encoding: .utf8), let b = try? String(contentsOfFile: main + "/.env", encoding: .utf8) {

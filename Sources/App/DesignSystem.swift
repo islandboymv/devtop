@@ -178,6 +178,15 @@ struct TextInput: View {
     }
 }
 
+/// `TextInput` for passwords and passphrases: the same box, the text hidden.
+struct SecureInput: View {
+    let prompt: String
+    @Binding var text: String
+    var onSubmit: () -> Void = {}
+    init(_ prompt: String, text: Binding<String>, onSubmit: @escaping () -> Void = {}) { self.prompt = prompt; _text = text; self.onSubmit = onSubmit }
+    var body: some View { SecureField(prompt, text: $text).onSubmit(onSubmit).inputField() }
+}
+
 /// The one menu picker: a pull-down with the choices checked inside, sized to its content.
 struct MenuPicker<T: Hashable>: View {
     let options: [T]
