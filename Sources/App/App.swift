@@ -125,7 +125,7 @@ struct AMPApp: App {
         guard OwnServers.anyUpgrading else { return .terminateNow }
         let a = NSAlert()
         a.messageText = "A database server is being upgraded"
-        a.informativeText = "Devtop quits once the upgrade is done. Quitting now would leave the server between its old and new version."
+        a.informativeText = "Quit again once the upgrade is done. Quitting now would leave the server between its old and new version."
         a.addButton(withTitle: "OK")
         a.runModal()
         return .terminateCancel

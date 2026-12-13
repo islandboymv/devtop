@@ -496,9 +496,12 @@ final class TestRunsTests: XCTestCase {
         XCTAssertEqual(s.passedTests, ["ShopTests.PriceTests|testRounds", "|Adds two numbers"])
     }
 
-    func testTestRunsAreToldTheyRunInCI() {
-        let r = TestJob(plan: TestPlan(command: "echo \"Tests: $CI passed\" | sed 's/true/1/'"), root: dir).run()
-        XCTAssertEqual(r.report?.passed, 1)
+    func testOnlyJestAndVitestAreToldTheyRunInCI() {
+        // "Tests: 1 passed" when CI is true, "Tests: 0 passed" when it isn't set.
+        let probe = "echo \"Tests: ${CI:-0} passed\" | sed 's/true/1/'"
+        XCTAssertEqual(TestJob(plan: TestPlan(command: probe, tool: .jest, structured: false), root: dir).run().report?.passed, 1)
+        XCTAssertEqual(TestJob(plan: TestPlan(command: probe, tool: .vitest, structured: false), root: dir).run().report?.passed, 1)
+        XCTAssertEqual(TestJob(plan: TestPlan(command: probe, tool: .other), root: dir).run().report?.passed ?? 0, 0)
     }
 
     func testConcurrentSavesKeepEveryResult() {

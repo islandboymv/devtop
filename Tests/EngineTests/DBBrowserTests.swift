@@ -4,7 +4,7 @@ import XCTest
 final class DBBrowserTests: XCTestCase {
     func testOnlyQueriesThatReadAreAllowed() {
         for ok in ["SELECT 1", "select * from users;", "  WITH t AS (SELECT 1) SELECT * FROM t", "SHOW TABLES", "EXPLAIN SELECT 1",
-                   "select ';' as semi", "select '-- not a comment', '#', '/*', '$$' as x", "select 1 - -1", "DESCRIBE users", "(SELECT 1)",
+                   "select ';' as semi", "select '-- not a comment', '#', '/*', '$$' as x", "select 1 - -1", "select \"sleep\" from \"pg_cancel_backend\"", "select \"weird (name)\" from t", "DESCRIBE users", "(SELECT 1)",
                    "select start, release, \"update\" from events", "select replace(name, 'a', 'b') from t", "select 'it''s'",
                    "select * from orders where status = 'paid' order by created_at desc"] {
             XCTAssertNil(DBBrowser.refusal(ok), ok)
@@ -21,7 +21,10 @@ final class DBBrowserTests: XCTestCase {
                     "SELECT 'unclosed; DROP TABLE t", "select lo_export(1, '/tmp/x')", "SELECT pg_terminate_backend(42)",
                     "select set_config('default_transaction_read_only', 'off', false)", "select 1 for share", "select 1 -- just a note", "select /* note */ 1",
                     "SELECT 1 -- '\n; COMMIT; BEGIN READ WRITE; DELETE FROM users; COMMIT; --'", "SELECT 1 /* ' */; DROP TABLE t; /* ' */",
-                    "SELECT 1 # '\n; DROP TABLE t; # '", "SELECT $$'$$; DROP TABLE t; SELECT '$$'", "SELECT $a$'$a$"] {
+                    "SELECT 1 # '\n; DROP TABLE t; # '", "SELECT $$'$$; DROP TABLE t; SELECT '$$'", "SELECT $a$'$a$",
+                    "SELECT \"pg_cancel_backend\"(0)", "SELECT \"pg_catalog\".\"set_config\"('statement_timeout','0',false)",
+                    "SELECT `sleep`(0)", "SELECT pg_sleep(5)", "SELECT pg_stat_reset()", "SELECT pg_try_advisory_lock(1)",
+                    "EXPLAIN (VERBOSE, ANALYZE) SELECT 1"] {
             XCTAssertNotNil(DBBrowser.refusal(bad), bad)
         }
     }

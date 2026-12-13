@@ -15,6 +15,17 @@ public struct StackPart: Codable, Hashable, Sendable, Identifiable {
     public init(name: String, folder: String = "", command: String, port: UInt16? = nil, env: [String: String]? = nil) {
         self.name = name; self.folder = folder; self.command = command; self.port = port; self.env = env?.isEmpty == true ? nil : env
     }
+    private enum CodingKeys: String, CodingKey { case name, folder, command, port, env, health }
+    /// A part written by hand or by an older Devtop may leave out its folder: that is the project's root.
+    public init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        name = try c.decode(String.self, forKey: .name)
+        folder = try c.decodeIfPresent(String.self, forKey: .folder) ?? ""
+        command = try c.decode(String.self, forKey: .command)
+        port = try c.decodeIfPresent(UInt16.self, forKey: .port)
+        env = try c.decodeIfPresent([String: String].self, forKey: .env)
+        health = try c.decodeIfPresent(String.self, forKey: .health)
+    }
 }
 
 extension StackPart {
@@ -241,9 +252,23 @@ public enum StackSuggest {
 /// Saved stacks, in a private file.
 public enum StackFile {
     public static var path = Paths.support + "/stacks.json"
+    /// Every project that can be read. One that can't (edited by hand, say) doesn't hide the rest: the file as it was
+    /// is copied beside it once, so saving the others can't lose it for good.
     public static func load() -> [Stack] {
         guard let d = FileManager.default.contents(atPath: path) else { return [] }
-        return (try? JSONDecoder().decode([Stack].self, from: d)) ?? []
+        if let all = try? JSONDecoder().decode([Stack].self, from: d) { return all }
+        guard let items = try? JSONDecoder().decode([Lossy].self, from: d) else { keepUnreadable(d); return [] }
+        if items.contains(where: { $0.stack == nil }) { keepUnreadable(d) }
+        return items.compactMap(\.stack)
+    }
+    private struct Lossy: Decodable {
+        let stack: Stack?
+        init(from d: Decoder) throws { stack = try? Stack(from: d) }
+    }
+    private static func keepUnreadable(_ d: Data) {
+        let copy = path + ".unreadable"
+        guard !FileManager.default.fileExists(atPath: copy) else { return }
+        FileManager.default.createFile(atPath: copy, contents: d, attributes: [.posixPermissions: 0o600])
     }
     public static func save(_ s: [Stack]) {
         let e = JSONEncoder(); e.outputFormatting = [.prettyPrinted, .sortedKeys]

@@ -103,15 +103,17 @@ public enum DBBrowser {
         // A second statement can't get past the ";" check, so what's left is one statement changing something itself:
         // a write inside WITH, SELECT … INTO, row locks. EXPLAIN ANALYZE runs what it explains.
         let upper = body.uppercased().replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
-        let writes = #"\b(INSERT|UPDATE|DELETE|MERGE|UPSERT|CREATE|DROP|ALTER|TRUNCATE|GRANT|REVOKE|OUTFILE|DUMPFILE|DELIMITER)\b|\bREPLACE INTO\b|\bLOAD (DATA|XML|INDEX)\b|\bFOR (UPDATE|SHARE|NO KEY UPDATE|KEY SHARE)\b|\bLOCK IN SHARE MODE\b|\bINTO\b|^EXPLAIN (\( ?)?ANALY[SZ]E\b"#
+        let writes = #"\b(INSERT|UPDATE|DELETE|MERGE|UPSERT|CREATE|DROP|ALTER|TRUNCATE|GRANT|REVOKE|OUTFILE|DUMPFILE|DELIMITER)\b|\bREPLACE INTO\b|\bLOAD (DATA|XML|INDEX)\b|\bFOR (UPDATE|SHARE|NO KEY UPDATE|KEY SHARE)\b|\bLOCK IN SHARE MODE\b|\bINTO\b|^EXPLAIN (\( ?)?ANALY[SZ]E\b|^EXPLAIN \([^)]*\bANALY[SZ]E\b"#
         if let r = upper.range(of: writes, options: .regularExpression) {
             let word = upper[r].trimmingCharacters(in: .whitespaces)
             return word == "INTO" ? "SELECT … INTO isn't allowed here: only queries that read run." : "\(word.capitalized) isn't allowed here. \(readOnly)"
         }
-        // PostgreSQL functions that act on the server or its files, which a read-only transaction doesn't stop.
-        let acts = #"\b(LO_EXPORT|LO_IMPORT|LO_UNLINK|LO_PUT|LO_FROM_BYTEA|LO_CREATE|LO_TRUNCATE|PG_TERMINATE_BACKEND|PG_CANCEL_BACKEND|PG_RELOAD_CONF|PG_ROTATE_LOGFILE|PG_PROMOTE|PG_SWITCH_WAL|PG_CREATE_RESTORE_POINT|PG_BACKUP_START|PG_BACKUP_STOP|PG_START_BACKUP|PG_STOP_BACKUP|PG_LOG_BACKEND_MEMORY_CONTEXTS|PG_FILE_WRITE|PG_FILE_RENAME|PG_FILE_UNLINK|PG_FILE_SYNC|PG_ADVISORY_LOCK|PG_ADVISORY_XACT_LOCK|PG_REPLICATION_ORIGIN_\w+|PG_CREATE_\w+_REPLICATION_SLOT|PG_DROP_REPLICATION_SLOT|SET_CONFIG|DBLINK\w*|NEXTVAL|SETVAL|TXID_\w+|PG_NOTIFY|QUERY_TO_XML\w*|SLEEP|BENCHMARK|GET_LOCK|RELEASE_LOCK|SYS_EXEC|SYS_EVAL)\s*\("#
-        if let r = upper.range(of: acts, options: .regularExpression) {
-            return "\(upper[r].dropLast().trimmingCharacters(in: .whitespaces).lowercased())() acts on the server, so it isn't run here."
+        // PostgreSQL functions that act on the server or its files, which a read-only transaction doesn't stop. Checked
+        // with quoted names read as names, since "pg_cancel_backend"(…) and `sleep`(…) call the same functions.
+        let named = (stripped(sql, names: true) ?? bare).uppercased().replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+        let acts = #"\b(PG_SLEEP\w*|PG_STAT_RESET\w*|PG_ADVISORY_\w+|PG_TRY_ADVISORY_\w+|PG_COPY_\w+_REPLICATION_SLOT|LO_EXPORT|LO_IMPORT|LO_UNLINK|LO_PUT|LO_FROM_BYTEA|LO_CREATE|LO_TRUNCATE|PG_TERMINATE_BACKEND|PG_CANCEL_BACKEND|PG_RELOAD_CONF|PG_ROTATE_LOGFILE|PG_PROMOTE|PG_SWITCH_WAL|PG_CREATE_RESTORE_POINT|PG_BACKUP_START|PG_BACKUP_STOP|PG_START_BACKUP|PG_STOP_BACKUP|PG_LOG_BACKEND_MEMORY_CONTEXTS|PG_FILE_WRITE|PG_FILE_RENAME|PG_FILE_UNLINK|PG_FILE_SYNC|PG_ADVISORY_LOCK|PG_ADVISORY_XACT_LOCK|PG_REPLICATION_ORIGIN_\w+|PG_CREATE_\w+_REPLICATION_SLOT|PG_DROP_REPLICATION_SLOT|SET_CONFIG|DBLINK\w*|NEXTVAL|SETVAL|TXID_\w+|PG_NOTIFY|QUERY_TO_XML\w*|SLEEP|BENCHMARK|GET_LOCK|RELEASE_LOCK|SYS_EXEC|SYS_EVAL)\s*\("#
+        if let r = named.range(of: acts, options: .regularExpression) {
+            return "\(named[r].dropLast().trimmingCharacters(in: .whitespaces).lowercased())() acts on the server, so it isn't run here."
         }
         return nil
     }
@@ -121,7 +123,9 @@ public enum DBBrowser {
     /// agree on (MySQL needs a space after --, runs /*! … */ and takes # as a comment where PostgreSQL takes it as an
     /// operator; $$ … $$ is a string only to PostgreSQL), so a quote inside one could hide a second statement.
     /// Backslashes never get here.
-    static func stripped(_ sql: String) -> String? {
+    /// With `names`, a quoted name keeps its letters, digits and underscores (anything else becomes "_"), so a check
+    /// can see which function a quoted name calls.
+    static func stripped(_ sql: String, names: Bool = false) -> String? {
         var out = "", i = sql.startIndex
         while i < sql.endIndex {
             let c = sql[i]
@@ -137,7 +141,10 @@ public enum DBBrowser {
                 }
                 // An unclosed quote: leave the rest as code, so whatever follows still counts.
                 guard closed else { out.append(contentsOf: sql[i...]); break }
-                out += c == "'" ? "''" : "x"; i = j; continue
+                if c == "'" { out += "''" }
+                else if names { out += String(sql[sql.index(after: i)..<sql.index(before: j)].map { $0.isLetter || $0.isNumber || $0 == "_" ? $0 : "_" }) + " " }
+                else { out += "x" }
+                i = j; continue
             }
             let next = sql.index(after: i) < sql.endIndex ? sql[sql.index(after: i)] : nil
             if c == "#" || c == "$" || (c == "-" && next == "-") || (c == "/" && next == "*") { return nil }

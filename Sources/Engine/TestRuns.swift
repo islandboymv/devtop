@@ -413,8 +413,9 @@ public final class TestJob: @unchecked Sendable {
         let argv = ([shell] + Shell.userArgs(Runtimes.shellPrefix(for: dir) + command)).map { strdup($0) } + [nil]
         var env = ProcessInfo.processInfo.environment
         env["FORCE_COLOR"] = "0"; env["NO_COLOR"] = "1"; env["TERM"] = "dumb"; env["CARGO_TERM_COLOR"] = "never"
-        // Runners that watch for changes when run by hand (Create React App's `react-scripts test`, Vitest) run once.
-        env["CI"] = "true"
+        // Jest under Create React App (`react-scripts test`) and Vitest watch for changes unless CI is set. Only for them:
+        // others change with it too (Playwright stops reusing a running dev server, retries and workers differ).
+        if plan.tool == .jest || plan.tool == .vitest { env["CI"] = "true" }
         if let extraPath { env["PATH"] = extraPath }
         for k in env.keys where k.hasPrefix("DEVTOP_") || k.hasPrefix("__CF") || k == "XPC_SERVICE_NAME" { env[k] = nil }
         let envp = env.map { strdup("\($0.key)=\($0.value)") } + [nil]
