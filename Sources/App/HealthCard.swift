@@ -200,9 +200,10 @@ struct HealthCard: View {
             let problem: String? = await Task.detached { () -> String? in
                 switch a {
                 case .file(.createEnv(let ex)):
-                    do { try FileManager.default.copyItem(atPath: r + "/" + ex, toPath: r + "/.env"); return nil } catch { return error.localizedDescription }
+                    // Checked against the project, not the app folder: an app folder linked elsewhere is refused.
+                    do { try EnvSecrets.createEnv(r, from: ex, root: project); return nil } catch { return error.localizedDescription }
                 case .file(.addKeys(let ex, let keys)):
-                    do { try DBTools.applyEnv(root: r, lines: EnvCheck.exampleLines(r, ex, keys: keys), exact: true); return nil } catch { return error.localizedDescription }
+                    do { try DBTools.applyEnv(root: project, lines: EnvCheck.exampleLines(r, ex, keys: keys), folder: r); return nil } catch { return error.localizedDescription }
                 case .file(.command(let c)): return Self.shell(c, in: r)
                 case .file(.fillSecrets(let keys)): return Self.fillFromOnePassword(r, keys: keys, root: project)
                 case .file(.importSecrets): return nil

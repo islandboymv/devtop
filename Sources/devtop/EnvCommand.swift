@@ -146,6 +146,7 @@ private func envImport(_ root: String, _ a: [String]) {
     show(overwrite ? "Replace" : "Set differently, kept (use --overwrite to replace)", .replace)
     show("Already the same", .same)
     show("Skipped, no such folder", .noFolder)
+    show("Skipped, the value holds a line or page separator .env can't hold", .unwritable)
     let write = plan.filter { $0.kind == .add || (overwrite && $0.kind == .replace) }
     if write.isEmpty { print("Nothing to write."); return }
     guard confirm("Write \(write.count) to .env?", yes: yes) else { print("Nothing written."); exit(1) }

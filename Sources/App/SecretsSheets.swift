@@ -261,6 +261,7 @@ struct ImportSecretsSheet: View {
         case .replace: StatusTag("Different", .warning).help(".env has another value. Tick it to replace yours")
         case .same: StatusTag("Same", .neutral).help(".env already has this value")
         case .noFolder: StatusTag("No folder", .neutral).help("This project has no such folder, so it's skipped")
+        case .unwritable: StatusTag("Can't write", .warning).help("Its value holds a line or page separator a .env line can't hold, so it's skipped")
         }
     }
 
