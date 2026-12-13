@@ -71,6 +71,7 @@ struct RootView: View {
     @AppStorage("compactLayout") private var compact = false // View › Compact; the screen rebuilds with the new spacing
     @StateObject var sidebar = SidebarTracker()
     @FocusState var sidebarFocused: Bool
+    @State private var demoSheet: DemoSheet?
     @State private var welcome = !UserDefaults.standard.bool(forKey: "welcomed") && ProcessInfo.processInfo.environment["DEVTOP_E2E"] == nil && ProcessInfo.processInfo.environment["DEVTOP_SNAPSHOT"] == nil && !Demo.on || Demo.on && UserDefaults.standard.bool(forKey: "demoWelcome")
     @Environment(\.openWindow) private var openWindow
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -248,6 +249,14 @@ struct RootView: View {
         .sheet(item: $model.logs) { LogViewer(request: $0) }
         .sheet(item: $model.dbSetup) { DatabaseSetupSheet(request: $0, model: model) }
         .sheet(item: $model.dbBrowse) { DatabaseBrowser(request: $0) }
+        .sheet(item: $demoSheet) { d in // screenshots only: DEVTOP_SHOT_ROOT is a made-up project folder
+            let root = ProcessInfo.processInfo.environment["DEVTOP_SHOT_ROOT"] ?? NSTemporaryDirectory()
+            switch d.name {
+            case "db-upgrade": UpgradeDBServerSheet(model: model, server: OwnServer(engine: "postgresql", formula: "postgresql@16", version: "16", name: "PostgreSQL 16", port: 5433, atLogin: true, created: Date()), users: ["shop", "blog"])
+            case "secrets-share": ShareSecretsSheet(root: root)
+            default: ImportSecretsSheet(root: root, file: root + "/.env.devtop.enc")
+            }
+        }
         .sheet(isPresented: $model.diagnoseSheet) { DiagnoseSheet(model: model) }
         .sheet(item: $model.domainTarget) { DomainSheet(server: $0, model: model, store: model.domains) }
         .sheet(isPresented: $welcome) { WelcomeSheet(model: model, store: model.modules) }
@@ -259,6 +268,7 @@ struct RootView: View {
             if n.object as? String == "welcome" { welcome = true } else if n.object as? String == "close" { welcome = false }
             if (n.object as? String)?.hasPrefix("settings") == true { openSettings() }
             // Screenshots of the database browser: DEVTOP_SHOT_DB="<port> <database> <binaries folder> <type>" names a real server to read.
+            if Demo.on, let o = n.object as? String, ["db-upgrade", "secrets-share", "secrets-import"].contains(o) { demoSheet = DemoSheet(name: o) }
             if n.object as? String == "db-browse", Demo.on, let spec = ProcessInfo.processInfo.environment["DEVTOP_SHOT_DB"]?.split(separator: " ").map(String.init),
                spec.count == 4, let port = UInt16(spec[0]) {
                 model.dbBrowse = DBBrowseRequest(server: DBServer(id: "shot", name: spec[3], type: spec[3], version: "", port: port, running: true, managed: false, binaries: spec[2]), database: spec[1])
@@ -1113,3 +1123,7 @@ struct ToolbarSearch: View {
         .accessibilityElement(children: .contain).accessibilityLabel("Search")
     }
 }
+
+
+/// A sheet opened for a screenshot in demo mode.
+struct DemoSheet: Identifiable { let name: String; var id: String { name } }
