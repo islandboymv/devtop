@@ -43,6 +43,20 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - **Start from a domain.** A domain with nothing listening has a Start button in place of Open when a saved part starts on its port. When none does, the button opens the project's stack with a new part on that port, so you can say how it starts.
 
 ### Fixed
+- The database browser only runs one statement that reads: queries with comments, `$`-quoting or backslashes are refused (PostgreSQL and MySQL read them differently), the mysql client's own commands are off, server functions with side effects are refused, filters can't reach past their WHERE, and results stream with a cap. A result that arrives after you picked another table is dropped, and sorting follows the column you clicked even when two share a name.
+- Writing .env no longer empties a file it can't read or that isn't UTF-8; nothing is written and the reason is shown.
+- Filling .env from 1Password lists every vault, item and field and asks first, in the app and in `devtop env fill` (`--yes` to skip). It's no longer part of Set Up Everything, a vault a project hasn't used before is pointed out, and references found only in `.env.example` get a warning.
+- A .env or app folder that links outside the project is no longer written through, and a team secrets file with a strange setting name or a folder outside the project is refused.
+- Multi-line values (such as private keys) are read and replaced whole; a key written twice is replaced everywhere it appears; `export` and Windows line endings are kept.
+- Sharing asks before replacing an existing `.env.devtop.enc`; `devtop env import` without a terminal needs `--yes`; Import and Share Secrets can't be cancelled halfway through writing.
+- Upgrading a stopped database server whose port another server answers no longer backs up the wrong server; a server only counts as started when its own process answers.
+- Roll Back still works after Homebrew's clean-up, and `brew upgrade` no longer moves Devtop's other servers on the same formula.
+- Upgrades keep PostgreSQL owners and template databases, MySQL and MariaDB users, grants and events, compare row counts table by table, and accept any database name.
+- Devtop won't quit in the middle of a database upgrade; an upgrade cut short is put back on its old data, and an empty data folder is never made beside kept data.
+- `wait_for_problem` no longer misses a part that crashes or logs an error while `start_project` or `restart_project` runs: the watch starts with `devtop mcp`, and start, stop and restart answer with a cursor to pass as `since`.
+- Parts started at login by devtopd, or before Devtop was relaunched, are no longer reported as "Stopped unexpectedly" when Devtop stops them, and their real crashes keep their exit code.
+- Run Failed Again counts test by test, and works for PHPUnit and Pest names with `/`, `#` or `@`; Create React App tests no longer hang (test runs set `CI=true`); results from runs finishing together are no longer lost.
+- The agent list runs git only for agents that are working, and checks less often once they're done.
 - An agent's worktree kept inside a project (such as `.claude/worktrees/…`) is that project's work, not a project of its own on Projects.
 - **Restarting a part works the first time.** Starting a part straight after stopping it (Restart, `restart_project`, `devtop stop` then `devtop start`) could do nothing: Devtop still saw the old server on its port, especially with its window closed. It now asks the port itself, and waits for a part that is still exiting.
 - A part that can't start because its file or command is missing says so ("missing_file.py doesn't exist", "pnpm isn't installed"), in find_problems, its error lines and `devtop start`, which now names the parts that didn't open their port.
@@ -70,6 +84,12 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - The stack editor fits its window; its columns no longer run off both sides.
 
 ### Changed
+- Old copies of .env are kept in Devtop's folder (the last five, readable by you alone), no longer as `.env.devtop-backup` in the project.
+- Team secrets passphrases need 12 or more characters and refuse obvious ones; Share Secrets can suggest a strong one.
+- Values written to .env use single quotes whenever they can, and double quotes only for a quote or line break.
+- Devtop's MCP server runs at most 16 tool calls (4 waits) at once and runs tools that change things one at a time; it refuses subscriptions to unknown resources and a second call with an id that is still running.
+- Project tab shortcuts are ⌥⌘1–⌥⌘7 in the order the tabs are shown (Overview, Health, Jobs, Tests, then Dumps, Traffic, Snapshots).
+- Run Failed Again is hidden when the earlier failures can't be picked out one by one (a test file that didn't load, say); `devtop test --failed` runs all the tests then.
 
 - **A calmer Overview.** The figures are neutral and turn amber or red only when something needs you; the update note is one line; paused Docker ports are one row; "Worth a look" appears only when there is something to look at. Beside the servers are your projects (start or stop each one) and your agents, and below them the most recent builds and tests, with slow runs marked.
 - **Cards use the whole width.** Projects shows running and stopped projects in one grid; a single running agent or project fills the row instead of half of it. Domains › Setup lists its checks as rows, so there is no gap at any window size.

@@ -102,7 +102,7 @@ struct DatabaseSetupSheet: View {
                                         do { try DBTools.applyEnv(root: root, lines: lines); applied = true; problem = nil }
                                         catch { problem = "Couldn't write .env: \(error.localizedDescription)" }
                                     }.disabled(applied || Demo.on)
-                                    Text("Replaces these keys where they are; the old file is kept as .env.devtop-backup.").font(.caption).foregroundStyle(.secondary)
+                                    Text("Replaces these keys where they are; Devtop keeps a copy of the old file.").font(.caption).foregroundStyle(.secondary)
                                 }
                             }
                         }

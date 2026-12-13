@@ -346,7 +346,7 @@ struct ConnectMailSheet: View {
                         Text("Project").foregroundStyle(.secondary)
                         MenuPicker(options: [String?.none] + roots.map { String?.some($0) }, selection: $root) { $0.map { ProjectName.short($0) } ?? "Choose…" }
                     }
-                    Text("Writes the mail settings into its .env and keeps the old file as .env.devtop-backup. Restart its server afterwards.")
+                    Text("Writes the mail settings into its .env and keeps a copy of the old file. Restart its server afterwards.")
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }

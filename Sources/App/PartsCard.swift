@@ -92,7 +92,7 @@ struct PartsCard: View {
         let d = dir(p)
         do {
             try DBTools.applyEnv(root: d, lines: MailStore.envLines(laravel: FileManager.default.fileExists(atPath: d + "/artisan")), exact: true)
-            note = "\(p.name) now sends its mail to Devtop's inbox. Restart it to pick that up; the old file is .env.devtop-backup."
+            note = "\(p.name) now sends its mail to Devtop's inbox. Restart it to pick that up; Devtop kept a copy of the old .env."
             Task { await load() }
         } catch { note = "Couldn't write \(p.name)'s .env: \(error.localizedDescription)" }
     }

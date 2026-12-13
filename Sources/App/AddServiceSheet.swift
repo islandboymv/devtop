@@ -42,7 +42,7 @@ struct AddServiceSheet: View {
             }
             if chosen == "redis" && laravel { Toggle("Also use it for Laravel's cache, queues and sessions", isOn: $everything).toggleStyle(.checkbox) }
             VStack(alignment: .leading, spacing: 4) {
-                Text("Written to .env (the old file is kept as .env.devtop-backup):").font(.caption).foregroundStyle(.secondary)
+                Text("Written to .env (Devtop keeps a copy of the old file):").help("The last five copies are kept in ~/Library/Application Support/Devtop/env-backups, readable only by you.").font(.caption).foregroundStyle(.secondary)
                 Text(service.env(laravel: laravel, bucket: bucket, everything: everything).joined(separator: "\n"))
                     .font(.system(.caption, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(8).card()
             }
