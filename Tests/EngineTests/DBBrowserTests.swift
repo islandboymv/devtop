@@ -4,13 +4,22 @@ import XCTest
 final class DBBrowserTests: XCTestCase {
     func testOnlyQueriesThatReadAreAllowed() {
         for ok in ["SELECT 1", "select * from users;", "  WITH t AS (SELECT 1) SELECT * FROM t", "SHOW TABLES", "EXPLAIN SELECT 1",
-                   "select ';' as semi", "select 1 -- ; drop table x", "select /* ; */ 1", "select $$;$$", "DESCRIBE users", "(SELECT 1)"] {
+                   "select ';' as semi", "select 1 -- just a note", "select /* note */ 1", "DESCRIBE users", "(SELECT 1)",
+                   "select start, release, \"update\" from events", "select replace(name, 'a', 'b') from t", "select 'it''s'",
+                   "select * from orders where status = 'paid' order by created_at desc"] {
             XCTAssertNil(DBBrowser.refusal(ok), ok)
         }
         for bad in ["", ";", "DELETE FROM users", "drop table users", "update users set a=1", "SELECT 1; DROP TABLE users",
                     "insert into t values (1)", "SET default_transaction_read_only = off", "select * into outfile '/tmp/x' from t",
                     "select * from t for update", "WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d", "EXPLAIN ANALYZE DELETE FROM t",
-                    "COPY t TO '/tmp/x'", "CALL wipe()", "select 1; select 2"] {
+                    "EXPLAIN (ANALYZE) SELECT 1", "COPY t TO '/tmp/x'", "CALL wipe()", "select 1; select 2", "select 1 -- ; drop table x",
+                    "select /* ; */ 1", "select $$;$$",
+                    // Found in review: the mysql client's own commands, and comments or strings the two servers read differently.
+                    "SELECT 1 \\! touch /tmp/x", "SELECT 1 \\. /tmp/evil.sql", "SELECT 1 # 1; COMMIT; BEGIN READ WRITE; DROP TABLE t",
+                    "SELECT '\\'; COMMIT; DROP TABLE t; SELECT '", "SELECT 1--1; ROLLBACK; SET SESSION TRANSACTION READ WRITE; DROP TABLE t",
+                    "SELECT 1 /*! ; DROP TABLE t */", "select * into\noutfile '/tmp/x' from t", "select * from t into dumpfile '/tmp/x'",
+                    "SELECT 'unclosed; DROP TABLE t", "select lo_export(1, '/tmp/x')", "SELECT pg_terminate_backend(42)",
+                    "select set_config('default_transaction_read_only', 'off', false)", "select 1 for share"] {
             XCTAssertNotNil(DBBrowser.refusal(bad), bad)
         }
     }
@@ -64,6 +73,13 @@ final class DBBrowserLiveTests: XCTestCase {
             // The server refuses a write even if the check above were bypassed.
             XCTAssertThrowsError(try DBBrowser.run(s, db, "CREATE TABLE devtop_should_not_exist (id int)", checked: false)) { print("LIVE   write refused: \($0.localizedDescription)") }
             XCTAssertThrowsError(try DBBrowser.query(s, db, "select nope_column from nope_table")) { print("LIVE   bad query: \($0.localizedDescription)") }
+            if s.engine == "mysql", let dir = e["SHOT_DIR"] {
+                // Even with the check skipped, the mysql client runs no shell command.
+                let marker = dir + "/devtop-should-not-exist"
+                _ = try? DBBrowser.run(s, db, "SELECT 1 \\! touch \(marker)", checked: false)
+                XCTAssertFalse(FileManager.default.fileExists(atPath: marker), "the mysql client ran a shell command")
+                print("LIVE   shell command blocked: \(!FileManager.default.fileExists(atPath: marker))")
+            }
         }
     }
 }

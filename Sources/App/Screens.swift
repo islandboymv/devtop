@@ -248,7 +248,7 @@ struct SubAgentList: View {
         .contextMenu {
             if let w = a.worktree, FileManager.default.fileExists(atPath: w) {
                 if let e = Integrations.editor { Button("Open Its Worktree in \(e.name)") { Integrations.open(w, in: e) } }
-                Button("Show Its Worktree in Finder") { NSWorkspace.shared.open(URL(fileURLWithPath: w)) }
+                Button("Show Its Worktree in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: w)]) }
                 if let b = a.branch { Button("Copy Branch Name") { Format.copy(b) } }
             }
             Button("Copy Task") { Format.copy(a.task) }

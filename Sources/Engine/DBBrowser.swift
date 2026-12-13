@@ -83,74 +83,62 @@ public enum DBBrowser {
 
     public struct Refused: Error, LocalizedError { public let message: String; public var errorDescription: String? { message } }
 
-    /// Why a query can't be run here, or nil when it only reads. A safety net against mistakes, alongside the read-only session.
+    /// Why a query can't be run here, or nil when it only reads. A check before the read-only session, which the server
+    /// enforces too. It errs towards refusing: PostgreSQL and MySQL read comments, strings and backslashes differently,
+    /// so only what both read the same way is set aside, and anything that could hide a second statement counts as code.
     public static func refusal(_ sql: String) -> String? {
+        let readOnly = "Only queries that read run here (SELECT, WITH, SHOW, EXPLAIN). To change data, use your app or a client like TablePlus."
+        // A backslash means different things to each server and to the mysql client (\! runs a shell command).
+        if sql.contains("\\") { return "Backslashes aren't allowed here: the servers and their clients read them differently." }
+        if sql.unicodeScalars.contains(where: { $0.value < 32 && $0 != "\n" && $0 != "\r" && $0 != "\t" }) { return "The query has control characters in it." }
         let bare = stripped(sql)
         var body = bare.trimmingCharacters(in: .whitespacesAndNewlines)
         while body.hasSuffix(";") { body = String(body.dropLast()).trimmingCharacters(in: .whitespacesAndNewlines) }
         if body.isEmpty { return "Type a query first." }
         if body.contains(";") { return "Run one statement at a time." }
         let first = body.split(whereSeparator: { $0.isWhitespace || $0 == "(" }).first.map { $0.uppercased() } ?? ""
-        guard ["SELECT", "WITH", "SHOW", "EXPLAIN", "DESCRIBE", "DESC", "VALUES", "TABLE"].contains(first) else {
-            return "Only queries that read run here (SELECT, WITH, SHOW, EXPLAIN). To change data, use your app or a client like TablePlus."
+        guard ["SELECT", "WITH", "SHOW", "EXPLAIN", "DESCRIBE", "DESC", "VALUES", "TABLE"].contains(first) else { return readOnly }
+        // A second statement can't get past the ";" check, so what's left is one statement changing something itself:
+        // a write inside WITH, SELECT … INTO, row locks. EXPLAIN ANALYZE runs what it explains.
+        let upper = body.uppercased().replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+        let writes = #"\b(INSERT|UPDATE|DELETE|MERGE|UPSERT|CREATE|DROP|ALTER|TRUNCATE|GRANT|REVOKE|OUTFILE|DUMPFILE|DELIMITER)\b|\bREPLACE INTO\b|\bLOAD (DATA|XML|INDEX)\b|\bFOR (UPDATE|SHARE|NO KEY UPDATE|KEY SHARE)\b|\bLOCK IN SHARE MODE\b|\bINTO\b|^EXPLAIN (\( ?)?ANALY[SZ]E\b"#
+        if let r = upper.range(of: writes, options: .regularExpression) {
+            let word = upper[r].trimmingCharacters(in: .whitespaces)
+            return word == "INTO" ? "SELECT … INTO isn't allowed here: only queries that read run." : "\(word.capitalized) isn't allowed here. \(readOnly)"
         }
-        let upper = body.uppercased()
-        for word in ["INTO OUTFILE", "INTO DUMPFILE", "FOR UPDATE", "FOR SHARE", "LOCK IN SHARE MODE"] where upper.contains(word) {
-            return "\(word.capitalized) isn't allowed here: only queries that read run."
-        }
-        // EXPLAIN ANALYZE runs the statement it explains.
-        if first == "EXPLAIN", let rest = Optional(upper.dropFirst(7)), rest.range(of: #"\b(INSERT|UPDATE|DELETE|MERGE|CREATE|DROP|ALTER|TRUNCATE)\b"#, options: .regularExpression) != nil {
-            return "Only queries that read run here."
-        }
-        // A WITH can hide a change: WITH x AS (DELETE … RETURNING *) SELECT …
-        if first == "WITH", upper.range(of: #"\b(INSERT|UPDATE|DELETE|MERGE)\b"#, options: .regularExpression) != nil {
-            return "Only queries that read run here."
+        // PostgreSQL functions that act on the server or its files, which a read-only transaction doesn't stop.
+        let acts = #"\b(LO_EXPORT|LO_IMPORT|LO_UNLINK|LO_PUT|LO_FROM_BYTEA|LO_CREATE|LO_TRUNCATE|PG_TERMINATE_BACKEND|PG_CANCEL_BACKEND|PG_RELOAD_CONF|PG_ROTATE_LOGFILE|PG_PROMOTE|PG_SWITCH_WAL|PG_CREATE_RESTORE_POINT|PG_BACKUP_START|PG_BACKUP_STOP|PG_START_BACKUP|PG_STOP_BACKUP|PG_LOG_BACKEND_MEMORY_CONTEXTS|PG_FILE_WRITE|PG_FILE_RENAME|PG_FILE_UNLINK|PG_FILE_SYNC|PG_ADVISORY_LOCK|PG_ADVISORY_XACT_LOCK|PG_REPLICATION_ORIGIN_\w+|PG_CREATE_\w+_REPLICATION_SLOT|PG_DROP_REPLICATION_SLOT|SET_CONFIG|DBLINK\w*|NEXTVAL|SETVAL|TXID_\w+|PG_NOTIFY|QUERY_TO_XML\w*|SLEEP|BENCHMARK|GET_LOCK|RELEASE_LOCK|SYS_EXEC|SYS_EVAL)\s*\("#
+        if let r = upper.range(of: acts, options: .regularExpression) {
+            return "\(upper[r].dropLast().trimmingCharacters(in: .whitespaces).lowercased())() acts on the server, so it isn't run here."
         }
         return nil
     }
 
-    /// The SQL with its strings, quoted names and comments blanked out, so a ";" or keyword inside them doesn't count.
+    /// The SQL with strings and quoted names blanked out, read the way both servers agree on: '…' with '' inside, "…"
+    /// and `…` with the quote doubled. Comments are not set aside, since the servers don't agree on them (MySQL needs a
+    /// space after --, runs /*! … */, and takes # as a comment where PostgreSQL takes it as an operator): what is in
+    /// them counts as code, so a ";" there refuses the query. Backslashes never get here.
     static func stripped(_ sql: String) -> String {
         var out = "", i = sql.startIndex
-        func peek(_ off: Int) -> Character? { sql.index(i, offsetBy: off, limitedBy: sql.endIndex).flatMap { $0 < sql.endIndex ? sql[$0] : nil } }
         while i < sql.endIndex {
             let c = sql[i]
-            if c == "-" && peek(1) == "-" || c == "#" {
-                while i < sql.endIndex && sql[i] != "\n" { i = sql.index(after: i) }
-                out += " "; continue
-            }
-            if c == "/" && peek(1) == "*" {
-                i = sql.index(i, offsetBy: 2)
-                while i < sql.endIndex && !(sql[i] == "*" && peek(1) == "/") { i = sql.index(after: i) }
-                i = i < sql.endIndex ? sql.index(i, offsetBy: 2, limitedBy: sql.endIndex) ?? sql.endIndex : i
-                out += " "; continue
-            }
             if c == "'" || c == "\"" || c == "`" {
-                i = sql.index(after: i)
-                while i < sql.endIndex {
-                    if sql[i] == "\\" && c == "'" { i = sql.index(after: i); if i < sql.endIndex { i = sql.index(after: i) }; continue }
-                    if sql[i] == c { if peek(1) == c { i = sql.index(i, offsetBy: 2); continue }; break }
-                    i = sql.index(after: i)
+                var j = sql.index(after: i), closed = false
+                while j < sql.endIndex {
+                    if sql[j] == c {
+                        let k = sql.index(after: j)
+                        if k < sql.endIndex, sql[k] == c { j = sql.index(after: k); continue }
+                        closed = true; j = k; break
+                    }
+                    j = sql.index(after: j)
                 }
-                if i < sql.endIndex { i = sql.index(after: i) }
-                out += c == "'" ? "''" : "x"; continue
-            }
-            if c == "$", let end = dollarTag(sql, at: i) {
-                // PostgreSQL $tag$ … $tag$ strings.
-                let tag = String(sql[i..<end])
-                if let close = sql.range(of: tag, range: end..<sql.endIndex) { i = close.upperBound } else { i = sql.endIndex }
-                out += "''"; continue
+                // An unclosed quote: leave the rest as code, so whatever follows still counts.
+                guard closed else { out.append(contentsOf: sql[i...]); break }
+                out += c == "'" ? "''" : "x"; i = j; continue
             }
             out.append(c); i = sql.index(after: i)
         }
         return out
-    }
-
-    private static func dollarTag(_ s: String, at i: String.Index) -> String.Index? {
-        var j = s.index(after: i)
-        while j < s.endIndex, s[j].isLetter || s[j].isNumber || s[j] == "_" { j = s.index(after: j) }
-        guard j < s.endIndex, s[j] == "$", !(s[s.index(after: i)].isNumber) || j == s.index(after: i) else { return nil }
-        return s.index(after: j)
     }
 
     // MARK: Names and values
@@ -176,13 +164,14 @@ public enum DBBrowser {
             let script = "SET SESSION TRANSACTION READ ONLY; SET SESSION max_execution_time = 15000; START TRANSACTION READ ONLY; \(body); ROLLBACK;"
             // MariaDB names the timeout differently and ignores a setting it doesn't know only when told to.
             let fixed = s.engine == "mariadb" ? script.replacingOccurrences(of: "SET SESSION max_execution_time = 15000; ", with: "SET SESSION max_statement_time = 15; ") : script
-            let out = try exec(s.binaries + "/bin/mysql", DBTools.my(s) + ["--batch", "--default-character-set=utf8mb4", db, "-e", fixed], env: [:])
+            let out = try exec(s.binaries + "/bin/mysql", DBTools.my(s) + ["--batch", "--binary-mode", "--default-character-set=utf8mb4", "--database=" + db, "-e", fixed], env: [:])
             return parseTabs(out)
         default:
             throw Refused(message: "\(s.type) has no tables to browse.")
         }
     }
 
+    static let maxOutput = 32 << 20
     static func exec(_ exe: String, _ args: [String], env extra: [String: String]) throws -> String {
         guard FileManager.default.isExecutableFile(atPath: exe) else { throw Refused(message: "\((exe as NSString).lastPathComponent) wasn't found next to the server.") }
         let p = Process(); p.executableURL = URL(fileURLWithPath: exe); p.arguments = args
@@ -197,8 +186,16 @@ public enum DBBrowser {
         var errData = Data()
         let g = DispatchGroup(); g.enter()
         DispatchQueue.global().async { errData = err.fileHandleForReading.readDataToEndOfFile(); g.leave() }
-        let data = out.fileHandleForReading.readDataToEndOfFile()
+        // At most 32 MB of output: the first 500 rows are all that's shown, and a huge result shouldn't fill memory.
+        var data = Data(), cut = false
+        while true {
+            let chunk = out.fileHandleForReading.availableData
+            if chunk.isEmpty { break }
+            data.append(chunk)
+            if data.count > maxOutput { cut = true; p.terminate(); break }
+        }
         g.wait(); p.waitUntilExit(); t.cancel()
+        if cut { return String(decoding: data.prefix(through: data.lastIndex(of: UInt8(ascii: "\n")) ?? data.startIndex), as: UTF8.self) }
         guard p.terminationStatus == 0 else {
             let lines = String(decoding: errData, as: UTF8.self).split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
                 .filter { !$0.isEmpty && !$0.lowercased().contains("password on the command line") }
