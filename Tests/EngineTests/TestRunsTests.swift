@@ -71,7 +71,7 @@ final class TestRunsTests: XCTestCase {
     func testInvocationAddsReportsAndFilters() {
         let f = [TestFailure(name: "test_tax with data set #0", message: "", key: "test_tax"), TestFailure(name: "test_total", message: "", key: "test_total")]
         XCTAssertEqual(TestPlan(command: "php artisan test").invocation(report: "/tmp/r.xml", only: f),
-                       "php artisan test --log-junit /tmp/r.xml --filter 'test_tax|test_total'")
+                       "php artisan test --log-junit /tmp/r.xml --filter '/(?:test_tax|test_total)/'")
         XCTAssertEqual(TestPlan(command: "npm test", tool: .vitest).invocation(report: "/tmp/r.xml"),
                        "npm test -- --reporter=default --reporter=junit --outputFile.junit=/tmp/r.xml")
         XCTAssertEqual(TestPlan(command: "pnpm test", tool: .jest).invocation(report: "/tmp/r.json", only: [TestFailure(name: "cart adds", message: "", key: "adds (2)")]),
@@ -422,14 +422,93 @@ final class TestRunsTests: XCTestCase {
         XCTAssertEqual(r.failures.map(\.file), [dir + "/Tests/ShopTests/PriceTests.swift", dir + "/src/cart.test.ts", "/elsewhere/x.php"])
     }
 
-    func testRerunOfFailuresMergesWithFullRun() {
-        let full = TestReport(passed: 10, failed: 3, skipped: 1)
-        let rerun = TestResult(root: "/w/shop", folder: "", command: "x", started: Date(), seconds: 1, status: 1,
-                               report: TestReport(passed: 2, failed: 1, skipped: 0), onlyFailed: true)
-        let m = rerun.merged(after: full).report!
-        XCTAssertEqual([m.passed, m.failed, m.skipped], [12, 1, 1])
-        var whole = rerun; whole.onlyFailed = false
-        XCTAssertEqual(whole.merged(after: full).report, rerun.report)
+    /// PHPUnit reads a delimited pattern as it is: "/" escaped once, "#2" and "@x" not taken for data-set picks.
+    func testPHPUnitFilterKeepsSlashesHashesAndAts() {
+        let only = [TestFailure(name: "a", message: "", key: "it handles a/b paths"), TestFailure(name: "b", message: "", key: "test_issue#12"),
+                    TestFailure(name: "c", message: "", key: "test_mail@home"), TestFailure(name: "d", message: "", key: "it's (fine)")]
+        XCTAssertEqual(TestPlan(command: "vendor/bin/pest").invocation(report: "/tmp/r.xml", only: only),
+                       ##"vendor/bin/pest --log-junit /tmp/r.xml --filter '/(?:it handles a\/b paths|it\'\''s \(fine\)|test_issue\#12|test_mail\@home)/'"##)
+        let pattern = TestPlan.phpFilter(only.map(\.key))
+        // The pattern without its slashes, read as a regular expression, matches each name and nothing near it.
+        let re = try! NSRegularExpression(pattern: "^" + String(pattern.dropFirst().dropLast()) + "$")
+        for n in ["it handles a/b paths", "test_issue#12", "test_mail@home", "it's (fine)"] {
+            XCTAssertNotNil(re.firstMatch(in: n, range: NSRange(n.startIndex..., in: n)), n)
+        }
+        XCTAssertNil(re.firstMatch(in: "test_issue#1", range: NSRange(location: 0, length: 12)))
+    }
+
+    func rerun(_ r: TestReport?, status: Int32 = 1) -> TestResult {
+        TestResult(root: "/w/shop", folder: "", command: "x", started: Date(), seconds: 1, status: status, report: r, onlyFailed: true)
+    }
+    func fail(_ n: String, key: String? = nil) -> TestFailure { TestFailure(name: n, suite: "CartTest", message: "boom", key: key ?? n) }
+
+    func testRerunOfFailuresMergesTestByTest() {
+        let full = TestReport(passed: 10, failed: 3, skipped: 1, failures: [fail("a"), fail("b"), fail("c")])
+        // a passes now, b fails again, c wasn't reported; the 40 tests the filter left out show as skipped.
+        var now = TestReport(failures: [fail("b")])
+        now.pass(suite: "CartTest", name: "a"); now.failed = 1; now.skipped = 40
+        let m = rerun(now).merged(after: full)
+        XCTAssertEqual([m.report!.passed, m.report!.failed, m.report!.skipped], [11, 2, 1])
+        XCTAssertEqual(m.report!.failures.map(\.name), ["b", "c"])
+        XCTAssertNil(m.report!.passedTests)
+        XCTAssertNil(m.note)
+        // A full run replaces what came before.
+        var whole = rerun(now); whole.onlyFailed = false
+        XCTAssertEqual(whole.merged(after: full).report, now)
+    }
+
+    func testRerunThatMatchesNothingKeepsTheEarlierFailures() {
+        let full = TestReport(passed: 10, failed: 2, failures: [fail("a"), fail("b")])
+        // The filter matched no test: nothing ran, nothing failed.
+        let m = rerun(TestReport(skipped: 12, passedTests: []), status: 0).merged(after: full)
+        XCTAssertEqual(m.report, full)
+        XCTAssertFalse(m.ok)
+        XCTAssertNotNil(m.note)
+        XCTAssertNotNil(rerun(nil).merged(after: full).note)
+    }
+
+    func testRerunWithOnlyCountsUsesThePassCount() {
+        let full = TestReport(passed: 5, failed: 2, failures: [fail("a", key: "test/a_test.rb:3"), fail("b", key: "test/a_test.rb:9")])
+        let both = rerun(TestReport(passed: 2), status: 0).merged(after: full)
+        XCTAssertEqual([both.report!.passed, both.report!.failed], [7, 0])
+        XCTAssertTrue(both.ok)
+        // Fewer passes than failures picked: which one passed is unknown, so both still count as failed.
+        let one = rerun(TestReport(passed: 1, failed: 0), status: 0).merged(after: full)
+        XCTAssertEqual(one.report, full)
+    }
+
+    func testFailuresWithoutKeysRunEverything() {
+        let plan = TestPlan(command: "npx jest", tool: .jest)
+        let fileFailed = TestFailure(name: "cart.test.ts", suite: "/w/shop/cart.test.ts", message: "SyntaxError", key: "")
+        XCTAssertFalse(plan.filters([fileFailed]))
+        XCTAssertTrue(plan.filters([fileFailed, fail("adds")]))
+        XCTAssertFalse(TestPlan(command: "npm test", tool: .npm).filters([fail("adds")]))
+        let job = TestJob(plan: TestPlan(command: "echo 'Tests: 3 passed'"), root: dir, only: [fileFailed])
+        XCTAssertFalse(job.run().onlyFailed, "the whole suite ran: a full run")
+    }
+
+    func testPassingTestsAreNamedLikeTheirFailures() throws {
+        let xml = #"<testsuites><testsuite name="s"><testcase name="test_a" class="CartTest"/><testcase name="test_b" class="CartTest"><failure>x</failure></testcase></testsuite></testsuites>"#
+        let r = try XCTUnwrap(TestParse.junit(Data(xml.utf8)))
+        XCTAssertEqual(r.passedTests, [TestReport.identity(suite: "CartTest", name: "test_a")])
+        XCTAssertEqual(r.failures.first?.identity, TestReport.identity(suite: "CartTest", name: "test_b"))
+        let s = try XCTUnwrap(TestParse.swift("Test Case '-[ShopTests.PriceTests testRounds]' passed (0.001 seconds).\n✔ Test \"Adds two numbers\" passed after 0.001 seconds.\n"))
+        XCTAssertEqual(s.passedTests, ["ShopTests.PriceTests|testRounds", "|Adds two numbers"])
+    }
+
+    func testTestRunsAreToldTheyRunInCI() {
+        let r = TestJob(plan: TestPlan(command: "echo \"Tests: $CI passed\" | sed 's/true/1/'"), root: dir).run()
+        XCTAssertEqual(r.report?.passed, 1)
+    }
+
+    func testConcurrentSavesKeepEveryResult() {
+        let old = TestFile.resultsPath
+        TestFile.resultsPath = dir + "/results.json"
+        defer { TestFile.resultsPath = old }
+        DispatchQueue.concurrentPerform(iterations: 24) { i in
+            TestFile.save(TestResult(root: "/w/mono", folder: "app\(i)", command: "x", started: Date(), seconds: 1, status: 0, report: TestReport(passed: i)))
+        }
+        XCTAssertEqual(TestFile.results().count, 24)
     }
 
     // MARK: Running

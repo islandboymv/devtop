@@ -68,6 +68,21 @@ public struct TestPlan: Sendable, Equatable, Identifiable, Codable {
     /// Whether "Run Failed Again" works for it.
     public var rerunsFailures: Bool { tool.rerunsFailures && structured }
 
+    /// Whether a run limited to `only` really runs fewer tests: some of them have a key to pick them out by. Without
+    /// one the whole suite runs, and the result counts as a full run.
+    public func filters(_ only: [TestFailure]) -> Bool { rerunsFailures && only.contains { !$0.key.isEmpty } }
+
+    /// A PCRE pattern between slashes matching any of `keys`, for PHPUnit's and Pest's --filter. Given delimited,
+    /// PHPUnit uses it as it is: names with "/" aren't escaped twice, and "#2" or "@x" aren't read as data-set picks.
+    static func phpFilter(_ keys: [String]) -> String {
+        "/(?:" + keys.map { k in
+            k.unicodeScalars.map { c -> String in
+                let plain = c.properties.isAlphabetic || ("0"..."9").contains(c) || c == "_" || c == " " || c.value > 127
+                return plain ? String(c) : "\\" + String(c)
+            }.joined()
+        }.joined(separator: "|") + ")/"
+    }
+
     /// The command line to run: with the runner's report written to `report` where it can write one, and limited to
     /// `only` (earlier failures) when given.
     public func invocation(report: String, only: [TestFailure] = []) -> String {
@@ -79,7 +94,7 @@ public struct TestPlan: Sendable, Equatable, Identifiable, Codable {
         switch tool {
         case .artisan, .pest, .phpunit:
             flags = ["--log-junit", q(report)]
-            if !keys.isEmpty { flags += ["--filter", q(pattern(keys))] }
+            if !keys.isEmpty { flags += ["--filter", q(Self.phpFilter(keys))] }
         case .vitest:
             flags = ["--reporter=default", "--reporter=junit", "--outputFile.junit=" + q(report)]
             if !keys.isEmpty { flags += ["-t", q(pattern(keys))] }
@@ -125,6 +140,8 @@ public struct TestFailure: Codable, Sendable, Hashable, Identifiable {
     /// What picks it out again when re-running failures: a name, a filter, a pytest node id, "spec/a_spec.rb:12".
     public var key: String
     public var id: String { suite + "|" + name + "|" + key }
+    /// The test itself, the same whether it passes or fails: matches an entry of `TestReport.passedTests`.
+    public var identity: String { TestReport.identity(suite: suite, name: name) }
     public init(name: String, suite: String = "", message: String, file: String? = nil, line: Int? = nil, key: String) {
         self.name = name; self.suite = suite; self.message = message; self.file = file; self.line = line; self.key = key
     }
@@ -140,8 +157,17 @@ public struct TestFailure: Codable, Sendable, Hashable, Identifiable {
 public struct TestReport: Codable, Sendable, Equatable {
     public var passed: Int, failed: Int, skipped: Int
     public var failures: [TestFailure]
-    public init(passed: Int = 0, failed: Int = 0, skipped: Int = 0, failures: [TestFailure] = []) {
-        self.passed = passed; self.failed = failed; self.skipped = skipped; self.failures = failures
+    /// The identities of the tests that passed, where the runner names them; nil when it only gives counts. Kept only
+    /// for a run of earlier failures, to tell which of them pass now.
+    public var passedTests: [String]?
+    public init(passed: Int = 0, failed: Int = 0, skipped: Int = 0, failures: [TestFailure] = [], passedTests: [String]? = nil) {
+        self.passed = passed; self.failed = failed; self.skipped = skipped; self.failures = failures; self.passedTests = passedTests
+    }
+    static func identity(suite: String, name: String) -> String { suite + "|" + name }
+    /// Notes a passing test, by the same suite and name a failure of it would have.
+    mutating func pass(suite: String, name: String) {
+        passed += 1
+        passedTests = (passedTests ?? []) + [Self.identity(suite: suite, name: name)]
     }
     public var total: Int { passed + failed + skipped }
     /// "12 passed, 1 failed, 2 skipped"
@@ -195,9 +221,11 @@ public struct TestResult: Codable, Sendable, Equatable {
     public var report: TestReport?
     /// Only earlier failures were run.
     public var onlyFailed: Bool
-    public init(root: String, folder: String, command: String, started: Date, seconds: Double, status: Int32?, cancelled: Bool = false, report: TestReport?, onlyFailed: Bool = false) {
+    /// Something to tell about the result, such as a re-run of failures that didn't find them.
+    public var note: String?
+    public init(root: String, folder: String, command: String, started: Date, seconds: Double, status: Int32?, cancelled: Bool = false, report: TestReport?, onlyFailed: Bool = false, note: String? = nil) {
         self.root = root; self.folder = folder; self.command = command; self.started = started; self.seconds = seconds
-        self.status = status; self.cancelled = cancelled; self.report = report; self.onlyFailed = onlyFailed
+        self.status = status; self.cancelled = cancelled; self.report = report; self.onlyFailed = onlyFailed; self.note = note
     }
     public var ok: Bool { !cancelled && status == 0 && (report?.failed ?? 0) == 0 }
     public var key: String { TestFile.key(root, folder) }
@@ -206,13 +234,42 @@ public struct TestResult: Codable, Sendable, Equatable {
         seconds < 10 ? String(format: "%.1fs", seconds) : seconds < 60 ? "\(Int(seconds.rounded()))s" : String(format: "%dm %02ds", Int(seconds) / 60, Int(seconds) % 60)
     }
 
-    /// A run of only earlier failures, counted together with the full run before it: the tests that weren't run
-    /// keep their result, and the ones that pass now count as passed.
+    /// A run of only earlier failures, counted together with the full run before it, test by test: an earlier failure
+    /// that passes now counts as passed, one that fails again as failed, and one the re-run didn't report stays failed.
+    /// Tests the filter left out (Jest and Vitest report them as skipped) don't count. When none of the earlier
+    /// failures show up in the re-run, the earlier result stands and a note says so.
     public func merged(after full: TestReport?) -> TestResult {
-        guard onlyFailed, let full, var now = report else { return self }
-        now.passed = full.passed + max(0, full.failed - now.failed - now.skipped)
-        now.skipped += full.skipped
-        var r = self; r.report = now; return r
+        guard onlyFailed, let full else { return self }
+        var r = self
+        r.report?.passedTests = nil
+        let unmatched = "The re-run didn't find the earlier failures, so they still count as failed. Run all the tests to check."
+        guard let now = report else {
+            r.report = full; r.note = unmatched; return r
+        }
+        let failing = Dictionary(now.failures.map { ($0.identity, $0) }, uniquingKeysWith: { a, _ in a })
+        let passing = Set(now.passedTests ?? [])
+        // A runner that only gives counts: earlier failures picked by the filter and not failing now passed, when as
+        // many tests passed.
+        let absent = full.failures.filter { !$0.key.isEmpty && failing[$0.identity] == nil }
+        let countsOnly = now.passedTests == nil && !absent.isEmpty && now.passed >= absent.count
+        var fixed = 0, matched = false
+        var still: [TestFailure] = []
+        for f in full.failures {
+            if let again = failing[f.identity] { still.append(again); matched = true }
+            else if passing.contains(f.identity) || (countsOnly && !f.key.isEmpty) { fixed += 1; matched = true }
+            else { still.append(f) }
+        }
+        guard matched else { r.report = full; r.note = unmatched; return r }
+        // Tests that passed in the full run and fail now (a filter that picked out more than the failures).
+        let earlier = Set(full.failures.map(\.identity))
+        let newly = now.failures.filter { !earlier.contains($0.identity) }
+        var m = full
+        m.failures = still + newly
+        m.failed = max(0, full.failed - fixed) + newly.count
+        m.passed = max(0, full.passed + fixed - newly.count)
+        m.passedTests = nil
+        r.report = m; r.note = nil
+        return r
     }
 }
 
@@ -311,12 +368,21 @@ public enum TestFile {
 
     /// The last run of each app's tests.
     public static func results() -> [String: TestResult] { TaskFile.read(resultsPath) ?? [:] }
+    /// Saves one app's result beside the others. Read, change and write happen under a file lock and one at a time,
+    /// so apps of a monorepo finishing together, or the app and `devtop test`, don't lose each other's results.
     public static func save(_ r: TestResult) {
-        var all = results()
-        // A run of only the earlier failures keeps the full run's passes: it changes which tests still fail.
-        all[r.key] = r
-        TaskFile.write(all, resultsPath)
+        saving.sync {
+            let path = resultsPath
+            try? FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+            let fd = open(path + ".lock", O_CREAT | O_RDWR, 0o600)
+            if fd >= 0 { while flock(fd, LOCK_EX) == -1 && errno == EINTR {} }
+            defer { if fd >= 0 { flock(fd, LOCK_UN); close(fd) } }
+            var all: [String: TestResult] = TaskFile.read(path) ?? [:]
+            all[r.key] = r
+            TaskFile.write(all, path) // written to a temporary file and moved into place
+        }
     }
+    private static let saving = DispatchQueue(label: "Devtop test results")
 }
 
 // MARK: Running
@@ -339,7 +405,7 @@ public final class TestJob: @unchecked Sendable {
         let started = Date()
         let report = NSTemporaryDirectory() + "devtop-tests-\(UUID().uuidString).\(plan.tool == .jest || plan.tool == .rspec ? "json" : "xml")"
         defer { try? FileManager.default.removeItem(atPath: report) }
-        let command = plan.invocation(report: report, only: only)
+        let command = plan.invocation(report: report, only: plan.filters(only) ? only : [])
         output("$ " + command)
         var fds: [Int32] = [0, 0]
         guard pipe(&fds) == 0 else { return finish(started, command, status: nil, report: report) }
@@ -347,6 +413,8 @@ public final class TestJob: @unchecked Sendable {
         let argv = ([shell] + Shell.userArgs(Runtimes.shellPrefix(for: dir) + command)).map { strdup($0) } + [nil]
         var env = ProcessInfo.processInfo.environment
         env["FORCE_COLOR"] = "0"; env["NO_COLOR"] = "1"; env["TERM"] = "dumb"; env["CARGO_TERM_COLOR"] = "never"
+        // Runners that watch for changes when run by hand (Create React App's `react-scripts test`, Vitest) run once.
+        env["CI"] = "true"
         if let extraPath { env["PATH"] = extraPath }
         for k in env.keys where k.hasPrefix("DEVTOP_") || k.hasPrefix("__CF") || k == "XPC_SERVICE_NAME" { env[k] = nil }
         let envp = env.map { strdup("\($0.key)=\($0.value)") } + [nil]
@@ -409,9 +477,12 @@ public final class TestJob: @unchecked Sendable {
     private func finish(_ started: Date, _ command: String, status: Int32?, report path: String) -> TestResult {
         lock.lock(); let text = lines.joined(separator: "\n"); let stop = stopped; lock.unlock()
         let file = FileManager.default.contents(atPath: path)
-        let report = stop ? nil : TestParse.report(tool: plan.tool, file: file, output: text, module: TestParse.goModule(dir))?.resolved(in: dir)
+        var report = stop ? nil : TestParse.report(tool: plan.tool, file: file, output: text, module: TestParse.goModule(dir))?.resolved(in: dir)
+        // Only a run of earlier failures needs the passing tests' names, to merge with the run before.
+        let filtered = plan.filters(only)
+        if !filtered { report?.passedTests = nil }
         return TestResult(root: root, folder: plan.folder, command: command, started: started, seconds: Date().timeIntervalSince(started),
-                          status: stop ? nil : status, cancelled: stop, report: report, onlyFailed: !only.isEmpty)
+                          status: stop ? nil : status, cancelled: stop, report: report, onlyFailed: filtered)
     }
 }
 
@@ -463,7 +534,7 @@ public enum TestParse {
         var r = TestReport()
         for c in p.cases {
             switch c.state {
-            case .passed: r.passed += 1
+            case .passed: r.pass(suite: c.attrs["class"] ?? c.attrs["classname"] ?? "", name: c.attrs["name"] ?? "?")
             case .skipped: r.skipped += 1
             case .failed(let message, let text):
                 r.failed += 1
@@ -573,7 +644,7 @@ public enum TestParse {
             }
             for t in tests {
                 switch t["status"] as? String {
-                case "passed": r.passed += 1
+                case "passed": r.pass(suite: path, name: t["fullName"] as? String ?? t["title"] as? String ?? "?")
                 case "failed":
                     r.failed += 1
                     let text = (t["failureMessages"] as? [String] ?? []).joined(separator: "\n")
@@ -597,7 +668,9 @@ public enum TestParse {
         var r = TestReport()
         for e in examples {
             switch e["status"] as? String {
-            case "passed": r.passed += 1
+            case "passed":
+                let file = (e["file_path"] as? String).map { $0.hasPrefix("./") ? String($0.dropFirst(2)) : $0 }
+                r.pass(suite: file ?? "", name: e["full_description"] as? String ?? e["description"] as? String ?? "?")
             case "failed":
                 r.failed += 1
                 let ex = e["exception"] as? [String: Any]
@@ -652,7 +725,9 @@ public enum TestParse {
         for k in order where !parents.contains(k) {
             let t = tests[k]!
             switch t.state {
-            case "pass": r.passed += 1
+            case "pass":
+                let parts = k.split(separator: "\t", maxSplits: 1).map(String.init)
+                r.pass(suite: parts[0], name: parts.count > 1 ? parts[1] : "")
             case "skip": r.skipped += 1
             case "fail":
                 r.failed += 1
@@ -699,7 +774,7 @@ public enum TestParse {
         for raw in output.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init) {
             if let m = raw.firstMatch(of: #/^test (.+) \.\.\. (ok|FAILED|ignored.*)$/#) {
                 any = true
-                switch m.2 { case "ok": r.passed += 1; case "FAILED": r.failed += 1; r.failures.append(TestFailure(name: String(m.1), message: "", key: String(m.1))); default: r.skipped += 1 }
+                switch m.2 { case "ok": r.pass(suite: "", name: String(m.1)); case "FAILED": r.failed += 1; r.failures.append(TestFailure(name: String(m.1), message: "", key: String(m.1))); default: r.skipped += 1 }
                 continue
             }
             if let m = raw.firstMatch(of: #/^---- (.+) stdout ----$/#) {
@@ -739,7 +814,7 @@ public enum TestParse {
             if let m = l.firstMatch(of: #/^Test Case '-\[(\S+) (\S+)\]' (passed|failed|skipped)/#) {
                 any = true
                 let name = "\(m.1)/\(m.2)"
-                switch m.3 { case "passed": r.passed += 1; case "skipped": r.skipped += 1; default: r.failed += 1; failed.append(name) }
+                switch m.3 { case "passed": r.pass(suite: String(m.1), name: String(m.2)); case "skipped": r.skipped += 1; default: r.failed += 1; failed.append(name) }
                 continue
             }
             if let m = l.firstMatch(of: #/^(\/.+\.swift):(\d+): error: -\[(\S+) (\S+)\] : (.*)$/#) {
@@ -756,7 +831,10 @@ public enum TestParse {
             if let m = l.firstMatch(of: #/^\S+ Test (.+?) (passed|failed) after [\d.]+ seconds/#) {
                 guard !m.1.hasPrefix("run with") else { continue }
                 any = true
-                if m.2 == "passed" { r.passed += 1 } else { r.failed += 1; failed.append(String(m.1)) }
+                if m.2 == "passed" {
+                    let n = String(m.1)
+                    r.pass(suite: "", name: n.hasPrefix("\"") && n.hasSuffix("\"") ? String(n.dropFirst().dropLast()) : n)
+                } else { r.failed += 1; failed.append(String(m.1)) }
                 continue
             }
             if let m = l.firstMatch(of: #/^\S+ Test (.+?) skipped/#), !m.1.hasPrefix("run with") { any = true; r.skipped += 1 }

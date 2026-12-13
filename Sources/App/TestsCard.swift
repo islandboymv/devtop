@@ -149,7 +149,7 @@ struct TestsCard: View {
                 if job != nil {
                     ActionButton("Stop", symbol: "stop.fill", role: .destructive) { store.cancel(root, p) }
                 } else {
-                    if let failures = last?.report?.failures, !failures.isEmpty, p.rerunsFailures {
+                    if let failures = last?.report?.failures, !failures.isEmpty, p.filters(failures) {
                         ActionButton("Run Failed Again", symbol: "arrow.clockwise") { store.run(p, root: root, onlyFailed: true) }
                             .help("Runs only the \(failures.count == 1 ? "test" : "\(failures.count) tests") that failed last time")
                     }
@@ -166,6 +166,10 @@ struct TestsCard: View {
         } content: {
             VStack(alignment: .leading, spacing: 0) {
                 summary(p, job: job, last: last)
+                if let note = last?.note, job == nil {
+                    Text(note).font(.caption).foregroundStyle(.secondary)
+                        .padding(.horizontal, Metrics.cardPadding).padding(.bottom, 10)
+                }
                 if let failures = last?.report?.failures, !failures.isEmpty, job == nil {
                     RowDivider()
                     ColumnHeader(columns: [.init(title: "Failed test"), .init(title: "Where", width: 230)])
