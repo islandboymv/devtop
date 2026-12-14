@@ -141,4 +141,14 @@ final class ProjectToolsTests: XCTestCase {
         write(root + "/api/routes/console.php", "Schedule::command('orders:prune')->daily();")
         XCTAssertEqual(StackSuggest.parts(root: root, registry: nil).first { $0.name == "api-scheduler" }?.command, "php artisan schedule:work")
     }
+
+    func testSuggestsTheDomainsTheDomainsScreenWould() {
+        let st = Stack(root: "/w/bakery", parts: [StackPart(name: "api", folder: "api", command: "php artisan serve --port=8300", port: 8300),
+                                                  StackPart(name: "api-queue", folder: "api", command: "php artisan queue:listen"),
+                                                  StackPart(name: "web", folder: "web", command: "npm run dev", port: 4300)])
+        let s = DevtopTools.domainSuggestions(st, taken: [])
+        XCTAssertEqual(s.map(\.name), ["bakery.test", "api.bakery.test"])
+        XCTAssertEqual(s.map(\.part), ["web", "api"])
+        XCTAssertEqual(DevtopTools.domainSuggestions(st, taken: ["bakery.test"]).map(\.name), ["web.bakery.test", "api.bakery.test"])
+    }
 }

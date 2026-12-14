@@ -89,6 +89,12 @@ extension DevtopTools {
         let busy = parts.compactMap(\.port).filter { listening.contains($0) }
         if !busy.isEmpty { reply += "\nSomething else is listening on " + busy.map { ":\($0)" }.joined(separator: " ") + " now; port_owner says what." }
         if guessed { reply += "\nIf a command or port is wrong, change it with update_project. Start it with start_project." }
+        let names = domainSuggestions(st, taken: Set(env.routes().map(\.domain)))
+        if !names.isEmpty {
+            reply += "\nLocal domains it could have, as Devtop's Domains screen offers (ask the developer first; sign-in callbacks, CORS and "
+                + "APP_URL-style settings that name localhost would need the domain too):\n"
+                + names.map { "  add_domain domain=\($0.name) project=\(st.name) part=\($0.part)" }.joined(separator: "\n")
+        }
         return reply
     }
 
@@ -135,6 +141,28 @@ extension DevtopTools {
     }
 
     // MARK: - Helpers
+
+    /// The names the Domains screen suggests: the front end gets name.test, an API api.name.test, anything else
+    /// <part>.name.test. Parts without a port get none.
+    static func domainSuggestions(_ st: Stack, taken: Set<String>) -> [(part: String, name: String)] {
+        let base = String(DomainName.suggestion(st.root).dropLast(5))
+        func api(_ p: StackPart) -> Bool {
+            let c = p.command.lowercased()
+            return ["artisan serve", "artisan octane", "manage.py", "rails server", "go run", "uvicorn", "flask", "fastapi"].contains(where: c.contains)
+                || ["api", "backend", "server"].contains { p.name.lowercased().contains($0) }
+        }
+        let served = st.parts.filter { $0.port != nil && !$0.name.lowercased().contains("reverb") && !$0.command.contains("reverb:start") }
+        let ordered = served.sorted { (api($0) ? 1 : 0, $0.port!) < (api($1) ? 1 : 0, $1.port!) }
+        var used = taken, out: [(String, String)] = []
+        for (i, p) in ordered.enumerated() {
+            let role = api(p) ? "api" : p.name
+            var name = (i == 0 ? "" : role + ".") + base + ".test"
+            if used.contains(name) { name = role + "." + base + ".test" }
+            if used.contains(name) { continue }
+            used.insert(name); out.append((p.name, name))
+        }
+        return out
+    }
 
     static func part(from d: [String: Any], root: String) throws -> StackPart {
         guard let name = d.string("name"), let command = d.string("command") else { throw ToolFailure("Each part needs a name and a command.") }
