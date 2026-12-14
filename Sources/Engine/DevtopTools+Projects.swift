@@ -11,6 +11,10 @@ extension DevtopTools {
                                              "description": "Parts of this project that must be ready first, by name. When the project starts, this part waits until they answer (up to a minute)."]
         let waitFor: [String: any Sendable] = ["type": "array", "items": ["type": "integer"] as [String: any Sendable],
                                                "description": "Ports that must accept connections before this part starts, such as a database or another project's server (up to a minute)."]
+        let envSpec: [String: any Sendable] = ["type": "object", "additionalProperties": ["type": ["string", "null"]] as [String: any Sendable],
+                                               "description": "Environment variables for this part only, such as {\"LOGTO_ENDPOINT\": \"http://localhost:3001\"}. They are added to the ones it has; null removes one. They override the project's .env for this part."]
+        let trustCA: [String: any Sendable] = ["type": "boolean",
+                                               "description": "Let this part's Node code trust Devtop's local HTTPS certificates when it calls a local domain itself (server side), by setting NODE_EXTRA_CA_CERTS to Devtop's certificate authority. false takes it off."]
         let partSpec: [String: any Sendable] = [
             "type": "object",
             "properties": [
@@ -19,7 +23,7 @@ extension DevtopTools {
                 "command": ["type": "string", "description": "What starts it, such as php artisan serve --port=8010."],
                 "port": ["type": "integer", "description": "The port it listens on, if it is a server."],
                 "health": ["type": "string", "description": "A path that answers once it is ready, such as /up."],
-                "extra_ports": extraPorts, "after": after, "wait_for_port": waitFor,
+                "extra_ports": extraPorts, "after": after, "wait_for_port": waitFor, "env": envSpec, "trust_devtop_ca": trustCA,
             ] as [String: any Sendable],
             "required": ["name", "command"],
         ]
@@ -34,7 +38,7 @@ extension DevtopTools {
                     ], required: ["path"]) { a in
                 try addProject(a, env)
             },
-            MCPTool("update_project", "Change one part of a saved project, add a part, or remove one: its command, port, folder or health path. Name an existing part to change it, a new name with a command to add it. Restart the project afterwards for a running part to use the change.",
+            MCPTool("update_project", "Change one part of a saved project, add a part, or remove one: its command, port, folder, health path, start order or its own environment variables. Name an existing part to change it, a new name with a command to add it. Restart the project afterwards for a running part to use the change.",
                     changes: true, properties: [
                         "project": project, "folder": folder,
                         "part": ["type": "string", "description": "The part to change, add or remove."],
@@ -45,6 +49,7 @@ extension DevtopTools {
                         "extra_ports": extraPorts.merging(["description": "Its extra ports, replacing the ones it has; [] for none."]) { $1 },
                         "after": after.merging(["description": "The parts it starts after, replacing the ones it has; [] for none."]) { $1 },
                         "wait_for_port": waitFor.merging(["description": "Ports it waits for before starting, replacing the ones it has; [] for none."]) { $1 },
+                        "env": envSpec, "trust_devtop_ca": trustCA,
                         "remove": ["type": "boolean", "description": "Remove this part."],
                         "auto_start": ["type": "boolean", "description": "Start the project when the developer logs in."],
                         "auto_restart": ["type": "boolean", "description": "Start a part again when it crashes."],
@@ -146,6 +151,7 @@ extension DevtopTools {
             var spec: [String: Any] = ["name": name, "command": a.string("command")!]
             spec["port"] = a["port"]; spec["folder"] = a["part_folder"]; spec["health"] = a["health"]
             spec["extra_ports"] = a["extra_ports"]; spec["after"] = a["after"]; spec["wait_for_port"] = a["wait_for_port"]
+            spec["env"] = a["env"]; spec["trust_devtop_ca"] = a["trust_devtop_ca"]
             st.parts.append(try part(from: spec, root: st.root))
             what = "Added \(name) to \(st.name)."
         }
@@ -156,7 +162,8 @@ extension DevtopTools {
         let saved = st
         StackFile.update { all in if let j = all.firstIndex(where: { $0.root == saved.root }) { all[j] = saved } }
         let running = env.running().contains { $0.root == st.root }
-        return what + "\n" + describe(st) + (running ? "\nIt is running: restart_project to use the change." : "")
+        let ca = a["trust_devtop_ca"] != nil ? st.parts.first { $0.name.lowercased() == name.lowercased() }.flatMap(caNote) : nil
+        return what + "\n" + describe(st) + (ca.map { "\n" + $0 } ?? "") + (running ? "\nIt is running: restart_project to use the change." : "")
     }
 
     static func removeProject(_ a: [String: Any], _ env: Env) throws -> String {
@@ -214,6 +221,23 @@ extension DevtopTools {
         }
         if let e = try ints("extra_ports") { var seen = Set<UInt16>(); let kept = e.filter { $0 != p.port && seen.insert($0).inserted }; p.extraPorts = kept.isEmpty ? nil : kept }
         if let w = try ints("wait_for_port") { p.waitFor = w.isEmpty ? nil : w }
+        if let raw = d["env"], !(raw is NSNull) {
+            guard let map = raw as? [String: Any] else { throw ToolFailure("Give env as an object of names and values, such as {\"API_URL\": \"http://localhost:8010\"}.") }
+            var env = p.env ?? [:]
+            for (k, v) in map {
+                guard k.range(of: "^[A-Za-z_][A-Za-z0-9_]*$", options: .regularExpression) != nil else { throw ToolFailure("\(k) can't be an environment variable's name.") }
+                if v is NSNull { env[k] = nil }
+                else if let t = v as? String { env[k] = t }
+                else if let n = v as? NSNumber { env[k] = n.stringValue }
+                else { throw ToolFailure("Give \(k)'s value as text.") }
+            }
+            p.env = env.isEmpty ? nil : env
+        }
+        if let raw = d["trust_devtop_ca"], !(raw is NSNull) {
+            var env = p.env ?? [:]
+            env["NODE_EXTRA_CA_CERTS"] = d.bool("trust_devtop_ca") ? LocalDomainsConfig.caCertificate : nil
+            p.env = env.isEmpty ? nil : env
+        }
         if let raw = d["after"], !(raw is NSNull) {
             guard let list = raw as? [Any], list.allSatisfy({ $0 is String }) else { throw ToolFailure("Give after as a list of part names, such as [\"logto\"].") }
             let names = (list as! [String]).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
@@ -264,10 +288,31 @@ extension DevtopTools {
         (p.after.map { " · starts after " + $0.joined(separator: ", ") } ?? "") + (p.waitFor.map { " · waits for " + $0.map { ":\($0)" }.joined(separator: " ") } ?? "")
     }
 
+    /// Its own environment, names only (values can be secrets), and whether it trusts Devtop's certificates.
+    static func envNote(_ p: StackPart) -> String {
+        guard let env = p.env, !env.isEmpty else { return "" }
+        let trusts = env["NODE_EXTRA_CA_CERTS"] == LocalDomainsConfig.caCertificate
+        let names = env.keys.filter { !(trusts && $0 == "NODE_EXTRA_CA_CERTS") }.sorted()
+        return (names.isEmpty ? "" : " · sets " + names.joined(separator: ", ")) + (trusts ? " · trusts Devtop's HTTPS" : "")
+    }
+
+    /// What trust_devtop_ca can't do for a part that doesn't run on Node.
+    static func caNote(_ p: StackPart) -> String? {
+        guard p.env?["NODE_EXTRA_CA_CERTS"] == LocalDomainsConfig.caCertificate else { return nil }
+        let c = p.command.lowercased()
+        if c.contains("php") || c.contains("artisan") || c.contains("composer") {
+            return "\(p.name) runs PHP, which doesn't read NODE_EXTRA_CA_CERTS: point openssl.cafile and curl.cainfo in php.ini at \(LocalDomainsConfig.caCertificate) (or the HTTP client's verify option) for it to trust local domains."
+        }
+        if ["python", "manage.py", "uvicorn", "flask", "gunicorn", "rails", "bundle ", "go run"].contains(where: c.contains) {
+            return "\(p.name) doesn't look like Node, so NODE_EXTRA_CA_CERTS won't help it: give its HTTP client Devtop's certificate authority, \(LocalDomainsConfig.caCertificate)."
+        }
+        return nil
+    }
+
     static func describe(_ st: Stack) -> String {
         st.parts.map { p in
             "  • \(p.name)" + (p.ports.isEmpty ? "" : " " + p.ports.map { ":\($0)" }.joined(separator: " ")) + " · " + (p.folder.isEmpty ? "" : p.folder + ": ") + p.command
-                + (p.health.map { " · ready when \($0) answers" } ?? "") + order(p)
+                + (p.health.map { " · ready when \($0) answers" } ?? "") + order(p) + envNote(p)
         }.joined(separator: "\n") + (st.autoStart == true ? "\n  Starts when the developer logs in." : "")
     }
 

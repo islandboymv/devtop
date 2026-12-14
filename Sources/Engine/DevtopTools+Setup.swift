@@ -156,6 +156,7 @@ extension DevtopTools {
             if let root = made.project, let st = env.stacks().first(where: { $0.root == root }),
                let refs = portReferences(st, port: port, part: made.part, url: url) { out += " " + refs }
         }
+        if made.secure, made.project != nil { out += " Browsers trust it; a part whose own server code calls https://\(made.domain) (an SSO issuer, a webhook) needs update_project trust_devtop_ca for Node." }
         if made.secure, LocalDomainsInstaller.trusted() == false { out += " The browser won't trust its HTTPS until the developer trusts Devtop's certificate authority in Devtop › Domains." }
         return out
     }

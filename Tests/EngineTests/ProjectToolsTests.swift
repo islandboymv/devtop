@@ -152,4 +152,26 @@ final class ProjectToolsTests: XCTestCase {
         XCTAssertEqual(DevtopTools.domainSuggestions(st, taken: ["bakery.test"]).map(\.name), ["web.bakery.test", "api.bakery.test"])
         XCTAssertEqual(DevtopTools.domainSuggestions(st, taken: [], base: "shop.bakery").map(\.name), ["shop.bakery.test", "api.shop.bakery.test"])
     }
+
+    func testAPartGetsItsOwnEnvironmentAndCanTrustDevtopsCertificates() throws {
+        let root = bakery()
+        _ = try DevtopTools.addProject(["path": root], env())
+        let web = try XCTUnwrap(StackFile.load().first?.parts.first { $0.folder == "web" }?.name)
+        var reply = try DevtopTools.updateProject(["project": "bakery", "part": web, "env": ["API_URL": "http://localhost:8300", "SECRET": "x"], "trust_devtop_ca": true], env())
+        var part = try XCTUnwrap(StackFile.load().first?.parts.first { $0.name == web })
+        XCTAssertEqual(part.env?["API_URL"], "http://localhost:8300")
+        XCTAssertEqual(part.env?["NODE_EXTRA_CA_CERTS"], LocalDomainsConfig.caCertificate)
+        XCTAssertTrue(reply.contains("sets API_URL, SECRET") && reply.contains("trusts Devtop's HTTPS"), reply)
+        XCTAssertFalse(reply.contains("x\n") || reply.contains("localhost:8300"), "values aren't shown")
+        XCTAssertEqual(StackRunner.environment(for: part, base: [:])["API_URL"], "http://localhost:8300")
+        // null removes one; false takes the certificates off.
+        _ = try DevtopTools.updateProject(["project": "bakery", "part": web, "env": ["SECRET": NSNull()], "trust_devtop_ca": false], env())
+        part = try XCTUnwrap(StackFile.load().first?.parts.first { $0.name == web })
+        XCTAssertEqual(part.env, ["API_URL": "http://localhost:8300"])
+        XCTAssertThrowsError(try DevtopTools.updateProject(["project": "bakery", "part": web, "env": ["BAD NAME": "1"]], env()))
+        // PHP doesn't read Node's setting: say what it needs instead.
+        let api = try XCTUnwrap(StackFile.load().first?.parts.first { $0.folder == "api" && $0.port != nil }?.name)
+        reply = try DevtopTools.updateProject(["project": "bakery", "part": api, "trust_devtop_ca": true], env())
+        XCTAssertTrue(reply.contains("openssl.cafile"), reply)
+    }
 }
