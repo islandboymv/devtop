@@ -173,10 +173,11 @@ public enum PHPDev {
     // MARK: Dumps
 
     /// The catcher: listens where `dump()` sends, using the var-dumper of a project that has it, and prints one JSON
-    /// line per dump.
+    /// line per dump. Each line is also added to `dumpLog` beside it, so `devtop mcp` can read what was caught.
     public static let catcher = #"""
     <?php
-    // Devtop's dump catcher: prints each dump() it receives as one line of JSON.
+    // Devtop's dump catcher: prints each dump() it receives as one line of JSON, and keeps it in dumps.jsonl beside
+    // this file (the older half in dumps-older.jsonl), so Devtop's tools can read the latest dumps.
     require $argv[1];
     use Symfony\Component\VarDumper\Server\DumpServer;
     use Symfony\Component\VarDumper\Dumper\CliDumper;
@@ -191,9 +192,26 @@ public enum PHPDev {
         if (isset($context['source'])) { $out['file'] = $context['source']['file'] ?? null; $out['line'] = $context['source']['line'] ?? null; }
         if (isset($context['request'])) { $out['method'] = $context['request']['method'] ?? null; $out['uri'] = $context['request']['uri'] ?? null; }
         if (isset($context['cli'])) { $out['command'] = $context['cli']['command_line'] ?? null; }
-        echo json_encode($out, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_PARTIAL_OUTPUT_ON_ERROR), "\n";
+        $line = json_encode($out, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_PARTIAL_OUTPUT_ON_ERROR);
+        echo $line, "\n";
+        $log = __DIR__ . '/dumps.jsonl';
+        clearstatcache(true, $log);
+        if (@filesize($log) > 4194304) { @rename($log, __DIR__ . '/dumps-older.jsonl'); }
+        @file_put_contents($log, $line . "\n", FILE_APPEND | LOCK_EX);
     });
     """#
+
+    /// Where the catcher keeps the dumps it caught, one JSON line each, newest last; `dumpLogOlder` has the ones before.
+    public static var dumpLog: String { folder + "/dumps.jsonl" }
+    public static var dumpLogOlder: String { folder + "/dumps-older.jsonl" }
+
+    /// The dumps the catcher kept, oldest first.
+    public static func keptDumps() -> [Dump] {
+        [dumpLogOlder, dumpLog].flatMap { path -> [Dump] in
+            guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { return [] }
+            return text.split(separator: "\n").compactMap { Dump.parse(String($0)) }
+        }
+    }
 
     /// A Composer autoloader that can load the dump server: the first of these projects with symfony/var-dumper.
     public static func autoload(_ roots: [String]) -> String? {
