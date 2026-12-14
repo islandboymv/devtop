@@ -274,6 +274,18 @@ extension DevtopTools {
         }
     }
 
+    /// The window's Send Its Mail to Devtop for an app that isn't Laravel: the same edit connect_mail makes (the
+    /// settings it already reads, in the env file that wins). The answer says what changed, or why nothing did.
+    public static func sendAppMailToDevtop(root: String, folder dir: String, name: String) -> (changed: Bool, message: String) {
+        do {
+            let text = try connectAppMail([:], st: Stack(root: root, parts: []), dir: dir, name: name)
+            // Worded for the window: no tool names.
+            let shown = text.replacingOccurrences(of: "; read it with read_mail", with: "").replacingOccurrences(of: " (restart_project)", with: "")
+                .replacingOccurrences(of: "Call connect_mail again with `keys` naming them", with: "Set them by hand")
+            return (!text.contains("nothing was written") && !text.contains("Nothing changed"), shown)
+        } catch { return (false, error.localizedDescription) }
+    }
+
     static func connectMail(_ a: [String: Any], _ env: Env) throws -> String {
         let st = try stack(a, env)
         var folders = try partFolders(st, a)

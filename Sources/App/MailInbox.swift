@@ -87,7 +87,8 @@ import WebKit
     func fileURL(_ m: CaughtMail) -> URL { URL(fileURLWithPath: "\(Self.folder)/\(m.id).eml") }
 
     /// The .env lines that send a project's mail here: Laravel's names, and the common SMTP_ ones.
-    /// The same lines `devtop mcp`'s connect_mail writes; `folder`'s .env decides which names it already uses.
+    /// The lines that send a Laravel app's mail here (connect_mail writes the same); other apps get the settings they
+    /// already read, through DevtopTools.sendAppMailToDevtop.
     static func envLines(laravel: Bool, folder: String? = nil) -> [String] {
         DevtopTools.mailLines(laravel: laravel, existing: folder.flatMap { try? String(contentsOfFile: $0 + "/.env", encoding: .utf8) } ?? "")
     }
@@ -356,8 +357,10 @@ struct ConnectMailSheet: View {
                 guard let r = root else { return }
                 let name = (r as NSString).lastPathComponent
                 if Demo.on { note = "Demo mode: nothing was written."; dismiss(); return }
-                do { try DBTools.applyEnv(root: r, lines: MailStore.envLines(laravel: FileManager.default.fileExists(atPath: r + "/artisan"), folder: r)); note = "\(name) now sends its mail here." }
-                catch { note = "Couldn't write \(name)'s .env: \(error.localizedDescription)" }
+                if FileManager.default.fileExists(atPath: r + "/artisan") {
+                    do { try DBTools.applyEnv(root: r, lines: MailStore.envLines(laravel: true, folder: r)); note = "\(name) now sends its mail here." }
+                    catch { note = "Couldn't write \(name)'s .env: \(error.localizedDescription)" }
+                } else { note = DevtopTools.sendAppMailToDevtop(root: r, folder: r, name: name).message }
                 dismiss()
             }.keyboardShortcut(.defaultAction).primaryAction().disabled(root == nil)
         }

@@ -90,8 +90,14 @@ struct PartsCard: View {
     }
     private func sendMail(_ p: ProjectPart) {
         let d = dir(p)
+        // Other apps: the settings they already read, in the env file that wins (.env.local before .env…).
+        guard FileManager.default.fileExists(atPath: d + "/artisan") else {
+            note = DevtopTools.sendAppMailToDevtop(root: root, folder: d, name: p.name).message
+            Task { await load() }
+            return
+        }
         do {
-            try DBTools.applyEnv(root: root, lines: MailStore.envLines(laravel: FileManager.default.fileExists(atPath: d + "/artisan"), folder: d), folder: d)
+            try DBTools.applyEnv(root: root, lines: MailStore.envLines(laravel: true, folder: d), folder: d)
             note = "\(p.name) now sends its mail to Devtop's inbox. Restart it to pick that up; Devtop kept a copy of the old .env."
             Task { await load() }
         } catch { note = "Couldn't write \(p.name)'s .env: \(error.localizedDescription)" }
