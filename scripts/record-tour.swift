@@ -22,7 +22,8 @@ let scene = CommandLine.arguments.count > 2 ? CommandLine.arguments[2] : nil
 env["DEVTOP_DEMO"] = "1"; env["DEVTOP_TOUR"] = scene ?? "1"
 app.environment = env
 // DEVTOP_TOUR_ARGS="-appearance light" passes settings for this launch only (the argument domain is never saved).
-if let a = env["DEVTOP_TOUR_ARGS"] { app.arguments = a.split(separator: " ").map(String.init) }
+// Window restoration is off: a copy of Devtop that was closed to the menu bar would otherwise restore no window.
+app.arguments = ["-ApplePersistenceIgnoreState", "YES"] + (env["DEVTOP_TOUR_ARGS"].map { $0.split(separator: " ").map(String.init) } ?? [])
 let pipe = Pipe()
 app.standardOutput = pipe
 try! app.run()
