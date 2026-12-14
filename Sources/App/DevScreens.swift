@@ -247,7 +247,7 @@ struct StackEditor: View {
             let names = words(after[n] ?? "")
             stack.parts[i].after = names.isEmpty ? nil : names
         }
-        if let why = StartOrder.problem(stack.parts) { error = why; return }
+        if let why = StartOrder.problem(stack, among: store.stacks) { error = why; return }
         store.save(stack)
         if Module.domains.isOn, domains.running { linkDomains() }
         dismiss()

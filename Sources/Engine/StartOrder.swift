@@ -14,11 +14,13 @@ public enum StartOrder {
     }
 
     /// Why a project's `after` lists can't be used: a name that isn't one of its parts, a part that names itself, or
-    /// parts that wait for each other. Nil when they are fine.
+    /// parts that wait for each other. Nil when they are fine. Names of other projects' parts are left to
+    /// `problem(_:among:)`.
     public static func problem(_ parts: [StackPart]) -> String? {
         let names = Set(parts.map { $0.name.lowercased() })
         for p in parts {
-            for a in p.after ?? [] {
+            // "project:part" names a part of another project: problem(_:among:) checks those.
+            for a in p.after ?? [] where !isReference(a) {
                 if a.lowercased() == p.name.lowercased() { return "\(p.name) can't start after itself." }
                 if !names.contains(a.lowercased()) {
                     return "\(p.name) starts after \(a), but there is no part called \(a). Parts: \(parts.map(\.name).joined(separator: ", "))"
