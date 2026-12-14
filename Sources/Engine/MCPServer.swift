@@ -76,8 +76,12 @@ public struct MCPServer: Sendable {
     public let name: String, version: String, instructions: String
     public let tools: [MCPTool]
     public let resources: MCPResources?
-    /// Added under every tool's answer when it says something, such as that a newer version is installed.
+    /// Added under every tool's answer when it says something, such as that a newer version is installed. With
+    /// `reload` set, only once replacing the program has failed.
     public var footer: @Sendable () -> String? = { nil }
+    /// Set: when the program is replaced on disk (Devtop was updated), the server swaps itself for the new one at the
+    /// next message, keeping the connection.
+    public var reload: MCPReload?
     private let state = State()
     public init(name: String = "devtop", version: String, instructions: String, tools: [MCPTool], resources: MCPResources? = nil) {
         self.name = name; self.version = version; self.instructions = instructions; self.tools = tools; self.resources = resources
@@ -90,6 +94,15 @@ public struct MCPServer: Sendable {
         var running: [String: Int] = [:]
         var subscribed = Set<String>()
         var watching = false
+        /// What the app agreed to at initialize, and whether it said it is initialized: handed to a replacement.
+        var protocolVersion: String?
+        var initialized = false
+        /// Versions of the program (MCPStaleCheck.Identity) this server tried to switch to, so it tries each once.
+        var reloadTried = Set<String>()
+        var reloadFailed = false
+        /// From the server this one replaced: input it had read but not handled.
+        var pending = Data()
+        var resumed = false
         let group = DispatchGroup()
         /// Tools that change things (start, stop, checkpoint) run here, one at a time.
         let changing = DispatchQueue(label: "Devtop MCP changes", qos: .userInitiated)
@@ -104,10 +117,24 @@ public struct MCPServer: Sendable {
         state.writeLock.lock(); out(line); state.writeLock.unlock()
     }
 
-    /// Reads requests until stdin closes.
-    public func run() {
+    /// Reads requests until stdin closes. Reads stdin itself (no stdio buffer), so when it replaces itself with a
+    /// newer program every byte read but not yet handled goes along.
+    public func run(input: Int32 = STDIN_FILENO) {
         setvbuf(stdout, nil, _IOLBF, 0)
-        while let line = readLine(strippingNewline: true) { receive(line) }
+        state.lock.lock(); let reader = MCPLineReader(fd: input, buffered: state.pending); state.pending = Data()
+        var resumed = state.resumed; state.lock.unlock()
+        while let data = reader.next() {
+            let line = String(decoding: data, as: UTF8.self)
+            if line.trimmingCharacters(in: .whitespaces).isEmpty { continue }
+            if resumed {
+                // The message the server before this one took in: answer it, then tell the app the tools changed.
+                resumed = false
+                receive(line) { [self] in toolsChanged() }
+                continue
+            }
+            if reloadIfReplaced(line: data, rest: reader.buffered) { continue }
+            receive(line)
+        }
         // The app has gone: stop waiting, and let calls that are finishing write their answers.
         state.lock.lock(); let calls = state.inFlight.values; state.lock.unlock()
         calls.forEach { $0.cancel() }
@@ -115,10 +142,12 @@ public struct MCPServer: Sendable {
     }
 
     /// Takes one message: tool calls go to a background queue and answer when done, everything else answers at once.
-    public func receive(_ line: String) {
+    /// `then` runs once the answer (if any) is sent.
+    public func receive(_ line: String, then: (@Sendable () -> Void)? = nil) {
         guard let msg = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any],
               msg["method"] as? String == "tools/call", let id = msg["id"] else {
             if let reply = handle(line) { send(reply) }
+            then?()
             return
         }
         let call = MCPCall(), key = Self.key(id)
@@ -131,7 +160,7 @@ public struct MCPServer: Sendable {
         else if let limit = tool?.concurrent, state.running[name, default: 0] >= limit { refusal = "\(name) is already running \(limit) times. Wait for one to finish." }
         else { refusal = nil; state.inFlight[key] = call; if tool != nil { state.running[name, default: 0] += 1 } }
         state.lock.unlock()
-        if let refusal { if let r = error(id, refusal.hasPrefix("A request") ? -32600 : -32000, refusal) { send(r) }; return }
+        if let refusal { if let r = error(id, refusal.hasPrefix("A request") ? -32600 : -32000, refusal) { send(r) }; then?(); return }
         state.group.enter()
         let queue = tool?.changes == true ? state.changing : DispatchQueue.global(qos: .userInitiated)
         queue.async { [self] in
@@ -143,12 +172,89 @@ public struct MCPServer: Sendable {
             state.lock.unlock()
             // A cancelled request gets no answer (the spec says the app will ignore one).
             if let reply, !call.isCancelled { send(reply) }
+            then?()
             state.group.leave()
         }
     }
 
     /// Waits for tool calls that are still running (tests and the end of input).
     public func drain() { state.group.wait() }
+
+    // MARK: - Replacing itself after an update
+
+    /// Takes over from the server this one replaced: what the app agreed to, its subscriptions, and the input that
+    /// server had read but not handled. run() answers the first message of it, then sends tools/list_changed.
+    public func resume(_ h: MCPHandoff) {
+        state.lock.lock()
+        state.protocolVersion = h.protocolVersion
+        state.initialized = h.initialized
+        state.subscribed = Set(h.subscribed)
+        if let v = h.version { state.reloadTried.insert(v) }
+        state.pending = h.pending
+        state.resumed = !h.pending.isEmpty
+        state.lock.unlock()
+        if !h.subscribed.isEmpty { watchResources() }
+        // Nothing to answer first: say so at once.
+        if h.pending.isEmpty { toolsChanged() }
+    }
+
+    /// Tells an initialized app to fetch the list of tools again.
+    func toolsChanged() {
+        state.lock.lock(); let ready = state.initialized; state.lock.unlock()
+        if ready { send(encode(["jsonrpc": "2.0", "method": "notifications/tools/list_changed"])) }
+    }
+
+    /// The state a replacement takes over, with `pending` (the message just read, then the rest already read).
+    func handoff(pending: Data, version: String?) -> MCPHandoff {
+        state.lock.lock(); defer { state.lock.unlock() }
+        return MCPHandoff(protocolVersion: state.protocolVersion, initialized: state.initialized, subscribed: state.subscribed.sorted(),
+                          pending: pending, version: version, extras: reload?.extras() ?? [:])
+    }
+
+    /// When the program was replaced on disk and no tool call is running, hands everything over to the new program
+    /// and runs it in this process. Returns only if that didn't happen (false), or, from tests' `exec`, true when it
+    /// would have.
+    func reloadIfReplaced(line: Data, rest: Data) -> Bool {
+        guard let reload, let now = reload.check.replacement() else { return false }
+        state.lock.lock()
+        let busy = !state.inFlight.isEmpty, tried = state.reloadTried.contains(now.text)
+        // Still being copied in (written in the last two seconds): wait for a later message.
+        let settled = Date().timeIntervalSince1970 - Double(now.modified) >= reload.settle
+        if !busy && !tried && settled { state.reloadTried.insert(now.text) }
+        state.lock.unlock()
+        guard !busy, !tried, settled else { return false }
+        var pending = line; pending.append(0x0A); pending.append(rest)
+        // Too much to hand over in the environment: stay, and say to reconnect.
+        guard pending.count <= MCPHandoff.maxPending else { state.lock.lock(); state.reloadFailed = true; state.lock.unlock(); return false }
+        // A program that can't run (half copied, or overwritten in place, which macOS kills for its signature) would
+        // end the connection: stay, and say to reconnect.
+        guard reload.probe(reload.check.path) else { state.lock.lock(); state.reloadFailed = true; state.lock.unlock(); return false }
+        let h = handoff(pending: pending, version: now.text)
+        // Held through the switch, so no other thread is halfway through writing a message when this process becomes
+        // the new program (it goes with the old one).
+        state.writeLock.lock()
+        if reload.exec(reload.check.path, reload.arguments, h) { state.writeLock.unlock(); return true }
+        state.writeLock.unlock()
+        state.lock.lock(); state.reloadFailed = true; state.lock.unlock()
+        return false
+    }
+
+    /// The footer under tool answers: with `reload` set, only once replacing the program has failed.
+    func note() -> String? {
+        if reload != nil { state.lock.lock(); let failed = state.reloadFailed; state.lock.unlock(); if !failed { return nil } }
+        return footer()
+    }
+
+    private func watchResources() {
+        guard let resources else { return }
+        state.lock.lock(); let start = !state.watching; state.watching = true; state.lock.unlock()
+        guard start else { return }
+        let state = self.state, server = self
+        resources.watch { changed in
+            state.lock.lock(); let wanted = state.subscribed.contains(changed); state.lock.unlock()
+            if wanted { server.send(server.encode(["jsonrpc": "2.0", "method": "notifications/resources/updated", "params": ["uri": changed]])) }
+        }
+    }
 
     private static func key(_ id: Any) -> String {
         if let s = id as? String { return "s:" + s }
@@ -170,9 +276,12 @@ public struct MCPServer: Sendable {
         switch method {
         case "initialize":
             let asked = params["protocolVersion"] as? String ?? ""
-            var caps: [String: Any] = ["tools": ["listChanged": false]]
+            // listChanged: after Devtop is updated the server replaces itself and says the tools changed.
+            var caps: [String: Any] = ["tools": ["listChanged": true]]
             if resources != nil { caps["resources"] = ["subscribe": true, "listChanged": false] }
-            result = ["protocolVersion": Self.versions.contains(asked) ? asked : Self.versions[0],
+            let agreed = Self.versions.contains(asked) ? asked : Self.versions[0]
+            state.lock.lock(); state.protocolVersion = agreed; state.lock.unlock()
+            result = ["protocolVersion": agreed,
                       "capabilities": caps,
                       "serverInfo": ["name": name, "title": "Devtop", "version": version],
                       "instructions": instructions]
@@ -188,7 +297,7 @@ public struct MCPServer: Sendable {
                 return error(id, -32602, "Unknown tool: \(name)")
             }
             let args = params["arguments"] as? [String: Any] ?? [:]
-            let note = footer().map { "\n\n" + $0 } ?? ""
+            let note = self.note().map { "\n\n" + $0 } ?? ""
             // A field the tool doesn't have is refused, not ignored: an agent whose list of tools is older than this
             // server would otherwise be told "Changed" for a setting that was never made.
             let known = Set(((tool.schema["properties"] as? [String: Any]) ?? [:]).keys)
@@ -221,19 +330,14 @@ public struct MCPServer: Sendable {
             }
             state.lock.lock()
             if method == "resources/subscribe" { state.subscribed.insert(uri) } else { state.subscribed.remove(uri) }
-            let startWatch = !state.watching && method == "resources/subscribe"
-            if startWatch { state.watching = true }
             state.lock.unlock()
-            if startWatch {
-                let state = self.state, server = self
-                resources!.watch { changed in
-                    state.lock.lock(); let wanted = state.subscribed.contains(changed); state.lock.unlock()
-                    if wanted { server.send(server.encode(["jsonrpc": "2.0", "method": "notifications/resources/updated", "params": ["uri": changed]])) }
-                }
-            }
+            if method == "resources/subscribe" { watchResources() }
             result = [:]
+        case "notifications/initialized":
+            state.lock.lock(); state.initialized = true; state.lock.unlock()
+            return nil
         default:
-            if id == nil { return nil } // notifications/initialized and the like
+            if id == nil { return nil } // other notifications
             return error(id, -32601, "Method not found: \(method)")
         }
         guard let id else { return nil }
@@ -258,9 +362,16 @@ public extension Dictionary where Key == String, Value == Any {
 }
 
 /// Notices when the program this server runs from is replaced (Devtop was updated or reinstalled) while an app keeps
-/// the old one connected: the new tools only appear once the app reconnects.
+/// the old one connected. The server then replaces itself (MCPReload); when it can't, the new tools only appear once
+/// the app reconnects.
 public struct MCPStaleCheck: Sendable {
-    let path: String, inode: UInt64, modified: Int
+    /// One version of the file: which file (inode) and when it was written.
+    public struct Identity: Equatable, Sendable {
+        public let inode: UInt64, modified: Int
+        public var text: String { "\(inode)-\(modified)" }
+    }
+    public let path: String
+    let inode: UInt64, modified: Int
     public init(executable: String) {
         path = URL(fileURLWithPath: executable).resolvingSymlinksInPath().path
         (inode, modified) = Self.identity(path) ?? (0, 0)
@@ -270,9 +381,113 @@ public struct MCPStaleCheck: Sendable {
         guard stat(path, &st) == 0 else { return nil }
         return (UInt64(st.st_ino), Int(st.st_mtimespec.tv_sec))
     }
+    /// The program now at the path, when it isn't the one this process started from (and is there at all).
+    public func replacement() -> Identity? {
+        guard inode != 0, let now = Self.identity(path), now != (inode, modified) else { return nil }
+        return Identity(inode: now.0, modified: now.1)
+    }
     /// The note to add, or nil while this is still the installed program.
     public func note() -> String? {
-        guard inode != 0, let now = Self.identity(path), now != (inode, modified) else { return nil }
+        guard replacement() != nil else { return nil }
         return "Note: a newer Devtop has been installed since this connection started, so some tools may be missing or out of date. Reconnect the devtop MCP server (in Claude Code: /mcp, devtop, Reconnect) to use it."
+    }
+}
+
+/// How `devtop mcp` replaces itself with a newer program at the same path.
+public struct MCPReload: Sendable {
+    public let check: MCPStaleCheck
+    /// The arguments it was started with, given to the new program as they were.
+    public var arguments: [String]
+    /// Seconds the new file must have been left alone, so one still being copied in isn't run.
+    public var settle: TimeInterval = 2
+    /// Whether the new program runs at all, tried before this process becomes it.
+    public var probe: @Sendable (_ path: String) -> Bool = { _ in true }
+    /// More state for the new program, from what the tools keep (the problem watch's cursors).
+    public var extras: @Sendable () -> [String: String] = { [:] }
+    /// Runs `path` in this process with the handoff in its environment. Returns only when that failed (false); tests
+    /// give their own, which returns true when it would have run it.
+    public var exec: @Sendable (_ path: String, _ arguments: [String], _ handoff: MCPHandoff) -> Bool = MCPReload.execv
+    public init(check: MCPStaleCheck, arguments: [String]) { self.check = check; self.arguments = arguments }
+
+    /// Runs the program with `arguments` and says whether it exited with 0 within `timeout` seconds.
+    public static func runs(_ path: String, _ arguments: [String], timeout: TimeInterval = 5) -> Bool {
+        let p = Process(); p.executableURL = URL(fileURLWithPath: path); p.arguments = arguments
+        p.standardInput = FileHandle.nullDevice; p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
+        var env = ProcessInfo.processInfo.environment; env[MCPHandoff.variable] = nil; p.environment = env
+        let done = DispatchSemaphore(value: 0)
+        p.terminationHandler = { _ in done.signal() }
+        guard (try? p.run()) != nil else { return false }
+        if done.wait(timeout: .now() + timeout) == .timedOut { p.terminate(); return false }
+        return p.terminationReason == .exit && p.terminationStatus == 0
+    }
+
+    public static let execv: @Sendable (String, [String], MCPHandoff) -> Bool = { path, arguments, h in
+        guard access(path, X_OK) == 0 else { return false }
+        setenv(MCPHandoff.variable, h.encoded(), 1)
+        var argv: [UnsafeMutablePointer<CChar>?] = arguments.map { strdup($0) } + [nil]
+        Foundation.execv(path, &argv)
+        // Still here: it failed. Nothing changed but the environment.
+        argv.forEach { free($0) }
+        unsetenv(MCPHandoff.variable)
+        return false
+    }
+}
+
+/// What a server passes to the newer program that replaces it, in the environment (DEVTOP_MCP_HANDOFF).
+public struct MCPHandoff: Codable, Equatable, Sendable {
+    public static let variable = "DEVTOP_MCP_HANDOFF"
+    /// More input than this already read stays with the old program (the environment has limited room).
+    public static let maxPending = 256 * 1024
+    public var protocolVersion: String?
+    public var initialized: Bool
+    public var subscribed: [String]
+    /// Input read from stdin but not yet handled, as it came: the message being taken in first.
+    public var pending: Data
+    /// The version of the program switched to (MCPStaleCheck.Identity.text), never switched to again.
+    public var version: String?
+    public var extras: [String: String]
+    public init(protocolVersion: String?, initialized: Bool, subscribed: [String] = [], pending: Data = Data(), version: String? = nil, extras: [String: String] = [:]) {
+        self.protocolVersion = protocolVersion; self.initialized = initialized; self.subscribed = subscribed
+        self.pending = pending; self.version = version; self.extras = extras
+    }
+    public func encoded() -> String { ((try? JSONEncoder().encode(self)) ?? Data()).base64EncodedString() }
+    public static func decode(_ text: String) -> MCPHandoff? {
+        Data(base64Encoded: text).flatMap { try? JSONDecoder().decode(MCPHandoff.self, from: $0) }
+    }
+    /// The handoff this process was started with, taken out of the environment so nothing it starts inherits it.
+    public static func take() -> MCPHandoff? {
+        guard let v = getenv(variable) else { return nil }
+        let text = String(cString: v)
+        unsetenv(variable)
+        return decode(text)
+    }
+}
+
+/// Lines from a file descriptor, read with read(2) so what was read past the current line is known.
+final class MCPLineReader {
+    private let fd: Int32
+    private var buffer: Data
+    init(fd: Int32, buffered: Data = Data()) { self.fd = fd; buffer = buffered }
+    /// Read but not yet returned.
+    var buffered: Data { buffer }
+    /// The next line without its newline (and a carriage return before it), or nil at the end of input.
+    func next() -> Data? {
+        while true {
+            if let nl = buffer.firstIndex(of: 0x0A) {
+                var line = buffer.subdata(in: buffer.startIndex..<nl)
+                buffer = buffer.subdata(in: buffer.index(after: nl)..<buffer.endIndex)
+                if line.last == 0x0D { line.removeLast() }
+                return line
+            }
+            var chunk = [UInt8](repeating: 0, count: 65536)
+            let n = read(fd, &chunk, chunk.count)
+            if n < 0 && errno == EINTR { continue }
+            if n <= 0 {
+                guard !buffer.isEmpty else { return nil }
+                defer { buffer = Data() }
+                return buffer
+            }
+            buffer.append(contentsOf: chunk[0..<n])
+        }
     }
 }

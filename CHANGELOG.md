@@ -5,6 +5,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ## [Unreleased]
 
 ### Changed
+- `devtop mcp` replaces itself after Devtop is updated: at the next message, when no tool call is running, it tries the new program, runs it in its place on the same connection (with what the app agreed to, its subscriptions and the cursors it handed out), answers that message and tells the app its tools changed, so the app fetches them again. The note to reconnect appears only when that isn't possible, such as a program overwritten in place, which macOS won't run.
+- The cursor that start_project, stop_project, restart_project and wait_for_problem return says what it means: "no problems recorded since 11:48:31" or "last problem 11:50:02, in shop · web", and how many were recorded after it. The cursor itself is unchanged.
+- wait_for_problem no longer reports a project as quiet while it is still coming up: "No new problems" names the parts Devtop started whose port isn't accepting connections or whose health path doesn't answer yet. start_project and restart_project say the same of a part whose port is open but whose health path doesn't answer, and of parts still running but not answering when their ports don't open in time.
 - `devtop mcp` refuses a tool call with a field the tool doesn't have, naming it and the fields it takes, instead of ignoring it and answering as if the change was made. This happened to agents whose list of tools was older than Devtop.
 - Request flow keeps its projects in name order instead of busiest first, so the map stops reshuffling as CPU use moves, and labels a part by the name it was saved under.
 

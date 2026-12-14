@@ -47,7 +47,7 @@ final class ProblemWatchTests: XCTestCase {
     let alive = Flags()
     let web = "/logs/shop/web.log", api = "/logs/shop/api.log", exits = "/support/exits.jsonl"
 
-    func watch() -> ProblemWatch {
+    func watch(resume: ProblemWatch.Resume? = nil) -> ProblemWatch {
         var s = ProblemWatch.Sources(support: "/support")
         let st = shop, fs = files, c = clock, a = alive
         let box = RunningBox(); box.list = running; runningBox = box
@@ -57,7 +57,7 @@ final class ProblemWatchTests: XCTestCase {
         s.logPath = { "/logs/\(($0 as NSString).lastPathComponent)/\($1).log" }
         s.files = fs.access
         s.now = { c.now() }
-        return ProblemWatch(s)
+        return ProblemWatch(s, resume: resume)
     }
     var runningBox = RunningBox()
 
@@ -224,6 +224,31 @@ final class ProblemWatchTests: XCTestCase {
         XCTAssertEqual(w.position(w.cursor(99)), 1, "never ahead of what was seen")
     }
 
+    func testCursorsSayWhatTheyMean() {
+        let w = watch(); w.poll()
+        XCTAssertTrue(w.describe(0).hasPrefix("no problems recorded since "), w.describe(0))
+        files.append(web, "ERROR one\n"); w.poll()
+        XCTAssertTrue(w.describe(1).hasPrefix("last problem ") && w.describe(1).contains("in shop · web"), w.describe(1))
+        XCTAssertTrue(w.describe(0).contains("1 recorded since"), w.describe(0))
+    }
+
+    /// A newer `devtop mcp` that takes over the connection keeps the cursors the old one handed out.
+    func testAWatchThatTakesOverKeepsTheCursors() {
+        let old = watch(); old.poll()
+        files.append(web, "ERROR one\n"); old.poll()
+        let c = old.cursor(old.current), r = old.resume
+        XCTAssertEqual(ProblemWatch.Resume(text: r.text), r)
+        // A crash from before the switch is in exits.jsonl when the new watch first looks: not new to anyone.
+        files.append(exits, exitLine(4242, code: 1))
+        let new = watch(resume: r); new.poll()
+        XCTAssertEqual(new.session, old.session)
+        XCTAssertEqual(new.position(c), new.current)
+        XCTAssertTrue(new.wait(after: new.position(c)!, roots: nil, until: clock.now()).problems.isEmpty)
+        XCTAssertTrue(new.describe(1).contains("in shop · web"), new.describe(1))
+        files.append(web, "ERROR two\n"); new.poll()
+        XCTAssertEqual(new.wait(after: new.position(c)!, roots: nil, until: clock.now()).problems.count, 1)
+    }
+
     func testWaitEndsAtTheDeadlineOnTheInjectedClock() {
         let w = watch(); w.poll()
         clock.step = 5 // every look at the clock is five seconds later
@@ -347,6 +372,25 @@ final class WaitForProblemTests: XCTestCase {
         XCTAssertTrue(caught.contains("> ERROR queue lost"), caught)
         // Without a cursor only what comes after the call counts.
         XCTAssertTrue(try DevtopTools.waitForProblem(["timeout_seconds": 0.2], env, MCPCall()).hasPrefix("No new problems"))
+    }
+
+    /// Quiet isn't fine while a part Devtop started hasn't opened its port or answered its health path yet.
+    func testNoProblemsListsPartsStillStarting() throws {
+        var api = StackPart(name: "api", command: "php artisan serve", port: 8100); api.health = "/up"
+        let orchard = Stack(root: "/w/orchard", parts: [StackPart(name: "web", command: "npm run dev", port: 4100), api,
+                                                        StackPart(name: "queue", command: "php artisan queue:work"),
+                                                        StackPart(name: "docs", command: "npm run docs", port: 4200)])
+        let up = Set<UInt16>([8100])
+        env.stacks = { [orchard] }
+        env.running = { ["web", "api", "queue"].map { StackRunner.Started(root: "/w/orchard", part: $0, pid: getpid(), start: 0, log: "") } }
+        env.connects = { up.contains($0) }
+        env.healthAnswers = { _, _ in false }
+        let text = try DevtopTools.waitForProblem(["project": "orchard", "timeout_seconds": 0.1], env, MCPCall())
+        XCTAssertTrue(text.hasPrefix("No new problems in orchard in 0.1 seconds. Still starting: web (:4100 not answering yet), api (/up on :8100 not answering yet)."), text)
+        XCTAssertFalse(text.contains("docs"), "not started by Devtop")
+        XCTAssertTrue(text.contains("(no problems recorded since"), text)
+        env.connects = { _ in true }; env.healthAnswers = { _, _ in true }
+        XCTAssertFalse(try DevtopTools.waitForProblem(["project": "orchard", "timeout_seconds": 0.1], env, MCPCall()).contains("Still starting"))
     }
 
     func testACursorFromAnotherSessionWatchesFromNow() throws {
