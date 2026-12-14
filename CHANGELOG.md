@@ -48,6 +48,11 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - **Start from a domain.** A domain with nothing listening has a Start button in place of Open when a saved part starts on its port. When none does, the button opens the project's stack with a new part on that port, so you can say how it starts.
 
 ### Fixed
+- Starting a project right after its parts were changed outside the window starts the new parts, not the ones read before.
+- Stopping a project also stops a part Devtop still runs under a name the project no longer has, and list_projects shows such a part; workers without a port show whether they run.
+- A dev script that pins its own port (`next dev -p 4300`) is run as it is instead of being given the port a second time.
+- A Laravel API whose views load no built assets is no longer told to install its JavaScript packages.
+- run_tests names the apps that have no tests set up.
 - Projects added or changed outside the window (by `devtop mcp`, the command line or by hand) show up within seconds, and starting one the window hasn't read yet works; saving in the window no longer writes over them.
 - Request flow shows each part of a project as its own app (a Laravel API and a Next.js front end, say), with each address leading to the part that answers it and each database linked to the part whose .env uses it, instead of one app named after the first server.
 - Connections made straight to devtopd's ports (127.0.0.1:8180 and :8143), as tunnels and the link gate do, no longer hang once the network helper is updated: ports 80 and 443 are forwarded to devtopd on Devtop's own address instead, where it now listens too. Devtop asks to update the helper in Domains › Setup.

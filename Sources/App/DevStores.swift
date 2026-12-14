@@ -89,7 +89,7 @@ final class Watchers: @unchecked Sendable {
             StackFile.path = d + "/stacks.json"; StackRunner.logs = d + "/logs"
             runner = StackRunner(file: d + "/running.json")
         } else { runner = StackRunner() }
-        stacks = StackFile.load(); stacksSeen = StackFile.modified()
+        stacks = StackFile.load(); stacksSeen = StackFile.stamp()
         if Demo.on { // one crash and one port clash, so both can be seen and captured
             crashes[Demo.ml + "|worker"] = Crash(exit: .init(code: 1, signal: nil), at: Date().addingTimeInterval(-240),
                                                   tail: ["celery worker starting", "redis.exceptions.ConnectionError: Error 61 connecting to localhost:6380. Connection refused."], log: StackRunner.logPath(Demo.ml, "worker"))
@@ -259,20 +259,20 @@ final class Watchers: @unchecked Sendable {
             if let i = all.firstIndex(where: { $0.root == s.root }) { all[i] = s } else { all.append(s) }
         }
         stacks = saved.sorted { $0.name.lowercased() < $1.name.lowercased() }
-        stacksSeen = StackFile.modified()
+        stacksSeen = StackFile.stamp()
         suggestions.removeAll { $0.root == s.root }
     }
     func remove(_ s: Stack) {
         stacks = StackFile.update { $0.removeAll { $0.root == s.root } }.sorted { $0.name.lowercased() < $1.name.lowercased() }
-        stacksSeen = StackFile.modified()
+        stacksSeen = StackFile.stamp()
     }
 
     /// When the saved list was last read or written here.
-    private var stacksSeen: Date?
+    private var stacksSeen: StackFile.Stamp?
     /// Picks up projects added, changed or removed outside the window (`devtop mcp`, the command line, a hand edit).
     /// New ones get what their .devtop.yaml names, as if they had been added here.
     func reloadIfChanged() {
-        let m = StackFile.modified()
+        let m = StackFile.stamp()
         guard m != stacksSeen else { return }
         stacksSeen = m
         let disk = StackFile.load().sorted { $0.name.lowercased() < $1.name.lowercased() }
@@ -471,6 +471,13 @@ final class Watchers: @unchecked Sendable {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [runner] in if Stop.alive(s.key) { runner.stop(s, force: true) } }
             case .elsewhere(let p): others.append(p)
             default: break
+            }
+        }
+        // Stopping the whole project ends everything Devtop started for it, even a part since removed or renamed.
+        if parts == nil {
+            for s in runner.running where s.root == stack.root && !stack.parts.contains(where: { $0.name == s.part }) {
+                _ = runner.stop(s)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [runner] in if Stop.alive(s.key) { _ = runner.stop(s, force: true) } }
             }
         }
         if !others.isEmpty {

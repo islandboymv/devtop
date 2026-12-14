@@ -244,11 +244,19 @@ public enum StackSuggest {
         return "npm"
     }
     /// The port goes on the command line the way each tool expects, so the server can't drift to another port.
+    /// The port a dev script names itself: -p 3006, --port=4100, --port 4100, PORT=4100.
+    static func pinned(_ script: String) -> UInt16? {
+        guard let r = script.range(of: #"(?:(?:^|\s)(?:-p|--port)[ =]|PORT=)(\d{2,5})\b"#, options: .regularExpression) else { return nil }
+        return UInt16(script[r].filter(\.isNumber))
+    }
+
     static func js(_ name: String, _ dir: String, _ folder: String, _ script: String, _ port: UInt16?) -> StackPart {
         let r = runner(dir), run = r == "npm" ? "npm run dev --" : "\(r) run dev"
         let base = script == self.script(dir, "dev") ? run : (r == "npm" ? "npm start --" : "\(r) start")
         guard let port else { return StackPart(name: name, folder: folder, command: base.replacingOccurrences(of: " --", with: "")) }
         let s = script.lowercased(), flag: String
+        // The script already pins this port (next dev -p 3006): run it as it is rather than name the port twice.
+        if pinned(s) == port { return StackPart(name: name, folder: folder, command: base.replacingOccurrences(of: " --", with: ""), port: port) }
         if s.contains("next ") || s.hasPrefix("next") { flag = " -p \(port)" }
         else if s.contains("vite") || s.contains("astro") { flag = " --port \(port) --strictPort" }
         else if s.contains("nuxt") || s.contains("expo") || s.contains("remix") { flag = " --port \(port)" }
@@ -299,6 +307,15 @@ public enum StackFile {
             if rename(tmp, path) != 0 { FileManager.default.createFile(atPath: path, contents: d, attributes: [.posixPermissions: 0o600]) }
         }
         return all
+    }
+
+    /// Which file is there and when it was written, to the nanosecond: every save moves a new file into place, so
+    /// two saves in the same second still differ.
+    public struct Stamp: Equatable, Sendable { let inode: UInt64, sec: Int, nsec: Int, size: Int64 }
+    public static func stamp() -> Stamp? {
+        var st = stat()
+        guard stat(path, &st) == 0 else { return nil }
+        return Stamp(inode: UInt64(st.st_ino), sec: st.st_mtimespec.tv_sec, nsec: st.st_mtimespec.tv_nsec, size: Int64(st.st_size))
     }
 
     /// When the list was last saved, by anyone; nil when there is none.

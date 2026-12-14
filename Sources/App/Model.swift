@@ -226,13 +226,20 @@ struct Digest {
         let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         // devtop://reload: the saved projects changed outside the window (`devtop mcp` added one).
         if url.host == "reload" { stacks.reloadIfChanged(); return }
-        // A project saved a moment ago from outside may not be read yet.
-        if let root = items.first(where: { $0.name == "root" })?.value, !stacks.stacks.contains(where: { $0.root == root }) { stacks.reloadIfChanged() }
+        // A project saved or changed a moment ago from outside (`devtop mcp` add_project, then start_project) may not
+        // be read yet: start what is saved now, not what was read before.
+        if items.contains(where: { $0.name == "root" }) { stacks.reloadIfChanged() }
         if let root = items.first(where: { $0.name == "root" })?.value, let stack = stacks.stacks.first(where: { $0.root == root }) {
             let parts = items.first { $0.name == "part" }?.value.flatMap { p in stack.parts.filter { $0.name == p } }
             switch url.host {
             case "start": stacks.start(stack, parts: parts, procs: live.snapshot?.procs ?? []); return // stays in the background
-            case "stop": stacks.stop(stack, parts: parts, model: self); return
+            case "stop":
+                // A part Devtop still runs under a name the project no longer has.
+                if let p = items.first(where: { $0.name == "part" })?.value, parts?.isEmpty == true {
+                    for s in stacks.runner.running where s.root == root && s.part == p { _ = stacks.runner.stop(s) }
+                    return
+                }
+                stacks.stop(stack, parts: parts, model: self); return
             case "project":
                 // devtop://project?root=…&tab=Jobs opens that tab.
                 openProject(root, tab: items.first { $0.name == "tab" }?.value.flatMap(ProjectTab.init(rawValue:)))

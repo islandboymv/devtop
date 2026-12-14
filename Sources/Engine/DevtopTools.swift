@@ -155,14 +155,19 @@ public enum DevtopTools {
         var out: [String] = []
         let stacks = env.stacks().sorted { $0.name.lowercased() < $1.name.lowercased() }
         for st in stacks {
-            let up = st.parts.contains { $0.port.map(open.contains) ?? false }
+            let up = st.parts.contains { $0.port.map(open.contains) ?? false } || env.running().contains { $0.root == st.root }
             out.append("\(st.name) (\(up ? "running" : "stopped")) — \(st.root)")
+            let started = Set(env.running().filter { $0.root == st.root }.map(\.part))
             for p in st.parts {
                 var line = "  • \(p.name)"
                 if let port = p.port { line += " :\(port) \(open.contains(port) ? "running" : "not running")" }
+                else { line += started.contains(p.name) ? " running" : " not running" } // a worker: Devtop started it, or not
                 if let r = routes.first(where: { $0.enabled && $0.localPort == p.port && p.port != nil }) { line += " · \(r.secure ? "https" : "http")://\(r.sampleHost)" }
                 line += " · \(p.folder.isEmpty ? "" : p.folder + ": ")\(p.command)"
                 out.append(line)
+            }
+            for o in env.running().filter({ r in r.root == st.root && !st.parts.contains { $0.name == r.part } }) {
+                out.append("  • \(o.part) running, but no longer one of its parts: stop_project with part \(o.part) stops it")
             }
         }
         let saved = Set(stacks.map(\.root))
@@ -188,13 +193,19 @@ public enum DevtopTools {
     }
 
     static func control(_ verb: String, _ a: [String: Any], _ env: Env) throws -> String {
-        let st = try stack(a, env), chosen = try parts(st, a)
+        let st = try stack(a, env)
+        // A part still running under a name the project no longer has (removed or renamed since it started) can be stopped.
+        let orphan = verb == "stop" ? a.string("part").flatMap { p in
+            env.running().first { $0.root == st.root && $0.part.lowercased() == p.lowercased() && !st.parts.contains { $0.name.lowercased() == p.lowercased() } }
+        } : nil
+        let chosen = try orphan.map { [StackPart(name: $0.part, command: "")] } ?? parts(st, a)
         var c = URLComponents(); c.scheme = "devtop"; c.host = verb
         c.queryItems = [URLQueryItem(name: "root", value: st.root)] + (a.string("part").map { _ in [URLQueryItem(name: "part", value: chosen[0].name)] } ?? [])
         guard let url = c.url, env.ask(url) else { throw ToolFailure("Couldn't reach the Devtop app. Is it installed in Applications?") }
         let ports = chosen.compactMap(\.port), want = verb == "start"
         let label = st.name + (a.string("part") != nil ? " · \(chosen[0].name)" : "")
-        let names = Set(chosen.map(\.name))
+        // Stopping the whole project waits for everything Devtop started for it, saved part or not.
+        let names = Set(chosen.map(\.name)).union(verb == "stop" && a.string("part") == nil ? env.running().filter { $0.root == st.root }.map(\.part) : [])
         // Stopped means the processes have exited, not only that the ports closed, so a start right after works.
         func exited() -> Bool { !env.running().contains { $0.root == st.root && names.contains($0.part) } }
         guard !ports.isEmpty else {
@@ -278,7 +289,7 @@ public enum DevtopTools {
         call.whenCancelled { w.wake() }
         let r = w.wait(after: after, roots: roots, until: w.sources.now().addingTimeInterval(timeout), cancelled: { call.isCancelled })
         if call.isCancelled { throw ToolFailure("Cancelled.") }
-        let cursor = "\n\ncursor: \(w.cursor(r.next)) (pass it as since to the next wait_for_problem)"
+        let cursor = "\n\ncursor: \(w.cursor(r.next)) (pass it as since to the next wait_for_problem; it moves on only when a problem is recorded)"
         if r.problems.isEmpty {
             let secs = timeout == timeout.rounded() ? "\(Int(timeout))" : String(format: "%.1f", timeout)
             return note + "No new problems in \(label) in \(secs) seconds." + cursor

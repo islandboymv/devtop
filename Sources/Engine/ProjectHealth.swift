@@ -58,6 +58,21 @@ public enum ProjectHealth {
         return String(gitdir[..<r.lowerBound])
     }
 
+    /// A Laravel app's views load built assets (@vite, mix(), Inertia's @inertia), or it has built them before.
+    static func usesAssets(_ root: String) -> Bool {
+        let fm = FileManager.default
+        if fm.fileExists(atPath: root + "/public/build") || fm.fileExists(atPath: root + "/public/mix-manifest.json") { return true }
+        guard let e = fm.enumerator(atPath: root + "/resources/views") else { return false }
+        var seen = 0
+        while let f = e.nextObject() as? String, seen < 2000 {
+            guard f.hasSuffix(".blade.php") else { continue }
+            seen += 1
+            if let t = try? String(contentsOfFile: root + "/resources/views/" + f, encoding: .utf8),
+               t.contains("@vite") || t.contains("mix(") || t.contains("@inertia") { return true }
+        }
+        return false
+    }
+
     public static func files(_ root: String, env: EnvCheck.Report) -> [Check] {
         let fm = FileManager.default
         func has(_ p: String) -> Bool { fm.fileExists(atPath: root + "/" + p) }
@@ -101,7 +116,8 @@ public enum ProjectHealth {
                              detail: d.isEmpty ? "The same apart from ports and addresses" : "Different: " + d.prefix(4).joined(separator: ", ") + (d.count > 4 ? "…" : ""), ok: true))
         }
 
-        if has("package.json") {
+        // A Laravel API keeps the stock package.json even when no page loads its assets: only count it when a view does.
+        if has("package.json"), !has("artisan") || usesAssets(root) {
             let tool = has("pnpm-lock.yaml") ? "pnpm" : has("yarn.lock") ? "yarn" : has("bun.lockb") || has("bun.lock") ? "bun" : "npm"
             let ok = has("node_modules")
             out.append(Check(id: "node", title: "JavaScript packages", detail: ok ? "Installed" : "node_modules is missing", ok: ok, fix: ok ? nil : .command("\(tool) install")))

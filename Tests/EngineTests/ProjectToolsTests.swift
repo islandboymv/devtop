@@ -97,4 +97,39 @@ final class ProjectToolsTests: XCTestCase {
         }
         XCTAssertEqual(StackFile.load().count, 20)
     }
+
+    func testAScriptThatPinsItsPortIsRunAsItIs() {
+        XCTAssertEqual(StackSuggest.pinned("next dev -p 4300"), 4300)
+        XCTAssertEqual(StackSuggest.pinned("vite --port=4301"), 4301)
+        XCTAssertEqual(StackSuggest.pinned("PORT=4302 node server.js"), 4302)
+        XCTAssertNil(StackSuggest.pinned("next dev"))
+        let root = bakery()
+        write(root + "/web/package.json", #"{"scripts":{"dev":"next dev -p 4300"}}"#)
+        let reg = "| Port | Project | Service |\n|---|---|---|\n| 4300 | bakery | web frontend |\n"
+        let web = StackSuggest.parts(root: root, registry: PortRegistry(markdown: reg, home: "/Users/x")).first { $0.name == "web" }
+        XCTAssertEqual(web?.command, "npm run dev")
+        XCTAssertEqual(web?.port, 4300)
+    }
+
+    func testALaravelAPIWithoutAssetsIsntAskedForNodeModules() {
+        let root = bakery()
+        write(root + "/api/package.json", #"{"devDependencies":{"vite":"^6"}}"#)
+        XCTAssertFalse(ProjectHealth.usesAssets(root + "/api"))
+        write(root + "/api/resources/views/app.blade.php", "<head>@vite(['resources/js/app.js'])</head>")
+        XCTAssertTrue(ProjectHealth.usesAssets(root + "/api"))
+    }
+
+    func testAPartRunningUnderAnOldNameIsListedAndCanBeStopped() throws {
+        let root = bakery()
+        _ = try DevtopTools.addProject(["path": root, "parts": [["name": "web", "folder": "web", "command": "next dev -p 4300", "port": 4300]]], env())
+        var e = env()
+        let gone = StackRunner.Started(root: root, part: "worker", pid: 1, start: 1, log: "")
+        e.running = { [gone] }
+        XCTAssertTrue(DevtopTools.listProjects(e).contains("worker running, but no longer one of its parts"))
+        let asked = Box()
+        e.ask = { asked.urls.append($0); return true }
+        e.wait = 0.2
+        _ = try DevtopTools.control("stop", ["project": "bakery", "part": "worker"], e)
+        XCTAssertEqual(asked.urls.first?.query, "root=\(root)&part=worker")
+    }
 }

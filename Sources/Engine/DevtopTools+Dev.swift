@@ -157,6 +157,13 @@ extension DevtopTools {
             if filter == nil { TestFile.save(keep) }
             out.append(describe(keep, label: label, root: root, ran: r, tail: tail.lines, filtered: filter))
         }
+        // Apps of the project that have nothing to run, so a short answer isn't read as all of it.
+        if a.string("part") == nil, let st = env.stacks().first(where: { $0.root == root }) {
+            let tested = Set(all.map(\.folder))
+            for f in Set(st.parts.map(\.folder)).subtracting(tested).sorted() where !f.isEmpty || !tested.contains("") {
+                out.append("\(name(root, f)): no tests set up (no test script or test runner found).")
+            }
+        }
         return out.joined(separator: "\n\n")
     }
 
