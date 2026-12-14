@@ -7,17 +7,21 @@ extension DevtopTools {
         let folder: [String: any Sendable] = ["type": "string", "description": "The folder you are working in; Devtop picks the project (and the part) it belongs to."]
         let part: [String: any Sendable] = ["type": "string", "description": "One part of the project: its name in Devtop (web, api) or its folder (backend). Leave out for all of them."]
         let domain: [String: any Sendable] = ["type": "string", "description": "The local domain, such as shop.test or *.shop.test."]
+        let routes: [String: any Sendable] = ["type": "array", "description": "Paths sent somewhere else, as a production Caddy or nginx setup does: [{path: \"/efaas/logout/*\", port: 3025}] (or url instead of port). A path covers itself and everything under it; the longest match wins; the rest goes to the domain's port.",
+                                              "items": ["type": "object", "properties": ["path": ["type": "string"], "port": ["type": "integer"], "url": ["type": "string"]] as [String: any Sendable],
+                                                        "required": ["path"]] as [String: any Sendable]]
         return [
-            MCPTool("add_domain", "Give a local port a domain such as shop.test, served by Devtop with HTTPS (or HTTP only). Name a project, and its part, to show it on that project's card; the part's port is used when no port or url is given. Several at once: `domains`, a list of {domain, port or url, part, http_only} (project and folder apply to all). Says whether each port answers, and which env settings (names only) still point at that port, in this part and the project's other parts.",
+            MCPTool("add_domain", "Give a local port a domain such as shop.test, served by Devtop with HTTPS (or HTTP only). Name a project, and its part, to show it on that project's card; the part's port is used when no port or url is given. `routes` sends paths elsewhere, such as [{path: \"/efaas/logout/*\", port: 3025}]. Several at once: `domains`, a list of {domain, port or url, part, http_only, routes} (project and folder apply to all). Says whether each port answers, and which env settings (names only) still point at that port, in this part and the project's other parts.",
                     changes: true, properties: ["domain": domain,
                                                 "domains": ["type": "array", "description": "Several domains in one call, instead of `domain`.",
                                                             "items": ["type": "object", "properties": ["domain": domain,
                                                                                                        "port": ["type": "integer"], "url": ["type": "string"],
-                                                                                                       "part": ["type": "string"], "http_only": ["type": "boolean"]],
+                                                                                                       "part": ["type": "string"], "http_only": ["type": "boolean"], "routes": routes],
                                                                       "required": ["domain"]]],
                                                 "port": ["type": "integer", "description": "The port on this Mac it sends to."],
                                                 "url": ["type": "string", "description": "Instead of a port: where it sends to, such as http://127.0.0.1:8000."],
                                                 "http_only": ["type": "boolean", "description": "Serve it over plain HTTP. HTTPS from Devtop's own certificate authority is the default."],
+                                                "routes": routes,
                                                 "project": project, "folder": folder,
                                                 "part": ["type": "string", "description": "The part of the project the domain is for, such as web or api."]]) { a in
                 try addDomains(a, env)
@@ -29,6 +33,14 @@ extension DevtopTools {
             MCPTool("test_domain", "Check a local domain end to end: whether the name resolves, its certificate, whether the app behind it answers, and Devtop's proxy, with a fix for whatever fails.",
                     properties: ["domain": domain], required: ["domain"]) { a in
                 try testDomain(a, env)
+            },
+            MCPTool("switch_to_domain", "Move a project's settings from localhost:<port> to its local domain: every env setting in the project's parts (.env, .env.local, .env.development, .env.development.local) whose value holds localhost:<port> or 127.0.0.1:<port> becomes https://<domain>, keeping the path and query. Settings pointing at other ports are left alone. Without apply it only lists them (names and files, never values); with apply: true it changes them, keeping a copy of each file in Devtop's folder. Also names the sign-in redirect URIs (REDIRECT, CALLBACK, LOGOUT, ORIGIN settings) to register with the sign-in provider in their new shape. Give the domain, and the part (or port) it serves; either is found from Devtop's domains when left out. Restart the parts afterwards.",
+                    changes: true, properties: ["project": project, "folder": folder,
+                                                "part": ["type": "string", "description": "The part the domain serves; its port is the one moved."],
+                                                "domain": domain,
+                                                "port": ["type": "integer", "description": "The port being replaced, instead of a part."],
+                                                "apply": ["type": "boolean", "description": "Change the settings. Leave out to see what would change."]]) { a in
+                try switchToDomain(a, env)
             },
             MCPTool("connect_mail", "Send a project's email to Devtop's mail catcher (SMTP 127.0.0.1:8135), so sign-up and password-reset mail can be read with read_mail and nothing reaches real inboxes. Laravel gets MAIL_MAILER=smtp and MAIL_* in .env. Other apps keep the names they use (MAIL_*, SMTP_*, EMAIL_*, a MAILER_DSN-style URL), changed in the env file that wins (.env.development.local, .env.local, .env.development, .env); with none set, the names come from the code. When it can't tell, nothing is written and it says what it found: then give `keys` and `file`. A transport setting that isn't SMTP (MAIL_TRANSPORT=graph, EMAIL_BACKEND…) is reported, and changed only with switch_transport. Devtop keeps a copy of each file. Restart the part afterwards.",
                     changes: true, properties: ["project": project, "folder": folder, "part": part,
@@ -102,9 +114,36 @@ extension DevtopTools {
             throw ToolFailure("Give the port it sends to, or a url.")
         }
         // Linked to a project, the app keeps the Host header, as the project's card does.
-        let r = DomainRoute(domain: name, target: target, tls: a.bool("http_only") ? .none : .local, preserveHost: root != nil, project: root, part: partName)
+        let r = DomainRoute(domain: name, target: target, paths: try pathRoutes(a["routes"]), tls: a.bool("http_only") ? .none : .local,
+                            preserveHost: root != nil, project: root, part: partName)
         if let problem = r.problems().first { throw ToolFailure(problem) }
         return r
+    }
+
+    /// `routes` as path routes: [{path: "/efaas/logout/*", port: 3025}]. A Caddy-style trailing `*` (or `/`) is dropped,
+    /// since a prefix already covers itself and everything under it.
+    static func pathRoutes(_ raw: Any?) throws -> [PathRoute] {
+        guard let raw, !(raw is NSNull) else { return [] }
+        guard let list = raw as? [Any] else { throw ToolFailure("Give routes as a list such as [{\"path\": \"/api/*\", \"port\": 8100}].") }
+        var out: [PathRoute] = []
+        for item in list {
+            guard let d = item as? [String: Any], var path = d.string("path")?.trimmingCharacters(in: .whitespaces) else {
+                throw ToolFailure("Each route needs a path, such as {\"path\": \"/api/*\", \"port\": 8100}.")
+            }
+            let given = path
+            while path.hasSuffix("*") { path.removeLast() }
+            while path.count > 1, path.hasSuffix("/") { path.removeLast() }
+            guard path.hasPrefix("/"), !path.contains("*") else { throw ToolFailure("\(given) isn't a path prefix: start it with / and use * only at the end, such as /api/*.") }
+            let target: String
+            if let u = d.string("url") { target = u.trimmingCharacters(in: .whitespaces) }
+            else if let n = d.int("port") {
+                guard let port = UInt16(exactly: n), port > 0 else { throw ToolFailure("\(n) isn't a port number.") }
+                target = "http://127.0.0.1:\(port)"
+            } else { throw ToolFailure("Give \(given) a port or a url.") }
+            if out.contains(where: { $0.prefix == path }) { throw ToolFailure("\(given) is given twice.") }
+            out.append(PathRoute(prefix: path, target: target))
+        }
+        return out
     }
 
     static func addDomain(_ a: [String: Any], _ env: Env, client: DaemonClient = DaemonClient()) throws -> String {
@@ -148,7 +187,15 @@ extension DevtopTools {
         let url = made.url(settings, forwarded: forwarded)
         var out = "Added \(url) → \(made.target)"
         if let p = made.project { out += " for \((p as NSString).lastPathComponent)\(made.part.map { " · \($0)" } ?? "")" }
+        if !made.paths.isEmpty {
+            out += ", with " + made.paths.sorted { $0.prefix < $1.prefix }.map { "\($0.prefix)\($0.prefix == "/" ? "" : "/*") → \($0.target)" }.joined(separator: ", ")
+        }
         out += "."
+        for p in made.paths {
+            guard let u = URLComponents(string: p.target), let h = u.host, DomainName.isLoopback(h) else { continue }
+            let port = UInt16(u.port ?? (u.scheme == "https" ? 443 : 80))
+            if port != made.localPort, !SystemLookup.connects(host: "127.0.0.1", port: port, timeout: 0.3) { out += " Nothing answers on port \(port) (\(p.prefix)) yet." }
+        }
         if let port = made.localPort {
             out += SystemLookup.connects(host: "127.0.0.1", port: port, timeout: 0.3)
                 ? " Port \(port) answers."
@@ -156,7 +203,7 @@ extension DevtopTools {
             if let root = made.project, let st = env.stacks().first(where: { $0.root == root }),
                let refs = portReferences(st, port: port, part: made.part, url: url) { out += " " + refs }
         }
-        if made.secure, made.project != nil { out += " Browsers trust it; a part whose own server code calls https://\(made.domain) (an SSO issuer, a webhook) needs update_project trust_devtop_ca for Node." }
+        if made.secure, made.project != nil { out += " Browsers trust it; a part whose own server code calls https://\(made.domain) (an SSO issuer, a webhook) needs update_project trust_devtop_ca (Node, PHP and Python)." }
         if made.secure, LocalDomainsInstaller.trusted() == false { out += " The browser won't trust its HTTPS until the developer trusts Devtop's certificate authority in Devtop › Domains." }
         return out
     }
@@ -188,8 +235,147 @@ extension DevtopTools {
         var out = "Settings that still point at port \(port) on this Mac (names only):"
         if !mine.isEmpty { out += " " + mine.joined(separator: "; ") + "." }
         if !others.isEmpty { out += " In \(st.name)'s other parts: " + others.joined(separator: "; ") + "." }
-        out += " The app still works on its port; a real switch to \(url) would mean changing those, and the redirect URIs registered with any sign-in provider. Devtop didn't change them."
+        out += " The app still works on its port; a real switch to \(url) would mean changing those, and the redirect URIs registered with any sign-in provider. Devtop didn't change them; switch_to_domain lists the changes, and makes them with apply: true."
         return out
+    }
+
+    // MARK: - Switching to a domain
+
+    /// One env setting switch_to_domain would change: where it is and its new value (never shown).
+    struct DomainSwitch { var folder: String; var file: String; var key: String; var value: String }
+
+    /// The env files an app reads, the ones that win first.
+    static let envFiles = [".env.development.local", ".env.local", ".env.development", ".env"]
+
+    /// Every setting in the project's parts whose value holds this port on this Mac, with the value it would get: each
+    /// http(s):// or ws(s):// address on the port becomes the domain's, keeping its path and query. Settings that hold
+    /// the port without a scheme in front (HOST=localhost:8000) can't be switched safely and are returned apart.
+    static func domainSwitches(_ st: Stack, port: UInt16, base: String) -> (changes: [DomainSwitch], skipped: [DomainSwitch]) {
+        let loop = #"(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]):\#(port)(?![0-9])"#
+        guard let any = try? NSRegularExpression(pattern: "(?i)" + loop),
+              let url = try? NSRegularExpression(pattern: #"(?i)\b(https?|wss?)://"# + loop) else { return ([], []) }
+        let secure = base.hasPrefix("https://")
+        let host = String(base.drop { $0 != "/" }.dropFirst(2))
+        var changes: [DomainSwitch] = [], skipped: [DomainSwitch] = []
+        let folders = Array(Set(ProjectPart.read(st.root).map(\.folder) + st.parts.map(\.folder))).sorted()
+        for f in folders {
+            let d = dir(st, f)
+            for name in envFiles {
+                guard let text = try? String(contentsOfFile: d + "/" + name, encoding: .utf8) else { continue }
+                let values = EnvSecrets.values(text)
+                for k in EnvSecrets.keys(text) {
+                    let v = values[k] ?? ""
+                    guard any.firstMatch(in: v, range: NSRange(v.startIndex..., in: v)) != nil else { continue }
+                    let m = NSMutableString(string: v)
+                    for r in url.matches(in: v, range: NSRange(v.startIndex..., in: v)).reversed() {
+                        let scheme = (v as NSString).substring(with: r.range(at: 1)).lowercased()
+                        let ws = scheme.hasPrefix("ws")
+                        m.replaceCharacters(in: r.range, with: (ws ? (secure ? "wss" : "ws") : (secure ? "https" : "http")) + "://" + host)
+                    }
+                    let nv = m as String
+                    let item = DomainSwitch(folder: f, file: name, key: k, value: nv)
+                    if any.firstMatch(in: nv, range: NSRange(nv.startIndex..., in: nv)) != nil || EnvSecrets.unwritable(nv) != nil { skipped.append(item) }
+                    else { changes.append(item) }
+                }
+            }
+        }
+        return (changes, skipped)
+    }
+
+    /// Setting names that hold a sign-in provider's redirect or origin URIs.
+    static func isRedirectKey(_ k: String) -> Bool {
+        let u = k.uppercased()
+        return ["REDIRECT", "CALLBACK", "LOGOUT", "ORIGIN"].contains(where: u.contains)
+    }
+
+    static func switchToDomain(_ a: [String: Any], _ env: Env, client: DaemonClient = DaemonClient(), forwarded: Bool? = nil) throws -> String {
+        let st = try stack(a, env)
+        let routes = env.routes()
+        var port: UInt16?
+        if let n = a.int("port") {
+            guard let p = UInt16(exactly: n), p > 0 else { throw ToolFailure("\(n) isn't a port number.") }
+            port = p
+        }
+        if let p = a.string("part") {
+            guard let sp = st.parts.first(where: { $0.name.lowercased() == p.lowercased() }) ?? st.parts.first(where: { $0.folder == p }) else {
+                throw ToolFailure("\(st.name) has no part called \(p). Parts: \(st.parts.map(\.name).joined(separator: ", "))")
+            }
+            if port == nil {
+                guard let pp = sp.port else { throw ToolFailure("\(st.name) · \(sp.name) has no port. Give the port.") }
+                port = pp
+            }
+        }
+        var domain = a.string("domain").map(domainName)
+        if port == nil, let d = domain { port = routes.first { $0.domain == d }?.localPort }
+        if domain == nil, let port {
+            let mine = routes.filter { !$0.isWildcard && $0.localPort == port }
+            domain = (mine.first { $0.project == st.root } ?? mine.first)?.domain
+        }
+        guard let port else { throw ToolFailure("Say which port moves: give the part (or the port) the domain serves.") }
+        guard let domain else { throw ToolFailure("Port \(port) has no local domain in Devtop. Give the domain, or add one with add_domain first.") }
+        guard DomainName.valid(domain) else { throw ToolFailure("\(domain) isn't a domain an app can use as its address (a wildcard can't be).") }
+        let route = routes.first { $0.domain == domain }
+        let secure = route?.secure ?? true
+        var base = (secure ? "https://" : "http://") + domain
+        let fwd = forwarded ?? ((try? LocalDomainsHelper.status()).map { $0.aliased && $0.forwarding } ?? true)
+        if !fwd { let s = (try? client.status())?.settings ?? .load(); base += ":\(secure ? s.httpsPort : s.httpPort)" }
+
+        let found = domainSwitches(st, port: port, base: base)
+        let apply = a.bool("apply")
+        var out = ["\(st.name): settings on port \(port) → \(base)\(apply ? "" : " (a dry run: nothing changed; call again with apply: true to change them)")."]
+        if route == nil { out.append("Devtop has no domain called \(domain) yet: add it with add_domain (port \(port)) for the new address to answer.") }
+        else if let lp = route?.localPort, lp != port { out.append("Note: \(domain) sends to port \(lp), not \(port).") }
+        func grouped(_ items: [DomainSwitch]) -> [String] {
+            var order: [String] = [], byFolder: [String: [String]] = [:]
+            for f in Array(Set(items.map(\.folder))).sorted() {
+                for file in envFiles {
+                    let keys = items.filter { $0.folder == f && $0.file == file }.map(\.key)
+                    if keys.isEmpty { continue }
+                    if byFolder[f] == nil { order.append(f) }
+                    byFolder[f, default: []].append("\(keys.joined(separator: ", ")) (\(file))")
+                }
+            }
+            return order.map { "  \($0.isEmpty ? "the project's root" : $0): " + byFolder[$0]!.joined(separator: "; ") }
+        }
+        if found.changes.isEmpty {
+            out.append("No env setting in \(st.name)'s parts holds an http:// address on port \(port). Nothing \(apply ? "was" : "would be") changed.")
+        } else if !apply {
+            out.append("Would change:")
+            out += grouped(found.changes)
+        } else {
+            var done: [DomainSwitch] = [], failed: [String] = []
+            let byFile = Dictionary(grouping: found.changes) { $0.folder + "\u{0}" + $0.file }
+            for (_, items) in byFile.sorted(by: { $0.key < $1.key }) {
+                let f = items[0].folder, file = items[0].file
+                do {
+                    try EnvSecrets.writeLines(dir(st, f), items.map { EnvSecrets.line($0.key, $0.value) }, root: st.root, file: file)
+                    done += items
+                } catch { failed.append("\(f.isEmpty ? "" : f + "/")\(file): \(error.localizedDescription)") }
+            }
+            if !done.isEmpty { out.append("Changed:"); out += grouped(done) }
+            if !failed.isEmpty { out.append("Not changed: " + failed.joined(separator: "; ")) }
+            if !done.isEmpty { out.append("Devtop kept a copy of each file it changed. Restart the parts (restart_project) to pick it up.") }
+        }
+        if !found.skipped.isEmpty {
+            out.append("Left alone (they hold the port without http:// in front, so they may not be web addresses; change them yourself if they are):")
+            out += grouped(found.skipped)
+        }
+        // The addresses a sign-in provider has registered: they have to be added there in the new shape.
+        let redirects = found.changes.filter { isRedirectKey($0.key) }
+        if !redirects.isEmpty {
+            out.append("Redirect URIs to register with the sign-in provider (OIDC/OAuth), in their new shape; keep the old ones until the switch is done:")
+            let shape = try? NSRegularExpression(pattern: #"(?i)\b(?:https?|wss?)://"# + NSRegularExpression.escapedPattern(for: String(base.drop { $0 != "/" }.dropFirst(2))) + #"(/[^\s,;?#"']*)?"#)
+            for r in redirects {
+                let v = r.value
+                let urls = shape?.matches(in: v, range: NSRange(v.startIndex..., in: v)).map { m -> String in
+                    let path = m.range(at: 1).location == NSNotFound ? "" : (v as NSString).substring(with: m.range(at: 1))
+                    return base + (path.isEmpty ? "" : path)
+                } ?? []
+                out.append("  \(r.key) (\(r.folder.isEmpty ? "" : r.folder + "/")\(r.file)): " + (urls.isEmpty ? base : Array(NSOrderedSet(array: urls)).map { "\($0)" }.joined(separator: ", ")))
+            }
+        }
+        out.append("(Names and files only; values aren't shown. Settings for other ports aren't touched.)")
+        return out.joined(separator: "\n")
     }
 
     static func removeDomain(_ a: [String: Any], client: DaemonClient = DaemonClient()) throws -> String {

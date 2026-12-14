@@ -14,7 +14,7 @@ extension DevtopTools {
         let envSpec: [String: any Sendable] = ["type": "object", "additionalProperties": ["type": ["string", "null"]] as [String: any Sendable],
                                                "description": "Environment variables for this part only, such as {\"LOGTO_ENDPOINT\": \"http://localhost:3001\"}. They are added to the ones it has; null removes one. They override the project's .env for this part."]
         let trustCA: [String: any Sendable] = ["type": "boolean",
-                                               "description": "Let this part's Node code trust Devtop's local HTTPS certificates when it calls a local domain itself (server side), by setting NODE_EXTRA_CA_CERTS to Devtop's certificate authority. false takes it off."]
+                                               "description": "Let this part's own server code trust Devtop's local HTTPS when it calls a local domain itself (an SSO issuer, a webhook), through its environment only: Node gets NODE_EXTRA_CA_CERTS; PHP gets PHP_INI_SCAN_DIR (and Herd's own variable) adding a Devtop .ini that points curl.cainfo and openssl.cafile at a bundle of the system's roots and Devtop's certificate authority; Python gets SSL_CERT_FILE and REQUESTS_CA_BUNDLE naming that bundle. php.ini and the project's files aren't changed. false takes it all off."]
         let partSpec: [String: any Sendable] = [
             "type": "object",
             "properties": [
@@ -143,7 +143,7 @@ extension DevtopTools {
             if let port = a.int("port") { p = try port == 0 ? { var q = p; q.port = nil; return q }() : p.withPort(try validPort(port)) }
             if let f = a["part_folder"] as? String { p.folder = try relative(f, root: st.root) }
             if let h = a["health"] as? String { p.health = h.isEmpty ? nil : (h.hasPrefix("/") ? h : "/" + h) }
-            try lists(a, into: &p)
+            try lists(a, into: &p, root: st.root)
             st.parts[i] = p
             what = "Changed \(st.name) · \(p.name)."
         } else {
@@ -205,12 +205,12 @@ extension DevtopTools {
         var p = StackPart(name: name, folder: try relative((d["folder"] as? String) ?? "", root: root), command: command,
                           port: try d.int("port").flatMap { $0 == 0 ? nil : try validPort($0) })
         if let h = d.string("health") { p.health = h.hasPrefix("/") ? h : "/" + h }
-        try lists(d, into: &p)
+        try lists(d, into: &p, root: root)
         return p
     }
 
     /// extra_ports, after and wait_for_port, when given: each replaces what the part had; an empty list clears it.
-    static func lists(_ d: [String: Any], into p: inout StackPart) throws {
+    static func lists(_ d: [String: Any], into p: inout StackPart, root: String? = nil) throws {
         func ints(_ key: String) throws -> [UInt16]? {
             guard let raw = d[key], !(raw is NSNull) else { return nil }
             guard let list = raw as? [Any] else { throw ToolFailure("Give \(key) as a list of port numbers, such as [3002].") }
@@ -235,7 +235,14 @@ extension DevtopTools {
         }
         if let raw = d["trust_devtop_ca"], !(raw is NSNull) {
             var env = p.env ?? [:]
-            env["NODE_EXTRA_CA_CERTS"] = d.bool("trust_devtop_ca") ? LocalDomainsConfig.caCertificate : nil
+            DevtopTrust.remove(from: &env)
+            if d.bool("trust_devtop_ca") {
+                let runtimes = DevtopTrust.runtimes(command: p.command, folder: root.map { p.folder.isEmpty ? $0 : $0 + "/" + p.folder })
+                if runtimes.contains(where: { $0 != .node }) {
+                    do { try DevtopTrust.refresh() } catch { throw ToolFailure("Couldn't write Devtop's certificate bundle: \(error.localizedDescription)") }
+                }
+                env.merge(DevtopTrust.environment(runtimes)) { $1 }
+            }
             p.env = env.isEmpty ? nil : env
         }
         if let raw = d["after"], !(raw is NSNull) {
@@ -291,22 +298,31 @@ extension DevtopTools {
     /// Its own environment, names only (values can be secrets), and whether it trusts Devtop's certificates.
     static func envNote(_ p: StackPart) -> String {
         guard let env = p.env, !env.isEmpty else { return "" }
-        let trusts = env["NODE_EXTRA_CA_CERTS"] == LocalDomainsConfig.caCertificate
-        let names = env.keys.filter { !(trusts && $0 == "NODE_EXTRA_CA_CERTS") }.sorted()
-        return (names.isEmpty ? "" : " · sets " + names.joined(separator: ", ")) + (trusts ? " · trusts Devtop's HTTPS" : "")
+        let trusts = DevtopTrust.trusted(env)
+        let names = env.filter { !DevtopTrust.isOurs($0.key, $0.value) }.keys.sorted()
+        let how = trusts.map { $0 == .php ? "PHP" : $0 == .node ? "Node" : "Python" }.joined(separator: ", ")
+        return (names.isEmpty ? "" : " · sets " + names.joined(separator: ", ")) + (trusts.isEmpty ? "" : " · trusts Devtop's HTTPS (\(how))")
     }
 
-    /// What trust_devtop_ca can't do for a part that doesn't run on Node.
+    /// What trust_devtop_ca set for a part, per runtime, and what it can't do.
     static func caNote(_ p: StackPart) -> String? {
-        guard p.env?["NODE_EXTRA_CA_CERTS"] == LocalDomainsConfig.caCertificate else { return nil }
+        let trusts = DevtopTrust.trusted(p.env)
+        guard !trusts.isEmpty else { return nil }
+        var lines = ["\(p.name) trusts Devtop's local HTTPS through its environment (php.ini and the project's files aren't changed):"]
+        if trusts.contains(.node) { lines.append("  Node: NODE_EXTRA_CA_CERTS names Devtop's certificate authority, \(LocalDomainsConfig.caCertificate).") }
+        if trusts.contains(.php) {
+            lines.append("  PHP: PHP_INI_SCAN_DIR adds \(DevtopTrust.phpFolder) after PHP's own scan folder; its .ini points curl.cainfo and openssl.cafile at \(DevtopTrust.bundle) (the system's roots and Devtop's authority). "
+                         + "Herd's PHP ignores PHP_INI_SCAN_DIR, so when the part starts it also gets HERD_PHP_<version>_INI_SCAN_DIR: Herd's own folder, then Devtop's. An HTTP client given its own CA file (Guzzle's verify option) still uses that one.")
+        }
+        if trusts.contains(.python) { lines.append("  Python: SSL_CERT_FILE and REQUESTS_CA_BUNDLE name \(DevtopTrust.bundle).") }
         let c = p.command.lowercased()
-        if c.contains("php") || c.contains("artisan") || c.contains("composer") {
-            return "\(p.name) runs PHP, which doesn't read NODE_EXTRA_CA_CERTS: point openssl.cafile and curl.cainfo in php.ini at \(LocalDomainsConfig.caCertificate) (or the HTTP client's verify option) for it to trust local domains."
+        if !trusts.contains(.php), !trusts.contains(.python), ["rails", "bundle ", "ruby", "go run", "cargo", "dotnet", "java", "gradle", "mvn"].contains(where: c.contains) {
+            lines.append("  \(p.name) doesn't look like Node, PHP or Python, so these won't help it: give its HTTP client \(DevtopTrust.bundle) (the system's roots and Devtop's authority).")
         }
-        if ["python", "manage.py", "uvicorn", "flask", "gunicorn", "rails", "bundle ", "go run"].contains(where: c.contains) {
-            return "\(p.name) doesn't look like Node, so NODE_EXTRA_CA_CERTS won't help it: give its HTTP client Devtop's certificate authority, \(LocalDomainsConfig.caCertificate)."
+        if !FileManager.default.fileExists(atPath: LocalDomainsConfig.caCertificate) {
+            lines.append("  Devtop's local domains aren't set up yet, so there's no certificate authority to trust until the developer sets them up in Devtop › Domains; the bundle picks it up then.")
         }
-        return nil
+        return lines.joined(separator: "\n")
     }
 
     static func describe(_ st: Stack) -> String {

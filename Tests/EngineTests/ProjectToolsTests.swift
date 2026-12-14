@@ -3,13 +3,19 @@ import XCTest
 
 /// add_project, update_project and remove_project, on made-up projects in a temporary folder.
 final class ProjectToolsTests: XCTestCase {
-    var dir = "", old = ""
+    var dir = "", old = "", support = "", herd = ""
     override func setUp() {
         dir = NSTemporaryDirectory() + "projtools-\(UUID().uuidString)"
         try? FileManager.default.createDirectory(atPath: dir + "/data", withIntermediateDirectories: true)
         old = StackFile.path; StackFile.path = dir + "/data/stacks.json"
+        // Devtop's certificate bundle and PHP folder go to the temporary folder, and Herd's config is a made-up one.
+        support = Paths.support; Paths.support = dir + "/support"
+        herd = DevtopTrust.herdConfig; DevtopTrust.herdConfig = dir + "/herd/config/php"
     }
-    override func tearDown() { StackFile.path = old; try? FileManager.default.removeItem(atPath: dir) }
+    override func tearDown() {
+        StackFile.path = old; Paths.support = support; DevtopTrust.herdConfig = herd; DevtopTrust.caCertificate = nil
+        try? FileManager.default.removeItem(atPath: dir)
+    }
 
     func write(_ path: String, _ text: String) {
         try? FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
@@ -173,6 +179,60 @@ final class ProjectToolsTests: XCTestCase {
         let api = try XCTUnwrap(StackFile.load().first?.parts.first { $0.folder == "api" && $0.port != nil }?.name)
         reply = try DevtopTools.updateProject(["project": "bakery", "part": api, "trust_devtop_ca": true], env())
         XCTAssertTrue(reply.contains("openssl.cafile"), reply)
+    }
+
+    func testAPHPPartTrustsDevtopThroughItsEnvironmentOnly() throws {
+        let root = bakery()
+        let ca = dir + "/ca.pem"
+        write(ca, "-----BEGIN CERTIFICATE-----\nMADEUP\n-----END CERTIFICATE-----\n")
+        DevtopTrust.caCertificate = ca
+        try FileManager.default.createDirectory(atPath: DevtopTrust.herdConfig + "/84", withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(atPath: DevtopTrust.herdConfig + "/82", withIntermediateDirectories: true)
+        _ = try DevtopTools.addProject(["path": root], env())
+        let api = try XCTUnwrap(StackFile.load().first?.parts.first { $0.folder == "api" && $0.port != nil }?.name)
+        let reply = try DevtopTools.updateProject(["project": "bakery", "part": api, "env": ["APP_DEBUG": "true"], "trust_devtop_ca": true], env())
+        var part = try XCTUnwrap(StackFile.load().first?.parts.first { $0.name == api })
+        XCTAssertEqual(part.env?["PHP_INI_SCAN_DIR"], ":" + DevtopTrust.phpFolder)
+        XCTAssertEqual(part.env?["NODE_EXTRA_CA_CERTS"], ca)
+        XCTAssertNil(part.env?["SSL_CERT_FILE"], "not a Python part")
+        XCTAssertTrue(reply.contains("PHP: PHP_INI_SCAN_DIR") && reply.contains("HERD_PHP_<version>_INI_SCAN_DIR") && reply.contains("Node: NODE_EXTRA_CA_CERTS"), reply)
+        XCTAssertTrue(reply.contains("sets APP_DEBUG") && reply.contains("trusts Devtop's HTTPS (Node, PHP)"), reply)
+        // The bundle holds the system's roots and Devtop's authority; the .ini points PHP at it.
+        let bundle = try String(contentsOfFile: DevtopTrust.bundle, encoding: .utf8)
+        XCTAssertTrue(bundle.hasSuffix("MADEUP\n-----END CERTIFICATE-----\n"))
+        XCTAssertGreaterThan(bundle.components(separatedBy: "BEGIN CERTIFICATE").count, 10, "the system's roots come first")
+        let ini = try String(contentsOfFile: DevtopTrust.phpFolder + "/zz-devtop-ca.ini", encoding: .utf8)
+        XCTAssertTrue(ini.contains("curl.cainfo=\"\(DevtopTrust.bundle)\"") && ini.contains("openssl.cafile=\"\(DevtopTrust.bundle)\""), ini)
+        // At start: a scan folder the developer has stays first; each Herd version keeps its own folder before Devtop's.
+        var started = StackRunner.environment(for: part, base: ["PHP_INI_SCAN_DIR": "/opt/php/conf.d"])
+        XCTAssertEqual(started["PHP_INI_SCAN_DIR"], "/opt/php/conf.d:" + DevtopTrust.phpFolder)
+        XCTAssertEqual(started["HERD_PHP_84_INI_SCAN_DIR"], DevtopTrust.herdConfig + "/84/:" + DevtopTrust.phpFolder)
+        XCTAssertEqual(started["HERD_PHP_82_INI_SCAN_DIR"], DevtopTrust.herdConfig + "/82/:" + DevtopTrust.phpFolder)
+        started = StackRunner.environment(for: part, base: [:])
+        XCTAssertEqual(started["PHP_INI_SCAN_DIR"], ":" + DevtopTrust.phpFolder)
+        // A new authority is picked up when the part starts.
+        write(ca, "-----BEGIN CERTIFICATE-----\nNEWONE\n-----END CERTIFICATE-----\n")
+        _ = StackRunner.environment(for: part, base: [:])
+        XCTAssertTrue(try String(contentsOfFile: DevtopTrust.bundle, encoding: .utf8).contains("NEWONE"))
+        // false takes all of it off and leaves the part's own settings.
+        _ = try DevtopTools.updateProject(["project": "bakery", "part": api, "trust_devtop_ca": false], env())
+        part = try XCTUnwrap(StackFile.load().first?.parts.first { $0.name == api })
+        XCTAssertEqual(part.env, ["APP_DEBUG": "true"])
+        XCTAssertNil(StackRunner.environment(for: part, base: [:])["HERD_PHP_84_INI_SCAN_DIR"])
+    }
+
+    func testAPythonPartGetsTheBundle() throws {
+        let root = bakery()
+        write(root + "/ml/requirements.txt", "requests\n")
+        _ = try DevtopTools.addProject(["path": root], env())
+        let reply = try DevtopTools.updateProject(["project": "bakery", "part": "ml", "command": "python3 serve.py", "part_folder": "ml", "port": 8350, "trust_devtop_ca": true], env())
+        let part = try XCTUnwrap(StackFile.load().first?.parts.first { $0.name == "ml" })
+        XCTAssertEqual(part.env?["SSL_CERT_FILE"], DevtopTrust.bundle)
+        XCTAssertEqual(part.env?["REQUESTS_CA_BUNDLE"], DevtopTrust.bundle)
+        XCTAssertNil(part.env?["PHP_INI_SCAN_DIR"])
+        XCTAssertTrue(reply.contains("Python: SSL_CERT_FILE and REQUESTS_CA_BUNDLE"), reply)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: DevtopTrust.bundle))
+        XCTAssertEqual(DevtopTrust.trusted(part.env), [.node, .python])
     }
 
     func testTheServerTellsASessionAboutTheProjectItIsIn() {
