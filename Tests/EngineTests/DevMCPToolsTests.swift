@@ -172,6 +172,7 @@ final class DevMCPToolsTests: XCTestCase {
         write("artisan", "<?php\n")
         write("vendor/autoload.php", "<?php\n")
         write("package.json", "{\"name\":\"orchard\"}")
+        write("resources/views/app.blade.php", "@vite('resources/js/app.js')")
         write(".env.example", "APP_KEY=\nKEY_A=\nKEY_B=\nDB_CONNECTION=pgsql\n")
         write(".env", "APP_KEY=\nKEY_A=1\nDB_CONNECTION=pgsql\nDB_PORT=5999\nDB_DATABASE=orchard_app\nDB_PASSWORD=supersecret\n")
         DevtopTools.dbServers = { _ in [DBServer(id: "t1", name: "PostgreSQL", type: "PostgreSQL", version: "16", port: 5999, running: true, managed: true)] }
