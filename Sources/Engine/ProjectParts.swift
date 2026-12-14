@@ -7,7 +7,42 @@ public struct ProjectPart: Sendable, Equatable, Identifiable {
     public let folder: String
     public let databases: [ProjectDB]
     public let mail: MailSetting?
+    /// The addresses its settings point at (API_URL=http://127.0.0.1:8010, NEXT_PUBLIC_API_URL=https://api.shop.test…),
+    /// so a front end can be linked to the back end it calls.
+    public var calls: [Call] = []
     public var id: String { folder }
+
+    public struct Call: Sendable, Equatable, Hashable {
+        /// The setting it came from, such as API_URL.
+        public let key: String
+        public let host: String
+        /// The port in the URL, or 80/443 from its scheme.
+        public let port: UInt16
+        public var local: Bool { ["localhost", "127.0.0.1", "::1", "[::1]", "0.0.0.0"].contains(host) }
+        public init(key: String, host: String, port: UInt16) { self.key = key; self.host = host; self.port = port }
+    }
+
+    /// The http(s) URLs in a part's settings that it calls. Comments, keys without a URL and addresses that point back
+    /// (FRONTEND_URL, APP_URL, redirects) are skipped.
+    public static func calls(_ text: String) -> [Call] {
+        var out: [Call] = []
+        for raw in text.split(whereSeparator: \.isNewline) {
+            let l = raw.trimmingCharacters(in: .whitespaces)
+            guard !l.hasPrefix("#"), let eq = l.firstIndex(of: "=") else { continue }
+            let key = l[..<eq].trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "export ", with: "")
+            let value = l[l.index(after: eq)...].trimmingCharacters(in: CharacterSet(charactersIn: " \"'"))
+            // Settings that point back at whoever calls this app aren't calls: a back end's FRONTEND_URL, APP_URL (its own
+            // address), redirect and callback addresses, allowed origins.
+            let upper = key.uppercased()
+            if upper == "APP_URL" || ["FRONTEND", "CLIENT", "REDIRECT", "CALLBACK", "ORIGIN", "CORS", "STATEFUL", "RETURN", "LOGOUT"].contains(where: upper.contains) { continue }
+            guard value.hasPrefix("http://") || value.hasPrefix("https://"), let c = URLComponents(string: value),
+                  let host = c.host?.lowercased(), !host.isEmpty else { continue }
+            let port = c.port.map { UInt16(clamping: $0) } ?? (c.scheme == "https" ? 443 : 80)
+            let call = Call(key: key, host: host, port: port)
+            if !out.contains(call) { out.append(call) }
+        }
+        return out
+    }
     public var name: String { folder.isEmpty ? "" : (folder as NSString).lastPathComponent }
 
     /// Folders with a manifest of their own, up to two levels down; the root alone when there are none.
@@ -20,8 +55,11 @@ public struct ProjectPart: Sendable, Equatable, Identifiable {
         if folders.isEmpty || (isApp(root) && !fm.fileExists(atPath: root + "/package.json")) || hasOwnApp(root) { folders.insert("", at: 0) }
         return folders.map { f in
             let dir = f.isEmpty ? root : root + "/" + f
-            let text = [".env", ".env.local"].compactMap { try? String(contentsOfFile: dir + "/" + $0, encoding: .utf8) }.joined(separator: "\n")
-            return ProjectPart(folder: f, databases: ProjectDB.parse(text, project: (root as NSString).lastPathComponent), mail: MailSetting.parse(text))
+            // The development files too, in the order Next.js and Vite apply them (a later one wins): front ends keep the API's address there.
+            let text = [".env", ".env.development", ".env.local", ".env.development.local"].compactMap { try? String(contentsOfFile: dir + "/" + $0, encoding: .utf8) }.joined(separator: "\n")
+            var part = ProjectPart(folder: f, databases: ProjectDB.parse(text, project: (root as NSString).lastPathComponent), mail: MailSetting.parse(text))
+            part.calls = calls(text)
+            return part
         }
     }
     /// The root runs an app itself, not only scripts that start its parts.

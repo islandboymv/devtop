@@ -24,6 +24,8 @@ struct FlowMap: View {
         /// Set for one part of a project with several: its folder, and the databases its own .env names.
         var folder: String? = nil
         var databases: [ProjectDB]? = nil
+        /// The addresses its settings point at, to link it to another app it calls.
+        var calls: [ProjectPart.Call] = []
         var project: String { (root as NSString).lastPathComponent }
         var id: String { root + "|" + (folder ?? "") }
     }
@@ -54,7 +56,9 @@ struct FlowMap: View {
                     }
                     .frame(width: sideColumn)
                     column("Apps", count: apps.count) {
-                        ForEach(shown) { a in appNode(a).anchorPreference(key: NodeAnchors.self, value: .bounds) { ["p:" + a.id: $0] } }
+                        ForEach(groups(shown), id: \.first!.id) { g in
+                            if g.count > 1 { projectGroup(g, all: shown) } else { appNode(g[0]).anchorPreference(key: NodeAnchors.self, value: .bounds) { ["p:" + g[0].id: $0] } }
+                        }
                         if apps.count > shown.count {
                             Button("\(apps.count - shown.count) more on the full map") { model.showMap() }.buttonStyle(.link).font(.caption)
                         }
@@ -209,6 +213,58 @@ struct FlowMap: View {
         .help(a.folder.map { a.root + "/" + $0 } ?? a.root)
     }
 
+    /// The parts of one project, boxed together under its name, each followed by the parts it calls.
+    private func projectGroup(_ g: [App], all: [App]) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: "folder").font(.caption)
+                Text(g[0].project).font(.caption.weight(.semibold))
+                Text("\(g.count) parts").font(.caption).foregroundStyle(.tertiary)
+            }
+            .foregroundStyle(.secondary).padding(.leading, 4)
+            ForEach(Array(g.enumerated()), id: \.element.id) { i, a in
+                appNode(a).anchorPreference(key: NodeAnchors.self, value: .bounds) { ["p:" + a.id: $0] }
+                ForEach(callees(a, all), id: \.0.id) { b, call in
+                    let next = i + 1 < g.count && g[i + 1].id == b.id
+                    HStack(spacing: 6) {
+                        Image(systemName: next ? "arrow.down" : "arrow.turn.down.right").font(.caption2.weight(.semibold))
+                        Text("calls \(b.name)").font(.caption)
+                        Text(call.key).font(.caption.monospaced()).foregroundStyle(.tertiary)
+                    }
+                    .foregroundStyle(.secondary).padding(.leading, 14)
+                    .help("\(a.name)'s \(call.key) points at \(call.host):\(call.port), where \(b.name) answers")
+                }
+            }
+        }
+        .padding(8)
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color(nsColor: Theme.border)))
+        .help("\(g[0].project): \(g.count) apps in one project")
+    }
+
+    /// Apps in the order shown, a project's parts kept together with the ones that call others first.
+    private func groups(_ apps: [App]) -> [[App]] {
+        var out: [[App]] = []
+        for a in apps {
+            if a.folder != nil, let i = out.firstIndex(where: { $0[0].root == a.root && $0[0].folder != nil }) { out[i].append(a) } else { out.append([a]) }
+        }
+        return out.map { g in
+            g.sorted { x, y in
+                let xy = !callees(x, g).filter { $0.0.id == y.id }.isEmpty, yx = !callees(y, g).filter { $0.0.id == x.id }.isEmpty
+                return xy != yx ? xy : x.name < y.name
+            }
+        }
+    }
+
+    /// The other apps this one's settings point at: a local address on one of their ports, or one of their domains.
+    private func callees(_ a: App, _ apps: [App]) -> [(App, ProjectPart.Call)] {
+        apps.compactMap { b in
+            guard b.id != a.id else { return nil }
+            let ports = Set(b.servers.map(\.port))
+            let names = Set(ports.flatMap { p in domains.on(p).map { $0.name.lowercased() } + (Module.domains.isOn ? model.localDomains.asLocalDomains.filter { $0.port == p }.map { $0.name.lowercased() } : []) })
+            return a.calls.first { c in c.local ? ports.contains(c.port) : names.contains(c.host) }.map { (b, $0) }
+        }
+    }
+
     private func serviceNode(_ s: Service, users: Int) -> some View {
         node(accent: Color(nsColor: Theme.memory), action: { model.show(.databases) }) {
             HStack(spacing: 8) {
@@ -256,7 +312,7 @@ struct FlowMap: View {
                 let procs = servers.map(\.proc).filter { seen.insert($0.pid).inserted }
                 return App(root: a.root, name: p.map { $0.folder.isEmpty ? a.name : $0.name } ?? a.name, servers: servers,
                            cpu: procs.reduce(0) { $0 + ($1.cpu ?? 0) }, memory: procs.reduce(0) { $0 + ($1.memory ?? 0) },
-                           working: a.working, folder: p?.folder ?? "", databases: p?.databases)
+                           working: a.working, folder: p?.folder ?? "", databases: p?.databases, calls: p?.calls ?? [])
             }
             .sorted { $0.name < $1.name }
         }

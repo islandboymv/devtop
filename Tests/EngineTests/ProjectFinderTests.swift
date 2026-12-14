@@ -18,3 +18,13 @@ final class ProjectFinderTests: XCTestCase {
         XCTAssertNil(ProjectFinder.hiddenPart(home + "/.config/x", below: home))
     }
 }
+
+final class PartCallsTests: XCTestCase {
+    func testAFrontEndCallsItsAPIButABackEndDoesntCallItsFrontEnd() {
+        let front = ProjectPart.calls("API_URL=http://127.0.0.1:8200\nNEXT_PUBLIC_API_URL=\"https://api.bakery.test/v1\"\nAPP_URL=http://localhost:4100\n# OLD_API=http://x:1\n")
+        XCTAssertEqual(front, [.init(key: "API_URL", host: "127.0.0.1", port: 8200), .init(key: "NEXT_PUBLIC_API_URL", host: "api.bakery.test", port: 443)])
+        XCTAssertTrue(front[0].local)
+        let back = ProjectPart.calls("APP_URL=http://localhost:8200\nFRONTEND_URL=http://localhost:4100\nSANCTUM_STATEFUL_DOMAINS=localhost:4100\nCORS_ALLOWED_ORIGINS=http://localhost:4100\nPAYMENTS_API_URL=https://pay.example.com\n")
+        XCTAssertEqual(back.map(\.key), ["PAYMENTS_API_URL"])
+    }
+}
