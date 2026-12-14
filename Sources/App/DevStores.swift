@@ -426,8 +426,13 @@ final class Watchers: @unchecked Sendable {
     private func startParts(_ stack: Stack, parts: [StackPart]?, procs: [Proc], tries: Int = 0, ordered: Bool = false) {
         if Demo.on { for p in parts ?? stack.parts { problems[stack.root + "|" + p.name] = "Demo mode: nothing is started." }; return }
         let chosen = parts ?? stack.parts
-        if !ordered, tries == 0, StartOrder.plan(chosen).count > 1 || chosen.contains(where: { !($0.waitFor ?? []).isEmpty }) {
-            startInOrder(stack, chosen, procs: procs); return
+        if !ordered, tries == 0 {
+            // Parts of other saved projects named in `after` start first (or are waited for when they are starting).
+            let order = StartOrder.plan(chosen, of: stack, stacks: stacks)
+            if order.steps.count > 1 || order.nodes.count > chosen.count || chosen.contains(where: { !($0.waitFor ?? []).isEmpty }) {
+                for u in order.unresolved { StackRunner.note(u.text + ".", root: u.node.root, part: u.node.part.name) }
+                startInOrder(stack, order, procs: procs); return
+            }
         }
         var later: [StackPart] = []
         for part in parts ?? stack.parts {
@@ -466,28 +471,30 @@ final class Watchers: @unchecked Sendable {
 
     /// Starts parts after the parts they name in `after` are ready (their port answers, or their health path), and
     /// after their `waitFor` ports answer: each waits up to a minute, then starts anyway with a note in its log.
-    private func startInOrder(_ stack: Stack, _ chosen: [StackPart], procs: [Proc]) {
-        let steps = StartOrder.plan(chosen)
+    private func startInOrder(_ stack: Stack, _ order: StartOrder.Ordered, procs: [Proc]) {
         Task { @MainActor in
-            for step in steps {
+            for step in order.steps {
                 let begun = Date()
-                for p in step.parts {
-                    let k = stack.root + "|" + p.name
+                for n in step {
+                    let k = n.key
+                    // A part of another project starts as part of that project (its folder, its log).
+                    let home = n.root == stack.root ? stack : (stacks.first { $0.root == n.root } ?? Stack(root: n.root, parts: [n.part]))
                     // A part that couldn't be started isn't waited for.
-                    let wanted = (step.waits[p.name] ?? []).compactMap { n in chosen.first { $0.name == n } }.filter { problems[stack.root + "|" + $0.name] == nil }
-                    let ports = p.waitFor ?? []
+                    let wanted = (order.waits[k] ?? []).filter { problems[$0.key] == nil }
+                    let ports = n.part.waitFor ?? []
                     var note: String?
                     if !wanted.isEmpty || !ports.isEmpty {
-                        waiting[k] = "Waiting for " + (wanted.map(\.name) + ports.map { ":\($0)" }).joined(separator: ", ") + "…"
+                        waiting[k] = "Waiting for " + (wanted.map { $0.root == n.root ? $0.part.name : $0.label } + ports.map { ":\($0)" }).joined(separator: ", ") + "…"
                         let left = max(0, StartOrder.timeout - Date().timeIntervalSince(begun))
-                        let ready = await Task.detached { StartOrder.wait(timeout: left) { wanted.allSatisfy(StartOrder.isReady) && StartOrder.open(ports) } }.value
+                        let ready = await Task.detached { StartOrder.wait(timeout: left) { wanted.allSatisfy { StartOrder.isReady($0.part) } && StartOrder.open(ports) } }.value
                         // Stopped while it waited: it stays stopped.
                         if waiting[k] == nil || (stoppedHere[k].map { $0 > begun } ?? false) { waiting[k] = nil; continue }
                         waiting[k] = nil
-                        if !ready { note = StartOrder.waitedNote(p, wanted: wanted) }
+                        if !ready { note = StartOrder.waitedNote(n, wanted: wanted) }
                     }
-                    startParts(stack, parts: [p], procs: Delegate.current?.model.live.snapshot?.procs ?? procs, ordered: true)
-                    if let note { StackRunner.note(note, root: stack.root, part: p.name) }
+                    // Already running (another project's part someone started): left as it is, and waited for.
+                    startParts(home, parts: [n.part], procs: Delegate.current?.model.live.snapshot?.procs ?? procs, ordered: true)
+                    if let note { StackRunner.note(note, root: n.root, part: n.part.name) }
                 }
             }
         }

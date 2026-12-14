@@ -8,7 +8,7 @@ extension DevtopTools {
         let extraPorts: [String: any Sendable] = ["type": "array", "items": ["type": "integer"] as [String: any Sendable],
                                                   "description": "More ports the same command serves, such as an admin console beside the app. They are this project's, like its port."]
         let after: [String: any Sendable] = ["type": "array", "items": ["type": "string"] as [String: any Sendable],
-                                             "description": "Parts of this project that must be ready first, by name. When the project starts, this part waits until they answer (up to a minute)."]
+                                             "description": "Parts that must be ready first: a part of this project by name (api), or a part of another saved project as project:part, the project named as list_projects names it (identity:auth). When this part starts, it waits until they answer (up to a minute); a part of another project that isn't running is started first."]
         let waitFor: [String: any Sendable] = ["type": "array", "items": ["type": "integer"] as [String: any Sendable],
                                                "description": "Ports that must accept connections before this part starts, such as a database or another project's server (up to a minute)."]
         let envSpec: [String: any Sendable] = ["type": "object", "additionalProperties": ["type": ["string", "null"]] as [String: any Sendable],
@@ -27,6 +27,28 @@ extension DevtopTools {
             ] as [String: any Sendable],
             "required": ["name", "command"],
         ]
+        // What one change to a part takes, at the top level of update_project or in each of its `parts`.
+        let changeFields: [String: [String: any Sendable]] = [
+            "command": ["type": "string", "description": "Its new command."] as [String: any Sendable],
+            "port": ["type": "integer", "description": "Its new port. 0 means it has none to watch."] as [String: any Sendable],
+            "part_folder": ["type": "string", "description": "Where it runs, relative to the project; \"\" for the project's own folder."] as [String: any Sendable],
+            "health": ["type": "string", "description": "A path that answers once it is ready, such as /up; \"\" for none."] as [String: any Sendable],
+            "extra_ports": extraPorts.merging(["description": "Its extra ports, replacing the ones it has; [] for none."]) { $1 },
+            "after": after.merging(["description": "The parts it starts after, replacing the ones it has; [] for none. A part of this project by name, or of another saved project as project:part (the project as list_projects names it): that one is started first when it isn't running."]) { $1 },
+            "wait_for_port": waitFor.merging(["description": "Ports it waits for before starting, replacing the ones it has; [] for none."]) { $1 },
+            "env": envSpec, "trust_devtop_ca": trustCA,
+            "remove": ["type": "boolean", "description": "Remove this part. A running part is refused unless stop is true."] as [String: any Sendable],
+            "stop": ["type": "boolean", "description": "With remove: stop the part first when it is running (as stop_project does), wait until it has exited, then remove it."] as [String: any Sendable],
+        ]
+        let partName: [String: any Sendable] = ["type": "string", "description": "The part to change, add or remove."]
+        var entry = changeFields; entry["part"] = partName
+        var updateFields = changeFields
+        updateFields["project"] = project; updateFields["folder"] = folder; updateFields["part"] = partName
+        updateFields["parts"] = ["type": "array",
+                                 "items": ["type": "object", "properties": entry, "required": ["part"], "additionalProperties": false] as [String: any Sendable],
+                                 "description": "Several changes at once, instead of part and its fields: each names its part and takes the same fields. Applied in order and saved as one change; if one can't be made, nothing is saved."]
+        updateFields["auto_start"] = ["type": "boolean", "description": "Start the project when the developer logs in."]
+        updateFields["auto_restart"] = ["type": "boolean", "description": "Start a part again when it crashes."]
         return [
             // The window notices the saved list changed within a few seconds, and at once when asked to start a project it hasn't read yet.
             MCPTool("add_project", "Save a project folder in Devtop so it can be started, stopped and watched with the other tools. Leave out parts and Devtop works them out the way its Add Project window does (Laravel, Next.js, Vite, Django, Rails, Go, Procfiles, monorepos with an app per folder, a queue worker when the app uses a queue), with ports from the developer's port registry. Check the parts it answers with, and change any with update_project.",
@@ -38,22 +60,8 @@ extension DevtopTools {
                     ], required: ["path"]) { a in
                 try addProject(a, env)
             },
-            MCPTool("update_project", "Change one part of a saved project, add a part, or remove one: its command, port, folder, health path, start order or its own environment variables. Name an existing part to change it, a new name with a command to add it. Restart the project afterwards for a running part to use the change.",
-                    changes: true, properties: [
-                        "project": project, "folder": folder,
-                        "part": ["type": "string", "description": "The part to change, add or remove."],
-                        "command": ["type": "string", "description": "Its new command."],
-                        "port": ["type": "integer", "description": "Its new port. 0 means it has none to watch."],
-                        "part_folder": ["type": "string", "description": "Where it runs, relative to the project; \"\" for the project's own folder."],
-                        "health": ["type": "string", "description": "A path that answers once it is ready, such as /up; \"\" for none."],
-                        "extra_ports": extraPorts.merging(["description": "Its extra ports, replacing the ones it has; [] for none."]) { $1 },
-                        "after": after.merging(["description": "The parts it starts after, replacing the ones it has; [] for none."]) { $1 },
-                        "wait_for_port": waitFor.merging(["description": "Ports it waits for before starting, replacing the ones it has; [] for none."]) { $1 },
-                        "env": envSpec, "trust_devtop_ca": trustCA,
-                        "remove": ["type": "boolean", "description": "Remove this part."],
-                        "auto_start": ["type": "boolean", "description": "Start the project when the developer logs in."],
-                        "auto_restart": ["type": "boolean", "description": "Start a part again when it crashes."],
-                    ], required: ["part"]) { a in
+            MCPTool("update_project", "Change parts of a saved project, add parts, or remove them: a part's command, port, folder, health path, start order or its own environment variables. Name an existing part to change it, a new name with a command to add it. For one part give its fields at the top level; for several, give parts: a list of changes applied in order and saved together (if any of them can't be made, none is). Restart the project afterwards for a running part to use the change.",
+                    changes: true, properties: updateFields) { a in
                 try updateProject(a, env)
             },
             MCPTool("remove_project", "Take a project off Devtop's list. Its folder, files and databases are left alone. Stop it first if it is running.",
@@ -97,8 +105,9 @@ extension DevtopTools {
         guard !parts.isEmpty else {
             throw ToolFailure("Devtop can't tell what runs in \(root): no package.json dev script, artisan, manage.py, Procfile or compose file. Give the parts yourself.")
         }
-        try check(parts, root: root, others: others, registry: env.registry())
+        try check(parts, root: root, others: others, registry: env.registry(), stacks: saved)
         var st = Stack(root: root, parts: parts)
+        spell(&st, among: saved)
         if a["auto_start"] != nil { st.autoStart = a.bool("auto_start") ? true : nil }
         StackFile.update { $0.removeAll { $0.root == root }; $0.append(st) }
         var reply = "Saved \(st.name) in Devtop\(guessed ? ", with the parts it found" : ""):\n" + describe(st)
@@ -125,19 +134,97 @@ extension DevtopTools {
         return reply
     }
 
+    /// The fields one change to a part takes, at the top level of update_project or in each entry of `parts`.
+    static let changeKeys: Set<String> = ["part", "command", "port", "part_folder", "health", "extra_ports", "after", "wait_for_port",
+                                          "env", "trust_devtop_ca", "remove", "stop"]
+
     static func updateProject(_ a: [String: Any], _ env: Env) throws -> String {
         var st = try stack(a, env)
+        let changes: [[String: Any]]
+        if let raw = a["parts"], !(raw is NSNull) {
+            guard let list = raw as? [Any], let dicts = list as? [[String: Any]], !dicts.isEmpty else {
+                throw ToolFailure("Give parts as a list of changes, such as [{\"part\": \"web\", \"after\": [\"api\"]}, {\"part\": \"queue\", \"after\": [\"api\"]}].")
+            }
+            let top = changeKeys.filter { a[$0] != nil }.sorted()
+            if !top.isEmpty { throw ToolFailure("Give either parts or one part's fields, not both: move \(top.joined(separator: ", ")) into parts. Nothing was saved.") }
+            for (i, d) in dicts.enumerated() {
+                let unknown = d.keys.filter { !changeKeys.contains($0) }.sorted()
+                if !unknown.isEmpty {
+                    throw ToolFailure("Change \(i + 1) in parts has \(unknown.joined(separator: ", ")), which a part doesn't take, so nothing was saved. Each change takes: \(changeKeys.sorted().joined(separator: ", ")).")
+                }
+            }
+            changes = dicts
+        } else if a["part"] != nil {
+            changes = [a.filter { changeKeys.contains($0.key) }]
+        } else if a["auto_start"] != nil || a["auto_restart"] != nil {
+            changes = []
+        } else {
+            throw ToolFailure("Name the part to change, add or remove (part), or give several changes as parts.")
+        }
+        let running = env.running()
+        var lines: [String] = [], stopping: [String] = [], removed: [String] = []
+        for (i, c) in changes.enumerated() {
+            do { lines.append(try change(c, in: &st, running: running, stopping: &stopping, removed: &removed)) }
+            catch let f as ToolFailure where changes.count > 1 {
+                let m = f.message.trimmingCharacters(in: .whitespacesAndNewlines)
+                throw ToolFailure("Change \(i + 1) (\(c.string("part") ?? "no part named")): \(m)\(m.hasSuffix(".") ? "" : ".") Nothing was saved.")
+            }
+        }
+        if a["auto_start"] != nil { st.autoStart = a.bool("auto_start") ? true : nil }
+        if a["auto_restart"] != nil { st.autoRestart = a.bool("auto_restart") ? true : nil }
+        if changes.isEmpty { lines.append("Changed \(st.name).") }
+        guard !st.parts.isEmpty else { throw ToolFailure("That would leave \(st.name) with nothing to run. Remove the project with remove_project instead.") }
+        let saved0 = env.stacks()
+        try check(st.parts, root: st.root, others: SavedPorts.others(saved0, besides: st.root), registry: env.registry(), stacks: saved0)
+        spell(&st, among: saved0)
+        // Everything checked: now stop the parts to remove that are running, the way stop_project does.
+        var stopped: [String] = []
+        for name in stopping {
+            let answer = try control("stop", ["project": st.root, "part": name], env)
+            if env.running().contains(where: { $0.root == st.root && $0.part == name }) {
+                throw ToolFailure(answer + "\nSo \(name) wasn't removed, and nothing was saved.")
+            }
+            stopped.append(answer)
+        }
+        // Parts gone for good (not added again later in the same call): other projects no longer start after them.
+        let gone = removed.filter { n in !st.parts.contains { $0.name.lowercased() == n.lowercased() } }
+        let final = st
+        var unlinked: [String] = []
+        StackFile.update { all in
+            if !gone.isEmpty { unlinked = unlink(root: final.root, parts: gone, in: &all) }
+            if let j = all.firstIndex(where: { $0.root == final.root }) { all[j] = final }
+        }
+        let ca = changes.filter { $0["trust_devtop_ca"] != nil }.compactMap { c in
+            c.string("part").flatMap { n in st.parts.first { $0.name.lowercased() == n.lowercased() } }.flatMap(caNote)
+        }
+        let isRunning = env.running().contains { $0.root == st.root }
+        return (stopped + lines).joined(separator: "\n") + "\n" + describe(st) + ca.map { "\n" + $0 }.joined()
+            + unlinked.map { "\n" + $0 }.joined() + (isRunning ? "\nIt is running: restart_project to use the change." : "")
+    }
+
+    /// One change to a part of `st`: changes, adds or removes it. A running part to remove is noted in `stopping`
+    /// when the change says stop, and refused otherwise.
+    static func change(_ a: [String: Any], in st: inout Stack, running: [StackRunner.Started], stopping: inout [String], removed: inout [String]) throws -> String {
         guard let name = a.string("part") else { throw ToolFailure("Name the part to change, add or remove.") }
         let i = st.parts.firstIndex { $0.name.lowercased() == name.lowercased() }
-        var what: String
         if a.bool("remove") {
             guard let i else { throw ToolFailure("\(st.name) has no part called \(name). Parts: \(st.parts.map(\.name).joined(separator: ", "))") }
-            if env.running().contains(where: { $0.root == st.root && $0.part == st.parts[i].name }) { throw ToolFailure("\(name) is running. Stop it with stop_project first.") }
-            let gone = st.parts.remove(at: i).name
+            let real = st.parts[i].name
+            if running.contains(where: { $0.root == st.root && $0.part == real }) {
+                guard a.bool("stop") else { throw ToolFailure("\(real) is running. Stop it with stop_project first, or pass stop: true with remove to stop it and then remove it.") }
+                if !stopping.contains(real) { stopping.append(real) }
+            }
+            st.parts.remove(at: i)
             // Parts that started after it no longer wait for it.
-            for j in st.parts.indices { st.parts[j].after = st.parts[j].after?.filter { $0.lowercased() != gone.lowercased() }; if st.parts[j].after?.isEmpty == true { st.parts[j].after = nil } }
-            what = "Removed \(name) from \(st.name)."
-        } else if let i {
+            for j in st.parts.indices {
+                st.parts[j].after = st.parts[j].after?.filter { $0.lowercased() != real.lowercased() }
+                if st.parts[j].after?.isEmpty == true { st.parts[j].after = nil }
+            }
+            removed.append(real)
+            return "Removed \(real) from \(st.name)."
+        }
+        if a.bool("stop") { throw ToolFailure("stop goes with remove: true. To stop \(name) and keep it, use stop_project.") }
+        if let i {
             var p = st.parts[i]
             if let c = a.string("command") { p.command = c }
             if let port = a.int("port") { p = try port == 0 ? { var q = p; q.port = nil; return q }() : p.withPort(try validPort(port)) }
@@ -145,32 +232,51 @@ extension DevtopTools {
             if let h = a["health"] as? String { p.health = h.isEmpty ? nil : (h.hasPrefix("/") ? h : "/" + h) }
             try lists(a, into: &p)
             st.parts[i] = p
-            what = "Changed \(st.name) · \(p.name)."
-        } else {
-            guard a.string("command") != nil else { throw ToolFailure("\(st.name) has no part called \(name). Give a command to add it, or pick one of: \(st.parts.map(\.name).joined(separator: ", "))") }
-            var spec: [String: Any] = ["name": name, "command": a.string("command")!]
-            spec["port"] = a["port"]; spec["folder"] = a["part_folder"]; spec["health"] = a["health"]
-            spec["extra_ports"] = a["extra_ports"]; spec["after"] = a["after"]; spec["wait_for_port"] = a["wait_for_port"]
-            spec["env"] = a["env"]; spec["trust_devtop_ca"] = a["trust_devtop_ca"]
-            st.parts.append(try part(from: spec, root: st.root))
-            what = "Added \(name) to \(st.name)."
+            return "Changed \(st.name) · \(p.name)."
         }
-        if a["auto_start"] != nil { st.autoStart = a.bool("auto_start") ? true : nil }
-        if a["auto_restart"] != nil { st.autoRestart = a.bool("auto_restart") ? true : nil }
-        guard !st.parts.isEmpty else { throw ToolFailure("That would leave \(st.name) with nothing to run. Remove the project with remove_project instead.") }
-        try check(st.parts, root: st.root, others: SavedPorts.others(env.stacks(), besides: st.root), registry: env.registry())
-        let saved = st
-        StackFile.update { all in if let j = all.firstIndex(where: { $0.root == saved.root }) { all[j] = saved } }
-        let running = env.running().contains { $0.root == st.root }
-        let ca = a["trust_devtop_ca"] != nil ? st.parts.first { $0.name.lowercased() == name.lowercased() }.flatMap(caNote) : nil
-        return what + "\n" + describe(st) + (ca.map { "\n" + $0 } ?? "") + (running ? "\nIt is running: restart_project to use the change." : "")
+        guard let command = a.string("command") else { throw ToolFailure("\(st.name) has no part called \(name). Give a command to add it, or pick one of: \(st.parts.map(\.name).joined(separator: ", "))") }
+        var spec: [String: Any] = ["name": name, "command": command]
+        spec["port"] = a["port"]; spec["folder"] = a["part_folder"]; spec["health"] = a["health"]
+        spec["extra_ports"] = a["extra_ports"]; spec["after"] = a["after"]; spec["wait_for_port"] = a["wait_for_port"]
+        spec["env"] = a["env"]; spec["trust_devtop_ca"] = a["trust_devtop_ca"]
+        st.parts.append(try part(from: spec, root: st.root))
+        return "Added \(name) to \(st.name)."
+    }
+
+    /// Takes parts of the project at `root` (all of them when `parts` is nil) out of other projects' `after` lists, and
+    /// says which no longer start after them.
+    static func unlink(root: String, parts: [String]?, in all: inout [Stack]) -> [String] {
+        let deps = StartOrder.dependents(of: root, parts: parts, stacks: all)
+        var out: [String] = []
+        for d in deps {
+            guard let s = all.firstIndex(where: { $0.root == d.node.root }), let p = all[s].parts.firstIndex(where: { $0.name == d.node.part.name }) else { continue }
+            let left = (all[s].parts[p].after ?? []).filter { $0 != d.name }
+            all[s].parts[p].after = left.isEmpty ? nil : left
+            out.append("\(d.node.label) no longer starts after \(d.on.label).")
+        }
+        return out
+    }
+
+    /// Writes names of other projects' parts the way they are saved: "orchard:auth", in the project's and part's own case.
+    static func spell(_ st: inout Stack, among stacks: [Stack]) {
+        let all = stacks.filter { $0.root != st.root } + [st]
+        for i in st.parts.indices {
+            st.parts[i].after = st.parts[i].after?.map { a in
+                guard StartOrder.isReference(a), case .success(let n) = StartOrder.resolve(a, from: st.root, stacks: all) else { return a }
+                return StartOrder.spelled(n, stacks: all)
+            }
+        }
     }
 
     static func removeProject(_ a: [String: Any], _ env: Env) throws -> String {
         let st = try stack(a, env)
         if env.running().contains(where: { $0.root == st.root }) { throw ToolFailure("\(st.name) is running. Stop it with stop_project first.") }
-        StackFile.update { $0.removeAll { $0.root == st.root } }
-        return "Took \(st.name) off Devtop's list. Its folder and files are unchanged; add_project saves it again."
+        var unlinked: [String] = []
+        StackFile.update { all in
+            unlinked = unlink(root: st.root, parts: nil, in: &all)
+            all.removeAll { $0.root == st.root }
+        }
+        return "Took \(st.name) off Devtop's list. Its folder and files are unchanged; add_project saves it again." + unlinked.map { "\n" + $0 }.joined()
     }
 
     // MARK: - Helpers
@@ -262,7 +368,7 @@ extension DevtopTools {
         return String(full.dropFirst(root.count + 1))
     }
 
-    static func check(_ parts: [StackPart], root: String, others: Set<UInt16>, registry: PortRegistry? = nil) throws {
+    static func check(_ parts: [StackPart], root: String, others: Set<UInt16>, registry: PortRegistry? = nil, stacks: [Stack] = []) throws {
         // The developer's port registry gives each port to a project (by its folder or an enclosing one); a shared
         // service's port (MySQL, Redis) belongs to no project and can't be a part's either.
         let owners = Set(([(root as NSString).lastPathComponent] + (root as NSString).pathComponents.dropLast().suffix(2)).map { $0.lowercased() })
@@ -280,7 +386,7 @@ extension DevtopTools {
         if Set(ports).count != ports.count { throw ToolFailure("Two parts use the same port.") }
         if let taken = ports.first(where: others.contains) { throw ToolFailure("Another saved project starts on :\(taken). Pick another port (free_port finds one).") }
         if let bad = ports.first(where: { [5000, 7000].contains($0) }) { throw ToolFailure(":\(bad) belongs to macOS (AirPlay Receiver). Pick another port.") }
-        if let why = StartOrder.problem(parts) { throw ToolFailure(why) }
+        if let why = StartOrder.problem(Stack(root: root, parts: parts), among: stacks) { throw ToolFailure(why) }
     }
 
     /// " · starts after logto · waits for :5432", or "".
