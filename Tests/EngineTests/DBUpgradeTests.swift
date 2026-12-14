@@ -494,6 +494,26 @@ final class DBUpgradeTests: XCTestCase {
         XCTAssertTrue(LiveUpgradeRunner.closedToConnections(["a", "b"])!.hasPrefix("\"a\", \"b\" don't allow connections, so they"))
     }
 
+    /// A default role is set once the grants are in: the role may be made later in the file, and must be granted first.
+    func testDefaultRolesAreSetAfterTheGrants() {
+        let line = "CREATE USER `aa_viewer`@`%` IDENTIFIED WITH 'caching_sha2_password' AS 0x2441 DEFAULT ROLE `zz_readers`@`%`,`we``ird`@`localhost` REQUIRE NONE PASSWORD EXPIRE INTERVAL 90 DAY ACCOUNT UNLOCK"
+        let (create, roles) = LiveUpgradeRunner.withoutDefaultRole(line)
+        XCTAssertEqual(create, "CREATE USER `aa_viewer`@`%` IDENTIFIED WITH 'caching_sha2_password' AS 0x2441 REQUIRE NONE PASSWORD EXPIRE INTERVAL 90 DAY ACCOUNT UNLOCK")
+        XCTAssertEqual(roles, "`zz_readers`@`%`,`we``ird`@`localhost`")
+        let plain = "CREATE USER `app`@`%` IDENTIFIED WITH 'caching_sha2_password' AS 0x2441 REQUIRE NONE"
+        XCTAssertNil(LiveUpgradeRunner.withoutDefaultRole(plain).roles)
+        XCTAssertEqual(LiveUpgradeRunner.withoutDefaultRole(plain).create, plain)
+    }
+
+    /// MySQL 8.4 has no SET_USER_ID: an account given ALL PRIVILEGES on 8.0 gets what replaced it.
+    func testGrantsNamingSetUserIDAreTranslatedFor84() {
+        let text = "GRANT SELECT ON `shop`.* TO `app`@`%`;\nGRANT BACKUP_ADMIN,SET_USER_ID,SHOW_ROUTINE ON *.* TO `admin`@`%` WITH GRANT OPTION;\nGRANT SET_USER_ID ON *.* TO `x`@`%`;"
+        XCTAssertEqual(LiveUpgradeRunner.grants(text, forMySQL: "8.4.13.1"),
+                       "GRANT SELECT ON `shop`.* TO `app`@`%`;\nGRANT BACKUP_ADMIN,SET_ANY_DEFINER,ALLOW_NONEXISTENT_DEFINER,SHOW_ROUTINE ON *.* TO `admin`@`%` WITH GRANT OPTION;\nGRANT SET_ANY_DEFINER,ALLOW_NONEXISTENT_DEFINER ON *.* TO `x`@`%`;")
+        XCTAssertEqual(LiveUpgradeRunner.grants(text, forMySQL: "8.0.46"), text)
+        XCTAssertEqual(LiveUpgradeRunner.grants("GRANT SELECT ON `SET_USER_ID`.* TO `a`@`%`;", forMySQL: "9.1"), "GRANT SELECT ON `SET_USER_ID`.* TO `a`@`%`;")
+    }
+
     // MARK: Redis
 
     let redis = OwnServer(engine: "redis", formula: "redis", version: "7.4.2", name: "Redis 7.4", port: 6380)
