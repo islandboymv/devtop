@@ -40,6 +40,13 @@ final class MCPServerTests: XCTestCase {
         XCTAssertEqual(((bad?["content"] as? [[String: Any]])?.first)?["text"] as? String, "No such project.")
     }
 
+    func testAFieldTheToolDoesntHaveIsRefusedNotIgnored() {
+        let r = reply(#"{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"echo","arguments":{"text":"hi","loud":true}}}"#)?["result"] as? [String: Any]
+        XCTAssertEqual(r?["isError"] as? Bool, true)
+        let text = ((r?["content"] as? [[String: Any]])?.first)?["text"] as? String ?? ""
+        XCTAssertTrue(text.contains("doesn't take loud") && text.contains("It takes: text") && text.contains("reconnect"), text)
+    }
+
     func testUnknownThingsAreProtocolErrors() {
         XCTAssertEqual((reply(#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"nope"}}"#)?["error"] as? [String: Any])?["code"] as? Int, -32602)
         XCTAssertEqual((reply(#"{"jsonrpc":"2.0","id":6,"method":"resources/list"}"#)?["error"] as? [String: Any])?["code"] as? Int, -32601)

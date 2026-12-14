@@ -5,6 +5,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ## [Unreleased]
 
 ### Changed
+- `devtop mcp` refuses a tool call with a field the tool doesn't have, naming it and the fields it takes, instead of ignoring it and answering as if the change was made. This happened to agents whose list of tools was older than Devtop.
 - Request flow keeps its projects in name order instead of busiest first, so the map stops reshuffling as CPU use moves, and labels a part by the name it was saved under.
 
 ### Added

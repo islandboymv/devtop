@@ -189,6 +189,15 @@ public struct MCPServer: Sendable {
             }
             let args = params["arguments"] as? [String: Any] ?? [:]
             let note = footer().map { "\n\n" + $0 } ?? ""
+            // A field the tool doesn't have is refused, not ignored: an agent whose list of tools is older than this
+            // server would otherwise be told "Changed" for a setting that was never made.
+            let known = Set(((tool.schema["properties"] as? [String: Any]) ?? [:]).keys)
+            let unknown = args.keys.filter { !known.contains($0) }.sorted()
+            if !unknown.isEmpty {
+                let text = "\(name) doesn't take \(unknown.joined(separator: ", ")), so nothing was done. It takes: \(known.sorted().joined(separator: ", ")). "
+                    + "If you expected that field, your list of Devtop's tools may be older than Devtop: reconnect to it to load the current one."
+                return encode(["jsonrpc": "2.0", "id": id, "result": ["content": [["type": "text", "text": text + note]], "isError": true]])
+            }
             do { result = ["content": [["type": "text", "text": try tool.run(args, call) + note]], "isError": false] }
             catch { result = ["content": [["type": "text", "text": error.localizedDescription + note]], "isError": true] }
         case "notifications/cancelled":
