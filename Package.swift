@@ -42,7 +42,9 @@ let package = Package(
         // The one part that runs as root: per-domain resolver files and forwarding ports 80 and 443 on Devtop's loopback address.
         .executableTarget(name: "devtop-helper", dependencies: ["Engine"], path: "Sources/Helper"),
         .testTarget(name: "EngineTests", dependencies: ["Engine"]),
-        .testTarget(name: "LocalDomainsTests", dependencies: ["LocalDomains", .product(name: "X509", package: "swift-certificates"), .product(name: "SwiftASN1", package: "swift-asn1")]),
+        .testTarget(name: "LocalDomainsTests", dependencies: ["LocalDomains", .product(name: "X509", package: "swift-certificates"), .product(name: "SwiftASN1", package: "swift-asn1"),
+                                                     .product(name: "NIOCore", package: "swift-nio"), .product(name: "NIOPosix", package: "swift-nio"),
+                                                     .product(name: "NIOHTTP1", package: "swift-nio")]),
         .testTarget(name: "DevtopUITests", dependencies: ["DevtopUI", "Engine"]),
     ]
 )

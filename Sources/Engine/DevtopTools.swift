@@ -51,7 +51,7 @@ public enum DevtopTools {
     process you didn't start without asking.
     To set a project up: add_project saves it (Devtop works out its parts and ports; check them and fix any with \
     update_project), check_env finds settings its .env is missing, add_domain gives a part a local domain such as \
-    shop.test, and connect_mail sends its mail to Devtop's inbox (read it with read_mail, or wait_for_mail right after the app sends one). set_smoke saves addresses the project should answer, and smoke_project checks them. Then start_project and \
+    shop.test (switch_to_domain then moves the settings that still name its localhost port), and connect_mail sends its mail to Devtop's inbox (read it with read_mail, or wait_for_mail right after the app sends one). set_smoke saves addresses the project should answer, and smoke_project checks them. Then start_project and \
     wait_for_problem. Never edit Devtop's own files (stacks.json and the rest) by hand: use these tools.
     """
 

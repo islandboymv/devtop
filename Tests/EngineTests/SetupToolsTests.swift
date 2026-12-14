@@ -99,6 +99,70 @@ final class SetupToolsTests: XCTestCase {
         XCTAssertNil(DevtopTools.portReferences(st, port: 9999, part: nil, url: "https://x.test"))
     }
 
+    func testAddDomainTakesPathRoutes() throws {
+        let e = monorepo()
+        let r = try DevtopTools.domainRoute(["domain": "auth.bakery.test", "port": 4190, "project": "bakery",
+                                             "routes": [["path": "/efaas/logout/*", "port": 8190], ["path": "/hooks", "url": "http://127.0.0.1:9100/in"]]], e)
+        XCTAssertEqual(r.paths, [PathRoute(prefix: "/efaas/logout", target: "http://127.0.0.1:8190"), PathRoute(prefix: "/hooks", target: "http://127.0.0.1:9100/in")])
+        XCTAssertEqual(r.target(forPath: "/efaas/logout/callback"), "http://127.0.0.1:8190")
+        XCTAssertEqual(r.target(forPath: "/"), "http://127.0.0.1:4190")
+        XCTAssertEqual(try DevtopTools.pathRoutes([["path": "/*", "port": 4000]]).first?.prefix, "/")
+        for bad: Any in [[["path": "api", "port": 4000]], [["path": "/a/*/b", "port": 4000]], [["path": "/a"]], [["path": "/a", "port": 1], ["path": "/a/*", "port": 2]],
+                         [["path": "/a", "port": 70000]], "/a"] {
+            XCTAssertThrowsError(try DevtopTools.pathRoutes(bad), "\(bad)")
+        }
+        XCTAssertThrowsError(try DevtopTools.domainRoute(["domain": "x.test", "port": 4000, "routes": [["path": "/a", "url": "ftp://x"]]], e))
+    }
+
+    func testSwitchToDomainRewritesOnlyThatPortsSettings() throws {
+        var e = monorepo()
+        e.routes = { [] }
+        write("bakery/backend/.env", "APP_URL=http://localhost:8190/app?x=1\nFRONTEND_URL=http://localhost:4190\nDB_HOST=127.0.0.1:8190\n"
+              + "LOGTO_REDIRECT_URI=http://localhost:8190/sso/callback?prompt=login\nOTHER=http://localhost:81900\nSECRET=hunter2\n")
+        write("bakery/frontend/.env.local", "NEXT_PUBLIC_API=http://127.0.0.1:8190/api\nREVERB=ws://localhost:8190/ws\nCORS_ORIGINS=http://localhost:4190,http://localhost:8190\n")
+        let before = (read("bakery/backend/.env"), read("bakery/frontend/.env.local"))
+        let a: [String: Any] = ["project": "bakery", "part": "api", "domain": "api.bakery.test"]
+        let dry = try DevtopTools.switchToDomain(a, e, client: offline, forwarded: true)
+        XCTAssertTrue(dry.contains("dry run"), dry)
+        XCTAssertTrue(dry.contains("backend: APP_URL, LOGTO_REDIRECT_URI (.env)"), dry)
+        XCTAssertTrue(dry.contains("frontend: NEXT_PUBLIC_API, REVERB, CORS_ORIGINS (.env.local)"), dry)
+        XCTAssertTrue(dry.contains("Left alone") && dry.contains("DB_HOST (.env)"), dry)
+        XCTAssertTrue(dry.contains("LOGTO_REDIRECT_URI (backend/.env): https://api.bakery.test/sso/callback"), dry)
+        XCTAssertTrue(dry.contains("CORS_ORIGINS (frontend/.env.local): https://api.bakery.test"), dry)
+        XCTAssertTrue(dry.contains("no domain called api.bakery.test"), dry)
+        for v in ["x=1", "prompt=login", "hunter2", "localhost:", "127.0.0.1:8190", "FRONTEND_URL", "OTHER"] { XCTAssertFalse(dry.contains(v), "\(v) in \(dry)") }
+        XCTAssertEqual(read("bakery/backend/.env"), before.0)
+        XCTAssertEqual(read("bakery/frontend/.env.local"), before.1)
+
+        var applied = a; applied["apply"] = true
+        let done = try DevtopTools.switchToDomain(applied, e, client: offline, forwarded: true)
+        XCTAssertTrue(done.contains("Changed:") && done.contains("kept a copy"), done)
+        XCTAssertEqual(read("bakery/backend/.env"), "APP_URL='https://api.bakery.test/app?x=1'\nFRONTEND_URL=http://localhost:4190\nDB_HOST=127.0.0.1:8190\n"
+                       + "LOGTO_REDIRECT_URI='https://api.bakery.test/sso/callback?prompt=login'\nOTHER=http://localhost:81900\nSECRET=hunter2\n")
+        XCTAssertEqual(read("bakery/frontend/.env.local"), "NEXT_PUBLIC_API=https://api.bakery.test/api\nREVERB=wss://api.bakery.test/ws\nCORS_ORIGINS=http://localhost:4190,https://api.bakery.test\n")
+        let copies = (try? FileManager.default.contentsOfDirectory(atPath: EnvSecrets.backups(of: dir + "/bakery/backend/.env"))) ?? []
+        XCTAssertTrue(copies.contains { $0 != "path" }, "a copy of the old .env is kept")
+        XCTAssertFalse(done.contains("hunter2") || done.contains("x=1"))
+        // Nothing left to move; without the ports' 80/443 forwarding the address keeps Devtop's port.
+        XCTAssertTrue(try DevtopTools.switchToDomain(applied, e, client: offline, forwarded: true).contains("Nothing was changed"))
+        write("bakery/backend/.env.local", "APP_URL=http://localhost:8190\n")
+        _ = try DevtopTools.switchToDomain(["project": "bakery", "port": 8190, "domain": "api.bakery.test", "apply": true], e, client: offline, forwarded: false)
+        XCTAssertEqual(read("bakery/backend/.env.local"), "APP_URL=https://api.bakery.test:\(LocalDomainsSettings.load().httpsPort)\n")
+    }
+
+    func testSwitchToDomainFindsTheDomainFromDevtopsRoutes() throws {
+        var e = monorepo()
+        e.routes = { [DomainRoute(domain: "bakery.test", target: "http://127.0.0.1:4190", tls: .none, project: self.dir + "/bakery", part: "web")] }
+        write("bakery/backend/.env", "FRONTEND_URL=http://localhost:4190/\n")
+        let text = try DevtopTools.switchToDomain(["project": "bakery", "part": "web"], e, client: offline, forwarded: true)
+        XCTAssertTrue(text.contains("port 4190 → http://bakery.test"), text)
+        XCTAssertTrue(text.contains("backend: FRONTEND_URL (.env)"), text)
+        XCTAssertThrowsError(try DevtopTools.switchToDomain(["project": "bakery", "port": 9999], e, client: offline, forwarded: true)) {
+            XCTAssertTrue($0.localizedDescription.contains("no local domain"), $0.localizedDescription)
+        }
+        XCTAssertThrowsError(try DevtopTools.switchToDomain(["project": "bakery", "domain": "*.bakery.test", "port": 4190], e, client: offline, forwarded: true))
+    }
+
     func testDomainTestReadsLikeTheCommandLine() {
         let t = DomainTest(domain: "bakery.test", target: "http://127.0.0.1:4190", checks: [.init("DNS", .ok, "bakery.test resolves to 127.77.0.1"),
                                                                                           .init("App", .failed, "Nothing answers on 4190", fix: "Start the app.")])
@@ -263,8 +327,8 @@ final class SetupToolsTests: XCTestCase {
 
     func testToolsAreListedAndMarkChanges() {
         let tools = Dictionary(uniqueKeysWithValues: DevtopTools.setupTools(DevtopTools.Env()).map { ($0.name, $0) })
-        XCTAssertEqual(Set(tools.keys), ["add_domain", "remove_domain", "test_domain", "connect_mail", "check_env", "fill_env_from_example"])
-        XCTAssertEqual(Set(tools.values.filter(\.changes).map(\.name)), ["add_domain", "remove_domain", "connect_mail", "fill_env_from_example"])
+        XCTAssertEqual(Set(tools.keys), ["add_domain", "remove_domain", "test_domain", "switch_to_domain", "connect_mail", "check_env", "fill_env_from_example"])
+        XCTAssertEqual(Set(tools.values.filter(\.changes).map(\.name)), ["add_domain", "remove_domain", "switch_to_domain", "connect_mail", "fill_env_from_example"])
     }
 
     func testDatabaseURLUnderOtherKeys() {

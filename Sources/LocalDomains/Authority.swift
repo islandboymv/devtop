@@ -61,6 +61,8 @@ public final class Authority: @unchecked Sendable {
         try? fm.createDirectory(atPath: folder + "/issued", withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         cache = [:]
         ca = (cert, key)
+        // Parts that trust Devtop for PHP or Python read a bundle with the authority in it: bring it up to date.
+        if caPath == LocalDomainsConfig.caCertificate { DevtopTrust.refreshIfUsed() }
         return (cert, key)
     }
 

@@ -301,6 +301,24 @@ public struct DomainTest: Codable, Hashable, Sendable {
               ["localhost", "127.0.0.1", "0.0.0.0", "::1", "[::1]"].contains(h) || h.hasSuffix(".localhost") else { return nil }
         return h + (c.port.map { ":\($0)" } ?? "")
     }
+    /// The Redirect check for where `host`'s front page sends the browser: a failure for localhost (the app still thinks it
+    /// lives on its port); a line to note for another host, such as a sign-in redirect to another local domain (`local`
+    /// says whether Devtop serves a name); nothing when it stays on the same host or doesn't redirect.
+    public static func redirectCheck(_ location: String, host: String, local: (String) -> Bool) -> Check? {
+        if let away = loopbackRedirect(location) {
+            return Check("Redirect", .failed, "\(host)/ sends the browser to \(away), so whoever opens the domain ends up on localhost.",
+                         fix: "Point the app's own URL settings (its base URL, issuer or endpoint) at https://\(host) and restart it.")
+        }
+        guard let c = URLComponents(string: location), let h = c.host.map(DomainName.normalize), !h.isEmpty, h != DomainName.normalize(host) else { return nil }
+        // Where it goes, without the query (a sign-in redirect's state and nonce).
+        var shown = "\(c.scheme ?? "https")://\(h)\(c.port.map { ":\($0)" } ?? "")"
+        let path = c.percentEncodedPath
+        shown += path.count > 1 ? (path.count > 48 ? String(path.prefix(48)) + "…" : path) : "/"
+        if c.percentEncodedQuery != nil { shown += "?…" }
+        return local(h)
+            ? Check("Redirect", .ok, "\(host)/ sends visitors to \(shown), another of Devtop's local domains (a sign-in redirect for signed-out visitors is normal).")
+            : Check("Redirect", .ok, "\(host)/ sends visitors to \(shown), outside Devtop's local domains.")
+    }
     /// The port of the localhost address a failed Redirect check names.
     public var redirectPort: UInt16? {
         guard let m = checks.first(where: { $0.name == "Redirect" && $0.state == .failed })?.message,

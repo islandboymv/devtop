@@ -482,6 +482,7 @@ public final class StackRunner: @unchecked Sendable {
         env["FORCE_COLOR"] = "0"; env["NO_COLOR"] = "1"; env["TERM"] = "dumb"
         for k in env.keys where k.hasPrefix("DEVTOP_") || k.hasPrefix("__CF") || k == "XPC_SERVICE_NAME" { env[k] = nil }
         for (k, v) in part.env ?? [:] { env[k] = v }
+        DevtopTrust.prepare(&env, base: base)
         return env
     }
 

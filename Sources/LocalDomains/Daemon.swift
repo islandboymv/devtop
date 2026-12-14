@@ -236,9 +236,9 @@ public final class Daemon: @unchecked Sendable {
                           ?? .init("HTTPS", .failed, "The secure connection failed.", fix: "Renew certificates in Domains › HTTPS, then test again."))
         }
         // An app that still thinks it lives on localhost sends the browser back there (a sign-in redirect, an issuer URL).
-        if let away = DomainTest.loopbackRedirect(location) {
-            checks.append(.init("Redirect", .failed, "\(host)/ sends the browser to \(away), so whoever opens the domain ends up on localhost.",
-                                fix: "Point the app's own URL settings (its base URL, issuer or endpoint) at https://\(host) and restart it."))
+        // Another local domain (id.shop.test → auth.shop.test for sign-in) is normal, and noted.
+        if let c = DomainTest.redirectCheck(location, host: host, local: { [store] in $0 == LocalDomainsConfig.statusDomain || store.match($0) != nil }) {
+            checks.append(c)
         }
         return DomainTest(domain: domain, target: route?.target, checks: checks)
     }
