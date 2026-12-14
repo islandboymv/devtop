@@ -82,6 +82,7 @@ struct FlowMap: View {
                     }
                     .allowsHitTesting(false)
                 }
+                legend(shown, addresses, edges)
             }
         }
         .task(id: digest.projects.map(\.root)) { await loadUsage() }
@@ -213,6 +214,36 @@ struct FlowMap: View {
         .help(a.folder.map { a.root + "/" + $0 } ?? a.root)
     }
 
+    /// What the colours on this map mean, listing only the ones it shows.
+    private func legend(_ apps: [App], _ addresses: [Address], _ edges: [Edge]) -> some View {
+        var keys: [(Color, String, String)] = []
+        if addresses.contains(where: { $0.url != nil }) { keys.append((Color(nsColor: Tone.critical.color), "Public", "A public link: anyone on the internet can open it")) }
+        if addresses.contains(where: { $0.url == nil && !$0.local }) { keys.append((Color(nsColor: Tone.info.color), "Local domain", "A domain Devtop serves on this Mac, with HTTPS")) }
+        if addresses.contains(where: { $0.url == nil && $0.local }) { keys.append((Color(nsColor: Tone.neutral.color), "localhost", "A plain localhost address, no domain")) }
+        if apps.contains(where: { !$0.servers.contains(where: \.exposed) }) { keys.append((Color(nsColor: Tone.good.color), "This Mac only", "The app listens on 127.0.0.1: nothing else can reach it")) }
+        if apps.contains(where: { $0.servers.contains(where: \.exposed) }) { keys.append((Color(nsColor: Tone.warning.color), "Open to the network", "The app listens on every address: other devices on your network can reach it")) }
+        let busy = edges.contains(where: \.busy)
+        return HStack(spacing: 14) {
+            ForEach(keys, id: \.1) { c, label, tip in
+                HStack(spacing: 5) {
+                    RoundedRectangle(cornerRadius: 1.5).fill(c).frame(width: 3, height: 11)
+                    Text(label)
+                }
+                .help(tip)
+            }
+            if busy {
+                HStack(spacing: 5) {
+                    Capsule().fill(Color(nsColor: Tone.good.color).opacity(0.7)).frame(width: 14, height: 2)
+                    Text("Traffic now")
+                }
+                .help("A green line carries requests right now; a grey one is idle")
+            }
+            Spacer(minLength: 0)
+        }
+        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        .padding(.horizontal, Metrics.cardPadding).padding(.bottom, 12)
+    }
+
     /// The parts of one project, boxed together under its name, each followed by the parts it calls.
     private func projectGroup(_ g: [App], all: [App]) -> some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -266,7 +297,8 @@ struct FlowMap: View {
     }
 
     private func serviceNode(_ s: Service, users: Int) -> some View {
-        node(accent: Color(nsColor: Theme.memory), action: { model.show(.databases) }) {
+        // Neutral: the colours of the other columns carry meaning (reachable from where), a database's doesn't.
+        node(accent: Color(nsColor: Tone.neutral.color).opacity(0.5), action: { model.show(.databases) }) {
             HStack(spacing: 8) {
                 Image(nsImage: Icons.icon(s.server.proc, side: 20)).resizable().interpolation(.high).frame(width: 20, height: 20)
                 VStack(alignment: .leading, spacing: 1) {
