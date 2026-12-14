@@ -132,4 +132,13 @@ final class ProjectToolsTests: XCTestCase {
         _ = try DevtopTools.control("stop", ["project": "bakery", "part": "worker"], e)
         XCTAssertEqual(asked.urls.first?.query, "root=\(root)&part=worker")
     }
+
+    func testALaravelAppThatSchedulesCommandsGetsASchedulerPart() {
+        let root = bakery()
+        XCTAssertFalse(StackSuggest.parts(root: root, registry: nil).contains { $0.name == "api-scheduler" })
+        write(root + "/api/app/Console/Kernel.php", "// $schedule->command('inspire')->hourly();")
+        XCTAssertFalse(StackSuggest.parts(root: root, registry: nil).contains { $0.name == "api-scheduler" }, "a commented-out line")
+        write(root + "/api/routes/console.php", "Schedule::command('orders:prune')->daily();")
+        XCTAssertEqual(StackSuggest.parts(root: root, registry: nil).first { $0.name == "api-scheduler" }?.command, "php artisan schedule:work")
+    }
 }

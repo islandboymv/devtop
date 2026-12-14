@@ -174,6 +174,8 @@ public enum StackSuggest {
                    !["", "sync", "null"].contains(q) {
                     parts.append(.init(name: folder.isEmpty ? "queue" : name + "-queue", folder: folder, command: "php artisan queue:listen --tries=1"))
                 }
+                // Scheduled commands only run while something runs the scheduler: schedule:work does, once a minute.
+                if schedules(dir) { parts.append(.init(name: folder.isEmpty ? "scheduler" : name + "-scheduler", folder: folder, command: "php artisan schedule:work")) }
                 if let dev = script(dir, "dev"), !orchestrates(dev) { parts.append(.init(name: folder.isEmpty ? "vite" : name + "-vite", folder: folder, command: runner(dir) + " run dev")) }
             } else if let dev = script(dir, "dev") ?? script(dir, "start") {
                 let api = ["backend", "api", "server"].contains { name.lowercased().contains($0) }
@@ -244,6 +246,20 @@ public enum StackSuggest {
         return "npm"
     }
     /// The port goes on the command line the way each tool expects, so the server can't drift to another port.
+    /// A Laravel app that schedules commands: Schedule:: in routes/console.php, withSchedule in bootstrap/app.php,
+    /// or $schedule-> in an older app/Console/Kernel.php.
+    static func schedules(_ dir: String) -> Bool {
+        let files = [("routes/console.php", "Schedule::"), ("bootstrap/app.php", "withSchedule"), ("app/Console/Kernel.php", "$schedule->")]
+        return files.contains { f, mark in
+            guard let t = try? String(contentsOfFile: dir + "/" + f, encoding: .utf8) else { return false }
+            // Lines that are comments don't count (the stock Kernel shows `// $schedule->command('inspire')`).
+            return t.split(whereSeparator: \.isNewline).contains { l in
+                let x = l.trimmingCharacters(in: .whitespaces)
+                return x.contains(mark) && !x.hasPrefix("//") && !x.hasPrefix("*") && !x.hasPrefix("#")
+            }
+        }
+    }
+
     /// The port a dev script names itself: -p 3006, --port=4100, --port 4100, PORT=4100.
     static func pinned(_ script: String) -> UInt16? {
         guard let r = script.range(of: #"(?:(?:^|\s)(?:-p|--port)[ =]|PORT=)(\d{2,5})\b"#, options: .regularExpression) else { return nil }
