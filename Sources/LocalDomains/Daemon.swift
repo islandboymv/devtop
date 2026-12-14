@@ -70,6 +70,7 @@ public final class Daemon: @unchecked Sendable {
         dns = DNSServer(store: store, settings: settings, address: { [weak self] in self?.answerAddress() ?? "127.0.0.1" })
         channels.append(try Proxy.serve(proxy, host: "127.0.0.1", port: Int(settings.httpPort), secure: false))
         channels.append(try Proxy.serve(proxy, host: "127.0.0.1", port: Int(settings.httpsPort), secure: true))
+        listenOnAlias()
         channels += try dns.start(group: group)
         channels.append(try API(self).serve(group: group, socket: LocalDomainsConfig.socket))
         store.changed = { [weak self] _ in self?.syncHelper() }
@@ -79,6 +80,12 @@ public final class Daemon: @unchecked Sendable {
         if n.routes + n.projects > 0 { say("imported from LocalDock: \(n.routes) domains, \(n.projects) projects") }
         syncHelper()
         DispatchQueue.global().async { Autostart.runOncePerBoot(self.say) }
+        // The helper adds the alias after devtopd starts (and again after a restart of the Mac): listen there once it exists.
+        let aliasTimer = DispatchSource.makeTimerSource(queue: .main)
+        aliasTimer.schedule(deadline: .now() + 2, repeating: 5)
+        aliasTimer.setEventHandler { [weak self] in self?.listenOnAlias() }
+        aliasTimer.resume()
+        Self.timers.append(aliasTimer)
 
         for s in [SIGTERM, SIGINT] {
             signal(s, SIG_IGN)
@@ -90,6 +97,21 @@ public final class Daemon: @unchecked Sendable {
         dispatchMain()
     }
     private static var signals: [DispatchSourceSignal] = []
+    private static var timers: [DispatchSourceTimer] = []
+    private var aliasChannels: [Channel] = []
+
+    /// Listens on Devtop's loopback address as well, where the helper's pf rules send ports 80 and 443. Done once the
+    /// address is on lo0; until then only 127.0.0.1 is used (an older helper forwards there).
+    func listenOnAlias() {
+        guard aliasChannels.isEmpty, settings.address != "127.0.0.1", Self.hasAddress(settings.address) else { return }
+        do {
+            let http = try Proxy.serve(proxy, host: settings.address, port: Int(settings.httpPort), secure: false)
+            do { aliasChannels = [http, try Proxy.serve(proxy, host: settings.address, port: Int(settings.httpsPort), secure: true)] }
+            catch { try? http.close().wait(); throw error }
+            channels += aliasChannels
+            say("listening on \(settings.address) too: http :\(settings.httpPort), https :\(settings.httpsPort)")
+        } catch { say("couldn't listen on \(settings.address): \(error)") }
+    }
 
     func stop() {
         say("stopping")

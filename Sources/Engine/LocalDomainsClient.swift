@@ -129,7 +129,8 @@ public struct DaemonClient: Sendable {
 public struct HelperState: Codable, Hashable, Sendable {
     /// The loopback address Devtop's names resolve to (added to lo0 as an alias).
     public var address: String
-    /// devtopd's HTTP and HTTPS listeners on 127.0.0.1; ports 80 and 443 on `address` are forwarded to them. nil = no forwarding.
+    /// devtopd's HTTP and HTTPS ports (it listens on 127.0.0.1 and on `address`); ports 80 and 443 on `address` are
+    /// forwarded to them on `address`. nil = no forwarding.
     public var httpTarget: UInt16?
     public var httpsTarget: UInt16?
     /// devtopd's DNS port on 127.0.0.1, written into each resolver file.
@@ -164,7 +165,7 @@ public struct HelperRequest: Codable, Sendable {
 }
 
 public enum LocalDomainsHelper {
-    public static let version = 2
+    public static let version = 3
     public static let socket = "/var/run/\(LocalDomainsConfig.helperLabel).sock"
     public static let binary = "/Library/PrivilegedHelperTools/\(LocalDomainsConfig.helperLabel)"
     public static let plist = "/Library/LaunchDaemons/\(LocalDomainsConfig.helperLabel).plist"
@@ -190,12 +191,15 @@ public enum LocalDomainsHelper {
     public static func resolverFile(_ name: String, dnsPort: UInt16) -> String {
         "\(marker) for \(name). Devtop removes it when the domain is removed.\nnameserver 127.0.0.1\nport \(dnsPort)\n"
     }
-    /// The pf rules: only the alias address is forwarded, so 127.0.0.1:80 stays with whatever owns it.
+    /// The pf rules: only the alias address is forwarded, so 127.0.0.1:80 stays with whatever owns it. The ports go to
+    /// devtopd on the alias too, not on 127.0.0.1: macOS's pf loses the replies to direct connections to a port that
+    /// is the target of a loopback redirect, so 127.0.0.1:<http> would hang for anything dialling it straight (tunnels,
+    /// the link gate, a browser). devtopd listens on both addresses.
     public static func rules(address: String, http: UInt16, https: UInt16) -> String {
         """
         # Added by Devtop: ports 80 and 443 on Devtop's own loopback address go to devtopd, which runs without root.
-        rdr pass on lo0 inet proto tcp from any to \(address) port 80 -> 127.0.0.1 port \(http)
-        rdr pass on lo0 inet proto tcp from any to \(address) port 443 -> 127.0.0.1 port \(https)
+        rdr pass on lo0 inet proto tcp from any to \(address) port 80 -> \(address) port \(http)
+        rdr pass on lo0 inet proto tcp from any to \(address) port 443 -> \(address) port \(https)
 
         """
     }

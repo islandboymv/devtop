@@ -139,7 +139,8 @@ final class LocalDomainsTests: XCTestCase {
         s = ok; s.resolvers = ["../../etc/passwd"]; XCTAssertFalse(LocalDomainsHelper.problems(s).isEmpty)
         s = ok; s.resolvers = ["shop.test/x"]; XCTAssertFalse(LocalDomainsHelper.problems(s).isEmpty)
         XCTAssertTrue(LocalDomainsHelper.resolverFile("shop.test", dnsPort: 8153).hasPrefix(LocalDomainsHelper.marker))
-        XCTAssertTrue(LocalDomainsHelper.rules(address: "127.77.0.1", http: 8180, https: 8143).contains("to 127.77.0.1 port 80 -> 127.0.0.1 port 8180"))
+        XCTAssertTrue(LocalDomainsHelper.rules(address: "127.77.0.1", http: 8180, https: 8143).contains("to 127.77.0.1 port 80 -> 127.77.0.1 port 8180"))
+        XCTAssertFalse(LocalDomainsHelper.rules(address: "127.77.0.1", http: 8180, https: 8143).contains("-> 127.0.0.1"), "127.0.0.1:8180 must not be a redirect target")
     }
 
     func testKubernetesEnvironmentCommand() {
