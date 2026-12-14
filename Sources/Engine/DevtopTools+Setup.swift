@@ -3,6 +3,308 @@ import Foundation
 extension DevtopTools {
     /// Domains, mail and .env: what an assistant needs to set a project up the way the app does.
     static func setupTools(_ env: Env) -> [MCPTool] {
-        []
+        let project: [String: any Sendable] = ["type": "string", "description": "The project's folder name, such as shop. Leave out to use the project the folder below is in."]
+        let folder: [String: any Sendable] = ["type": "string", "description": "The folder you are working in; Devtop picks the project (and the part) it belongs to."]
+        let part: [String: any Sendable] = ["type": "string", "description": "One part of the project: its name in Devtop (web, api) or its folder (backend). Leave out for all of them."]
+        let domain: [String: any Sendable] = ["type": "string", "description": "The local domain, such as shop.test or *.shop.test."]
+        return [
+            MCPTool("add_domain", "Give a local port a domain such as shop.test, served by Devtop with HTTPS (or HTTP only). Name a project, and its part, to show it on that project's card; the part's port is used when no port or url is given. Says whether the port answers.",
+                    changes: true, properties: ["domain": domain,
+                                                "port": ["type": "integer", "description": "The port on this Mac it sends to."],
+                                                "url": ["type": "string", "description": "Instead of a port: where it sends to, such as http://127.0.0.1:8000."],
+                                                "http_only": ["type": "boolean", "description": "Serve it over plain HTTP. HTTPS from Devtop's own certificate authority is the default."],
+                                                "project": project, "folder": folder,
+                                                "part": ["type": "string", "description": "The part of the project the domain is for, such as web or api."]],
+                    required: ["domain"]) { a in
+                try addDomain(a, env)
+            },
+            MCPTool("remove_domain", "Remove a local domain from Devtop. The app it pointed at keeps running.",
+                    changes: true, properties: ["domain": domain], required: ["domain"]) { a in
+                try removeDomain(a)
+            },
+            MCPTool("test_domain", "Check a local domain end to end: whether the name resolves, its certificate, whether the app behind it answers, and Devtop's proxy, with a fix for whatever fails.",
+                    properties: ["domain": domain], required: ["domain"]) { a in
+                try testDomain(a)
+            },
+            MCPTool("connect_mail", "Send a project's email to Devtop's mail catcher (SMTP 127.0.0.1:8135) by setting its .env, so sign-up and password-reset mail can be read with read_mail and nothing reaches real inboxes. Says where its mail went before. Devtop keeps a copy of the old .env. Restart the part afterwards.",
+                    changes: true, properties: ["project": project, "folder": folder, "part": part]) { a in
+                try connectMail(a, env)
+            },
+            MCPTool("check_env", "Is the project's .env complete? For each part: settings its .env.example names that .env lacks, empty settings, ones still holding the example's placeholder, and runtime versions (node, php…) that don't match what the project asks for. Only key names are shown, never values.",
+                    properties: ["project": project, "folder": folder, "part": part]) { a in
+                try checkEnv(a, env)
+            },
+            MCPTool("fill_env_from_example", "Create a part's .env from its .env.example, or add the settings .env lacks with the example's values, like the Fix button on the project's Health card. Existing settings are never changed; Devtop keeps a copy of the old .env. Fill in real values afterwards.",
+                    changes: true, properties: ["project": project, "folder": folder, "part": part]) { a in
+                try fillEnv(a, env)
+            },
+        ]
+    }
+
+    // MARK: - Domains
+
+    static let domainsOff = "Devtop's local domains aren't set up or devtopd isn't running. The developer has to run setup in Devtop › Domains (it asks for their admin password); don't try to set it up yourself."
+
+    /// "shop.test", "https://Shop.test/", "shop.test:443/path" all mean shop.test.
+    static func domainName(_ raw: String) -> String {
+        var h = raw.trimmingCharacters(in: .whitespaces)
+        if let r = h.range(of: "://") { h = String(h[r.upperBound...]) }
+        if let slash = h.firstIndex(of: "/") { h = String(h[..<slash]) }
+        return DomainName.normalize(h)
+    }
+
+    /// Runs a devtopd call, turning "not running" into words an assistant can pass on.
+    static func daemon<T>(_ work: () throws -> T) throws -> T {
+        do { return try work() } catch DaemonClient.Failure.offline { throw ToolFailure(domainsOff) } catch let e as DaemonClient.Failure { throw ToolFailure(e.localizedDescription) }
+    }
+
+    /// The route add_domain would save, checked the way the app and `devtop domains add` check it. No network.
+    static func domainRoute(_ a: [String: Any], _ env: Env) throws -> DomainRoute {
+        guard let raw = a.string("domain") else { throw ToolFailure("Give the domain, such as shop.test.") }
+        let name = domainName(raw)
+        guard DomainName.valid(name, wildcard: true) else { throw ToolFailure("\(raw) isn't a domain Devtop can serve. Use letters, digits and hyphens with at least two labels, such as shop.test or *.shop.test.") }
+        var port = a.int("port").flatMap(UInt16.init(exactly:))
+        if a.int("port") != nil, port == nil || port == 0 { throw ToolFailure("\(a.int("port")!) isn't a port number.") }
+        var root: String?, partName: String?
+        if a.string("project") != nil || a.string("folder") != nil || a.string("part") != nil {
+            let st = try stack(a, env)
+            root = st.root
+            if let p = a.string("part") {
+                guard let sp = st.parts.first(where: { $0.name.lowercased() == p.lowercased() }) ?? st.parts.first(where: { $0.folder == p }) else {
+                    throw ToolFailure("\(st.name) has no part called \(p). Parts: \(st.parts.map(\.name).joined(separator: ", "))")
+                }
+                partName = sp.name
+                if port == nil, a.string("url") == nil { port = sp.port }
+            } else if let port {
+                partName = st.parts.first { $0.port == port }?.name
+            } else if a.string("url") == nil {
+                let withPorts = st.parts.filter { $0.port != nil }
+                guard withPorts.count == 1 else {
+                    throw ToolFailure(withPorts.isEmpty ? "\(st.name) has no part with a port. Give the port." : "\(st.name) has several parts (\(withPorts.map { "\($0.name) :\($0.port!)" }.joined(separator: ", "))). Say which one with `part`, or give the port.")
+                }
+                partName = withPorts[0].name; port = withPorts[0].port
+            }
+        }
+        let target: String
+        if let u = a.string("url") {
+            target = u.trimmingCharacters(in: .whitespaces)
+        } else if let port {
+            target = "http://127.0.0.1:\(port)"
+        } else {
+            throw ToolFailure("Give the port it sends to, or a url.")
+        }
+        // Linked to a project, the app keeps the Host header, as the project's card does.
+        let r = DomainRoute(domain: name, target: target, tls: a.bool("http_only") ? .none : .local, preserveHost: root != nil, project: root, part: partName)
+        if let problem = r.problems().first { throw ToolFailure(problem) }
+        return r
+    }
+
+    static func addDomain(_ a: [String: Any], _ env: Env, client: DaemonClient = DaemonClient()) throws -> String {
+        let r = try domainRoute(a, env)
+        let routes = try daemon { try client.routes() }
+        if let old = routes.first(where: { $0.domain == r.domain }) {
+            throw ToolFailure("\(r.domain) already exists and goes to \(old.target)\(old.project.map { " for \(($0 as NSString).lastPathComponent)" } ?? ""). Remove it first with remove_domain to point it elsewhere.")
+        }
+        let made = try daemon { try client.add(r) }
+        let settings = (try? client.status())?.settings ?? .load()
+        let forwarded = (try? LocalDomainsHelper.status()).map { $0.aliased && $0.forwarding } ?? false
+        var out = "Added \(made.url(settings, forwarded: forwarded)) → \(made.target)"
+        if let p = made.project { out += " for \((p as NSString).lastPathComponent)\(made.part.map { " · \($0)" } ?? "")" }
+        out += "."
+        if let port = made.localPort {
+            out += SystemLookup.connects(host: "127.0.0.1", port: port, timeout: 0.3)
+                ? " Port \(port) answers."
+                : " Nothing answers on port \(port) yet; start the app, then open the address."
+        }
+        if made.secure, LocalDomainsInstaller.trusted() == false { out += " The browser won't trust its HTTPS until the developer trusts Devtop's certificate authority in Devtop › Domains." }
+        return out
+    }
+
+    static func removeDomain(_ a: [String: Any], client: DaemonClient = DaemonClient()) throws -> String {
+        guard let raw = a.string("domain") else { throw ToolFailure("Give the domain, such as shop.test.") }
+        let name = domainName(raw)
+        let routes = try daemon { try client.routes() }
+        guard let r = routes.first(where: { $0.domain == name }) else {
+            throw ToolFailure("There's no local domain called \(name).\(routes.isEmpty ? "" : " Domains: " + routes.map(\.domain).joined(separator: ", "))")
+        }
+        try daemon { try client.remove(r.id) }
+        return "Removed \(r.domain). It no longer sends to \(r.target)."
+    }
+
+    static func testDomain(_ a: [String: Any], client: DaemonClient = DaemonClient()) throws -> String {
+        guard let raw = a.string("domain") else { throw ToolFailure("Give the domain, such as shop.test.") }
+        let t = try daemon { try client.test(domainName(raw)) }
+        return domainTestText(t)
+    }
+
+    static func domainTestText(_ t: DomainTest) -> String {
+        var lines = ["\(t.domain): \(t.ok ? "everything works" : "needs attention")\(t.target.map { " (goes to \($0))" } ?? "")"]
+        for k in t.checks {
+            lines.append("\(k.state == .ok ? "OK" : k.state == .skipped ? "SKIPPED" : "FAILED") \(k.name): \(k.message)")
+            if k.state == .failed, let f = k.fix { lines.append("  Fix: \(f)") }
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    // MARK: - Parts' folders
+
+    /// The project's app folders (relative; "" is the root) the arguments pick: a part named by its Devtop name or
+    /// its folder, else the part `folder` is inside, else every part.
+    static func partFolders(_ st: Stack, _ a: [String: Any]) throws -> [String] {
+        let found = ProjectPart.read(st.root).map(\.folder)
+        if let p = a.string("part") {
+            let want = p.trimmingCharacters(in: CharacterSet(charactersIn: "/ ")).lowercased()
+            if let sp = st.parts.first(where: { $0.name.lowercased() == want }) { return [sp.folder] }
+            if let f = found.first(where: { $0.lowercased() == want || ($0 as NSString).lastPathComponent.lowercased() == want }) { return [f] }
+            if want.isEmpty || want == "." { return [""] }
+            let names = Array(Set(st.parts.map(\.name) + found.filter { !$0.isEmpty })).sorted()
+            throw ToolFailure("\(st.name) has no part called \(p). Parts: \(names.joined(separator: ", "))")
+        }
+        if let f = a.string("folder").map({ URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath).standardizedFileURL.path }), f.hasPrefix(st.root + "/") {
+            let rel = String(f.dropFirst(st.root.count + 1))
+            let folders = Set(found + st.parts.map(\.folder)).filter { !$0.isEmpty }
+            if let inside = folders.filter({ rel == $0 || rel.hasPrefix($0 + "/") }).max(by: { $0.count < $1.count }) { return [inside] }
+        }
+        return found
+    }
+    static func dir(_ st: Stack, _ folder: String) -> String { folder.isEmpty ? st.root : st.root + "/" + folder }
+    static func label(_ st: Stack, _ folder: String) -> String { folder.isEmpty ? st.name : st.name + " · " + folder }
+
+    // MARK: - Mail
+
+    /// The .env lines that send an app's mail to Devtop's inbox, as the app writes them: Laravel's MAIL_* (switching a
+    /// log or array mailer to smtp), else the common SMTP_* ones. A non-Laravel app whose .env already uses MAIL_* or
+    /// Django's EMAIL_* gets those pointed here too, so the names it reads change.
+    public static func mailLines(laravel: Bool, existing: String = "") -> [String] {
+        let port = mailPort
+        if laravel { return ["MAIL_MAILER=smtp", "MAIL_HOST=127.0.0.1", "MAIL_PORT=\(port)", "MAIL_USERNAME=null", "MAIL_PASSWORD=null", "MAIL_ENCRYPTION=null"] }
+        var lines = ["SMTP_HOST=127.0.0.1", "SMTP_PORT=\(port)", "SMTP_SECURE=false"]
+        let have = Set(EnvCheck.keys(existing))
+        for (host, portKey) in [("MAIL_HOST", "MAIL_PORT"), ("EMAIL_HOST", "EMAIL_PORT")] where have.contains(host) || have.contains(portKey) {
+            lines += ["\(host)=127.0.0.1", "\(portKey)=\(port)"]
+        }
+        if have.contains("MAIL_MAILER") { lines.append("MAIL_MAILER=smtp") }
+        return lines
+    }
+    static let mailPort: UInt16 = 8135
+
+    /// Where an app's mail goes, from the .env files it reads.
+    static func mailSetting(_ dir: String) -> MailSetting? {
+        MailSetting.parse([".env", ".env.development", ".env.local", ".env.development.local"].compactMap { try? String(contentsOfFile: dir + "/" + $0, encoding: .utf8) }.joined(separator: "\n"))
+    }
+    static func describe(_ m: MailSetting?) -> String {
+        guard let m else { return "no mail settings" }
+        if m.sendsTo(port: mailPort) { return "Devtop's mail catcher (127.0.0.1:\(mailPort))" }
+        switch m.mailer {
+        case "log": return "the log (mailer log)"
+        case "array": return "memory only (mailer array)"
+        case "smtp": return "SMTP \(m.host ?? "?"):\(m.port.map(String.init) ?? "?")"
+        default: return "\(m.mailer)\(m.host.map { " (\($0))" } ?? "")"
+        }
+    }
+
+    static func connectMail(_ a: [String: Any], _ env: Env) throws -> String {
+        let st = try stack(a, env)
+        var folders = try partFolders(st, a)
+        if folders.count > 1 {
+            // The part that sends mail: a Laravel app, else the one with mail settings.
+            let senders = folders.filter { FileManager.default.fileExists(atPath: dir(st, $0) + "/artisan") || mailSetting(dir(st, $0)) != nil }
+            guard senders.count == 1 else {
+                throw ToolFailure("\(st.name) has several parts (\(folders.map { $0.isEmpty ? "(root)" : $0 }.joined(separator: ", "))). Say which one sends the mail with `part`.")
+            }
+            folders = senders
+        }
+        guard let f = folders.first else { throw ToolFailure("\(st.name) has no app folder to set up.") }
+        let d = dir(st, f), name = label(st, f)
+        let before = mailSetting(d)
+        if before?.sendsTo(port: mailPort) == true { return "\(name) already sends its mail to Devtop's mail catcher. Nothing changed." }
+        let laravel = FileManager.default.fileExists(atPath: d + "/artisan")
+        let existing = (try? String(contentsOfFile: d + "/.env", encoding: .utf8)) ?? ""
+        let lines = mailLines(laravel: laravel, existing: existing)
+        do { try DBTools.applyEnv(root: st.root, lines: lines, folder: d) } catch { throw ToolFailure("Couldn't write \(name)'s .env: \(error.localizedDescription)") }
+        let after = mailSetting(d)
+        var out = "\(name) sent its mail to \(describe(before)); its .env now sets \(lines.compactMap { $0.split(separator: "=").first.map(String.init) }.joined(separator: ", "))."
+        if after?.sendsTo(port: mailPort) == true {
+            out += " Mail now goes to Devtop's mail catcher; read it with read_mail."
+        } else {
+            out += " Its settings still say \(describe(after)): another file (.env.local) or a setting such as MAILER_DSN wins, so check how the app reads its mail settings."
+        }
+        out += " Devtop kept a copy of the old .env. Restart \(name) (restart_project) to pick it up."
+        if !laravel { out += " If the app reads other names for its SMTP host and port, point those at 127.0.0.1:\(mailPort) too." }
+        return out
+    }
+
+    // MARK: - .env
+
+    struct EnvReport: Equatable {
+        var folder: String
+        var example: String?
+        var hasEnv: Bool
+        var missing: [String] = []
+        /// Empty in .env though the example gives a value.
+        var empty: [String] = []
+        /// Empty in both, usually fine (optional services, passwords for local servers).
+        var emptyToo: [String] = []
+        var placeholders: [String] = []
+        var versions: [EnvCheck.Version] = []
+        var ok: Bool { (example == nil || hasEnv) && missing.isEmpty && empty.isEmpty && placeholders.isEmpty && versions.allSatisfy(\.ok) }
+    }
+
+    static func envReport(_ dir: String, folder: String, installed: (String) -> String?) -> EnvReport {
+        let c = EnvCheck.check(dir, installed: installed)
+        var r = EnvReport(folder: folder, example: c.example, hasEnv: c.hasEnv, missing: c.missing, versions: c.versions)
+        let envText = (try? String(contentsOfFile: EnvSecrets.envPath(dir), encoding: .utf8)) ?? ""
+        let exText = c.example.flatMap { try? String(contentsOfFile: dir + "/" + $0, encoding: .utf8) } ?? ""
+        let values = EnvSecrets.values(envText), example = EnvSecrets.values(exText)
+        for k in EnvSecrets.keys(envText) where (values[k] ?? "").isEmpty {
+            if !(example[k] ?? "").isEmpty { r.empty.append(k) } else { r.emptyToo.append(k) }
+        }
+        if !envText.isEmpty, !exText.isEmpty { r.placeholders = ProjectHealth.placeholders(env: envText, example: exText) }
+        return r
+    }
+
+    static func checkEnv(_ a: [String: Any], _ env: Env, installed: ((String, String) -> String?)? = nil) throws -> String {
+        let st = try stack(a, env)
+        let ask = installed ?? { tool, dir in EnvCheck.installed(tool, in: dir) }
+        var out: [String] = []
+        for f in try partFolders(st, a) {
+            let d = dir(st, f)
+            let r = envReport(d, folder: f, installed: { ask($0, d) })
+            var lines = ["\(label(st, f)):"]
+            if r.example == nil { lines.append("  No .env.example to compare with.") }
+            if !r.hasEnv {
+                lines.append(r.example.map { "  No .env yet. fill_env_from_example creates it from \($0)." } ?? "  No .env.")
+            }
+            if !r.missing.isEmpty { lines.append("  Missing from .env (\(r.example ?? "example") has them): " + r.missing.joined(separator: ", ")) }
+            if !r.empty.isEmpty { lines.append("  Empty, though the example gives a value: " + r.empty.joined(separator: ", ")) }
+            if !r.placeholders.isEmpty { lines.append("  Still the example's placeholder: " + r.placeholders.joined(separator: ", ")) }
+            if !r.emptyToo.isEmpty { lines.append("  Empty here and in the example (often fine): " + r.emptyToo.joined(separator: ", ")) }
+            for v in r.versions where !v.ok { lines.append("  \(v.tool) \(v.found ?? "?") is installed, but \(v.file) asks for \(v.wanted).") }
+            if r.ok, r.hasEnv { lines.append(r.example.map { "  Has every setting \($0) names." } ?? "  Has a .env.") }
+            out.append(lines.joined(separator: "\n"))
+        }
+        if out.isEmpty { throw ToolFailure("\(st.name) has no app folder to check.") }
+        return out.joined(separator: "\n") + "\n(Key names only; values are never shown.)"
+    }
+
+    static func fillEnv(_ a: [String: Any], _ env: Env) throws -> String {
+        let st = try stack(a, env)
+        var out: [String] = []
+        for f in try partFolders(st, a) {
+            let d = dir(st, f), name = label(st, f)
+            let c = EnvCheck.check(d)
+            guard let ex = c.example else { out.append("\(name): no .env.example, so nothing to fill from."); continue }
+            if !c.hasEnv {
+                do { try EnvSecrets.createEnv(d, from: ex, root: st.root) } catch { throw ToolFailure("Couldn't create \(name)'s .env: \(error.localizedDescription)") }
+                out.append("\(name): created .env from \(ex) with \(EnvCheck.keys((try? String(contentsOfFile: d + "/.env", encoding: .utf8)) ?? "").count) settings.")
+            } else if c.missing.isEmpty {
+                out.append("\(name): .env already has every setting \(ex) names.")
+            } else {
+                do { try DBTools.applyEnv(root: st.root, lines: EnvCheck.exampleLines(d, ex, keys: c.missing), folder: d) } catch { throw ToolFailure("Couldn't write \(name)'s .env: \(error.localizedDescription)") }
+                out.append("\(name): added \(c.missing.joined(separator: ", ")) from \(ex). Devtop kept a copy of the old .env.")
+            }
+        }
+        if out.isEmpty { throw ToolFailure("\(st.name) has no app folder to fill.") }
+        return out.joined(separator: "\n") + "\nThe new settings hold the example's values: fill in real ones (check_env lists placeholders) and restart the project."
     }
 }
