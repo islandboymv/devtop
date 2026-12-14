@@ -69,7 +69,7 @@ final class SetupToolsTests: XCTestCase {
         let e = monorepo()
         for work in [{ try DevtopTools.addDomain(["domain": "bakery.test", "port": 4190], e, client: self.offline) },
                      { try DevtopTools.removeDomain(["domain": "bakery.test"], client: self.offline) },
-                     { try DevtopTools.testDomain(["domain": "bakery.test"], client: self.offline) }] {
+                     { try DevtopTools.testDomain(["domain": "bakery.test"], DevtopTools.Env(), client: self.offline) }] {
             XCTAssertThrowsError(try work()) { XCTAssertTrue($0.localizedDescription.contains("Devtop › Domains"), $0.localizedDescription) }
         }
     }
@@ -265,5 +265,28 @@ final class SetupToolsTests: XCTestCase {
         let tools = Dictionary(uniqueKeysWithValues: DevtopTools.setupTools(DevtopTools.Env()).map { ($0.name, $0) })
         XCTAssertEqual(Set(tools.keys), ["add_domain", "remove_domain", "test_domain", "connect_mail", "check_env", "fill_env_from_example"])
         XCTAssertEqual(Set(tools.values.filter(\.changes).map(\.name)), ["add_domain", "remove_domain", "connect_mail", "fill_env_from_example"])
+    }
+
+    func testDatabaseURLUnderOtherKeys() {
+        let a = ProjectDB.parse("DB_URL=postgresql://baker:pw@127.0.0.1:5433/bakery\n", project: "bakery")
+        XCTAssertEqual(a.first?.engine, "postgresql"); XCTAssertEqual(a.first?.port, 5433); XCTAssertEqual(a.first?.database, "bakery")
+        let b = ProjectDB.parse("ORCHARD_STORE=mysql://root@localhost/orchard\n", project: "orchard")
+        XCTAssertEqual(b.first?.engine, "mysql"); XCTAssertEqual(b.first?.port, 3306)
+        let c = ProjectDB.parse("PGHOST=127.0.0.1\nPGPORT=5440\nPGDATABASE=mill\n", project: "mill")
+        XCTAssertEqual(c.first?.port, 5440); XCTAssertEqual(c.first?.database, "mill")
+        // DATABASE_URL still wins over other URLs.
+        let d = ProjectDB.parse("PRIMARY_DB_URL=mysql://x@127.0.0.1:3307/one\nDATABASE_URL=postgres://x@127.0.0.1/two\n", project: "p")
+        XCTAssertEqual(d.first?.database, "two")
+        XCTAssertTrue(ProjectDB.parse("APP_URL=http://localhost:4000\n", project: "p").isEmpty)
+    }
+
+    func testRedirectToLocalhost() {
+        XCTAssertEqual(DomainTest.loopbackRedirect("http://localhost:3001/unknown-session"), "localhost:3001")
+        XCTAssertEqual(DomainTest.loopbackRedirect("http://127.0.0.1:8000/login"), "127.0.0.1:8000")
+        XCTAssertNil(DomainTest.loopbackRedirect("https://bakery.test/login"))
+        XCTAssertNil(DomainTest.loopbackRedirect(""))
+        let t = DomainTest(domain: "bakery.test", target: nil, checks: [.init("Redirect", .failed, "bakery.test/ sends the browser to localhost:4000, so whoever opens the domain ends up on localhost.")])
+        XCTAssertEqual(t.redirectPort, 4000)
+        XCTAssertFalse(t.ok)
     }
 }

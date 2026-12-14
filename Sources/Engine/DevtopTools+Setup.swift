@@ -28,7 +28,7 @@ extension DevtopTools {
             },
             MCPTool("test_domain", "Check a local domain end to end: whether the name resolves, its certificate, whether the app behind it answers, and Devtop's proxy, with a fix for whatever fails.",
                     properties: ["domain": domain], required: ["domain"]) { a in
-                try testDomain(a)
+                try testDomain(a, env)
             },
             MCPTool("connect_mail", "Send a project's email to Devtop's mail catcher (SMTP 127.0.0.1:8135), so sign-up and password-reset mail can be read with read_mail and nothing reaches real inboxes. Laravel gets MAIL_MAILER=smtp and MAIL_* in .env. Other apps keep the names they use (MAIL_*, SMTP_*, EMAIL_*, a MAILER_DSN-style URL), changed in the env file that wins (.env.development.local, .env.local, .env.development, .env); with none set, the names come from the code. When it can't tell, nothing is written and it says what it found: then give `keys` and `file`. A transport setting that isn't SMTP (MAIL_TRANSPORT=graph, EMAIL_BACKEND…) is reported, and changed only with switch_transport. Devtop keeps a copy of each file. Restart the part afterwards.",
                     changes: true, properties: ["project": project, "folder": folder, "part": part,
@@ -202,10 +202,17 @@ extension DevtopTools {
         return "Removed \(r.domain). It no longer sends to \(r.target)."
     }
 
-    static func testDomain(_ a: [String: Any], client: DaemonClient = DaemonClient()) throws -> String {
+    static func testDomain(_ a: [String: Any], _ env: Env, client: DaemonClient = DaemonClient()) throws -> String {
         guard let raw = a.string("domain") else { throw ToolFailure("Give the domain, such as shop.test.") }
         let t = try daemon { try client.test(domainName(raw)) }
-        return domainTestText(t)
+        var text = domainTestText(t)
+        // The domain sends the browser to localhost: name the settings that still hold that address.
+        if let port = t.redirectPort {
+            let route = (try? client.routes())?.first { $0.domain == t.domain }
+            let st = env.stacks().first { $0.root == route?.project } ?? env.stacks().first { $0.parts.contains { $0.ports.contains(port) } }
+            if let st, let refs = portReferences(st, port: port, part: nil, url: "https://" + t.domain) { text += "\n" + refs }
+        }
+        return text
     }
 
     static func domainTestText(_ t: DomainTest) -> String {

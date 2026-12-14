@@ -342,7 +342,10 @@ struct FlowMap: View {
             return groups.map { p, servers in
                 var seen = Set<Int32>()
                 let procs = servers.map(\.proc).filter { seen.insert($0.pid).inserted }
-                return App(root: a.root, name: p.map { $0.folder.isEmpty ? a.name : $0.name } ?? a.name, servers: servers,
+                // The name the project's saved part gives this server's port (logto), else the folder's.
+                let ports = Set(servers.map(\.port))
+                let saved = model.stacks.stacks.first { $0.root == a.root }?.parts.first { !ports.isDisjoint(with: $0.ports) }?.name
+                return App(root: a.root, name: saved ?? p.map { $0.folder.isEmpty ? a.name : $0.name } ?? a.name, servers: servers,
                            cpu: procs.reduce(0) { $0 + ($1.cpu ?? 0) }, memory: procs.reduce(0) { $0 + ($1.memory ?? 0) },
                            working: a.working, folder: p?.folder ?? "", databases: p?.databases, calls: p?.calls ?? [])
             }
@@ -361,7 +364,7 @@ struct FlowMap: View {
         return out
     }
 
-    /// Running projects with servers, busiest first.
+    /// Running projects with servers, by name: a steady order, so the map doesn't reshuffle as CPU use moves.
     static func apps(_ d: Digest) -> [App] {
         d.projects.compactMap { p -> App? in
             let servers = d.servers.filter { $0.proc.projectRoot == p.root }
@@ -369,7 +372,7 @@ struct FlowMap: View {
             let working = d.agents.contains { $0.projectRoot == p.root && $0.working }
             return App(root: p.root, name: p.name, servers: servers, cpu: p.cpu, memory: p.memory, working: working)
         }
-        .sorted { ($0.working ? 1 : 0, $0.cpu) > ($1.working ? 1 : 0, $1.cpu) }
+        .sorted { ($0.name.lowercased(), $0.root) < ($1.name.lowercased(), $1.root) }
     }
 
     /// Databases and caches listening on this Mac, one per process.

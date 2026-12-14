@@ -295,6 +295,18 @@ public struct DomainTest: Codable, Hashable, Sendable {
     public var ok: Bool { !checks.contains { $0.state == .failed } }
     public var fix: String? { checks.first { $0.state == .failed }?.fix }
     public init(domain: String, target: String?, checks: [Check]) { self.domain = domain; self.target = target; self.checks = checks }
+    /// The localhost address (host:port) a redirect sends the browser to, or nil when it stays off this Mac's loopback.
+    public static func loopbackRedirect(_ location: String) -> String? {
+        guard let c = URLComponents(string: location), let h = c.host?.lowercased(),
+              ["localhost", "127.0.0.1", "0.0.0.0", "::1", "[::1]"].contains(h) || h.hasSuffix(".localhost") else { return nil }
+        return h + (c.port.map { ":\($0)" } ?? "")
+    }
+    /// The port of the localhost address a failed Redirect check names.
+    public var redirectPort: UInt16? {
+        guard let m = checks.first(where: { $0.name == "Redirect" && $0.state == .failed })?.message,
+              let r = m.range(of: #"(?<=:)[0-9]+(?=,)"#, options: .regularExpression) else { return nil }
+        return UInt16(m[r])
+    }
     /// Plain text to paste into an issue or a chat.
     public var report: String {
         var t = "Devtop domain test\nDomain: \(domain)\nResult: \(ok ? "passed" : "needs attention")\n"

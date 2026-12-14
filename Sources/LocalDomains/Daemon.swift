@@ -221,29 +221,39 @@ public final class Daemon: @unchecked Sendable {
         let fwd = helper()?.forwarding == true && Self.hasAddress(settings.address)
         let (ip, hp, sp) = fwd ? (settings.address, UInt16(80), UInt16(443)) : ("127.0.0.1", settings.httpPort, settings.httpsPort)
         func port(_ p: UInt16, _ def: UInt16) -> String { p == def ? "" : ":\(p)" }
-        let http = Self.curl(["--resolve", "\(host):\(hp):\(ip)", "http://\(host)\(port(hp, 80))/"])
+        let httpAnswer = Self.curl(["--resolve", "\(host):\(hp):\(ip)", "http://\(host)\(port(hp, 80))/"])
+        let http = httpAnswer?.code
+        var location = httpAnswer?.location ?? ""
         checks.append(http.map { $0 < 500 && $0 > 0 ? .init("HTTP", .ok, "Answered \($0).") : .init("HTTP", .failed, "Answered \($0).", fix: "Look at the app's own log.") }
                       ?? .init("HTTP", .failed, "No answer on \(ip):\(hp).", fix: "Restart local domains from Domains › Setup."))
         if isStatus || route?.secure == true {
             var args = ["--resolve", "\(host):\(sp):\(ip)", "https://\(host)\(port(sp, 443))/"]
             if isStatus || route?.tls == .local { args = ["--cacert", authority.caPath] + args }
-            let https = Self.curl(args)
+            let httpsAnswer = Self.curl(args)
+            let https = httpsAnswer?.code
+            location = httpsAnswer?.location ?? ""
             checks.append(https.map { $0 < 500 && $0 > 0 ? .init("HTTPS", .ok, "Answered \($0) with a valid certificate.") : .init("HTTPS", .failed, "Answered \($0).", fix: "Look at the app's own log.") }
                           ?? .init("HTTPS", .failed, "The secure connection failed.", fix: "Renew certificates in Domains › HTTPS, then test again."))
+        }
+        // An app that still thinks it lives on localhost sends the browser back there (a sign-in redirect, an issuer URL).
+        if let away = DomainTest.loopbackRedirect(location) {
+            checks.append(.init("Redirect", .failed, "\(host)/ sends the browser to \(away), so whoever opens the domain ends up on localhost.",
+                                fix: "Point the app's own URL settings (its base URL, issuer or endpoint) at https://\(host) and restart it."))
         }
         return DomainTest(domain: domain, target: route?.target, checks: checks)
     }
 
-    /// The status code curl gets, or nil when it couldn't connect or the TLS check failed.
-    static func curl(_ args: [String]) -> Int? {
+    /// The status code curl gets and where a redirect points, or nil when it couldn't connect or the TLS check failed.
+    static func curl(_ args: [String]) -> (code: Int, location: String)? {
         let p = Process(), out = Pipe()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/curl")
-        p.arguments = ["-sS", "-o", "/dev/null", "-w", "%{http_code}", "--max-time", "6"] + args
+        p.arguments = ["-sS", "-o", "/dev/null", "-w", "%{http_code} %{redirect_url}", "--max-time", "6"] + args
         p.standardOutput = out; p.standardError = Pipe()
         guard (try? p.run()) != nil else { return nil }
         let d = out.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
-        guard p.terminationStatus == 0, let code = Int(String(decoding: d, as: UTF8.self)) else { return nil }
-        return code
+        let parts = String(decoding: d, as: UTF8.self).split(separator: " ", maxSplits: 1).map(String.init)
+        guard p.terminationStatus == 0, let first = parts.first, let code = Int(first) else { return nil }
+        return (code, parts.count > 1 ? parts[1].trimmingCharacters(in: .whitespacesAndNewlines) : "")
     }
 }

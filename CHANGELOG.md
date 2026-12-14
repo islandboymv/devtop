@@ -4,9 +4,13 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Changed
+- Request flow keeps its projects in name order instead of busiest first, so the map stops reshuffling as CPU use moves, and labels a part by the name it was saved under.
+
 ### Added
 - Parts can have more ports than their main one (an identity server's admin console beside it), counted wherever ports are claimed, and can start after other parts (`after`) or once a port answers (`wait_for_port`), each waited for until it is ready, up to a minute. The stack editor has columns for both; devtopd's auto-start follows the same order.
-- project_health checks that each part's command can be found on the PATH Devtop starts it with, and that the project's database accepts connections.
+- project_health checks that each part's command can be found on the PATH Devtop starts it with, and that the project's database accepts connections. Databases are found under any URL key (DB_URL, *_DATABASE_URL, POSTGRES_URL), in any postgres:// or mysql:// value, and in PGHOST/PGPORT/PGDATABASE.
+- A domain test fails when the domain sends the browser back to localhost (an app that still thinks it lives on its port), and test_domain names the env settings that still point there.
 - connect_mail edits the mail settings an app already reads, in the env file that wins (.env.local before .env), learns their names from its code when no file has them, writes nothing when it can't tell, and says when mail goes through a provider other than SMTP. The window's Send Its Mail to Devtop does the same. add_domain takes several domains at once and lists the settings that still point at the port.
 - add_project suggests the local domains the Domains screen would (name.test for the front end, api.name.test for the API), as add_domain calls to make once the developer agrees.
 - `devtop mcp` says under each answer when Devtop has been updated since the app connected to it, and how to reconnect for the new tools.
