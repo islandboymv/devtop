@@ -1030,7 +1030,8 @@ struct ProjectPage: View {
             Button(action: back) { Label("Projects", systemImage: "arrow.left") }
                 .buttonStyle(.plain).foregroundStyle(.secondary)
             DetailHeader(icon: LogoStack.logos(fw, side: 48).0, badge: LogoStack.logos(fw, side: 48).1, symbol: "folder",
-                         title: name, status: usage != nil ? ("Running", .good) : ("Stopped", .neutral)) {
+                         // Running means something it serves is up: an agent or shell working in the folder doesn't count.
+                         title: name, status: up > 0 || !servers.isEmpty ? ("Running", .good) : ("Stopped", .neutral)) {
                 if !fw.isEmpty { Chip("shippingbox", fw.prefix(3).map(\.name).joined(separator: " · "), .neutral) }
                 ForEach(routes.prefix(3)) { r in Chip(r.secure ? "lock.fill" : "link", r.sampleHost, .info, help: model.localDomains.url(r)) }
                 if let git { Chip("arrow.triangle.branch", git.summary, git.dirty ? .warning : .neutral) }

@@ -5,6 +5,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ## [Unreleased]
 
 ### Added
+- Parts can have more ports than their main one (an identity server's admin console beside it), counted wherever ports are claimed, and can start after other parts (`after`) or once a port answers (`wait_for_port`), each waited for until it is ready, up to a minute. The stack editor has columns for both; devtopd's auto-start follows the same order.
+- project_health checks that each part's command can be found on the PATH Devtop starts it with, and that the project's database accepts connections.
+- connect_mail edits the mail settings an app already reads, in the env file that wins (.env.local before .env), learns their names from its code when no file has them, writes nothing when it can't tell, and says when mail goes through a provider other than SMTP. The window's Send Its Mail to Devtop does the same. add_domain takes several domains at once and lists the settings that still point at the port.
 - add_project suggests the local domains the Domains screen would (name.test for the front end, api.name.test for the API), as add_domain calls to make once the developer agrees.
 - `devtop mcp` says under each answer when Devtop has been updated since the app connected to it, and how to reconnect for the new tools.
 - `devtop mcp` can set a project up and work in it the way the window does. New tools: add_project, update_project and remove_project (Devtop works out the parts and ports, checked against the port registry); add_domain, remove_domain and test_domain; connect_mail; check_env and fill_env_from_example (key names only, never values); run_tests and last_test_results; read_dumps; project_health (with pending Laravel migrations); list_jobs and retry_failed_jobs; list_databases and query_database (read only).
@@ -49,6 +52,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - **Start from a domain.** A domain with nothing listening has a Start button in place of Open when a saved part starts on its port. When none does, the button opens the project's stack with a new part on that port, so you can say how it starts.
 
 ### Fixed
+- A project's page says Running only when one of its servers is up, not when an agent or a shell is working in its folder.
 - Starting a project right after its parts were changed outside the window starts the new parts, not the ones read before.
 - Stopping a project also stops a part Devtop still runs under a name the project no longer has, and list_projects shows such a part; workers without a port show whether they run.
 - A dev script that pins its own port (`next dev -p 4300`) is run as it is instead of being given the port a second time.
