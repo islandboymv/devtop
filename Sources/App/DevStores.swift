@@ -89,7 +89,7 @@ final class Watchers: @unchecked Sendable {
             StackFile.path = d + "/stacks.json"; StackRunner.logs = d + "/logs"
             runner = StackRunner(file: d + "/running.json")
         } else { runner = StackRunner() }
-        stacks = StackFile.load()
+        stacks = StackFile.load(); stacksSeen = StackFile.modified()
         if Demo.on { // one crash and one port clash, so both can be seen and captured
             crashes[Demo.ml + "|worker"] = Crash(exit: .init(code: 1, signal: nil), at: Date().addingTimeInterval(-240),
                                                   tail: ["celery worker starting", "redis.exceptions.ConnectionError: Error 61 connecting to localhost:6380. Connection refused."], log: StackRunner.logPath(Demo.ml, "worker"))
@@ -254,12 +254,34 @@ final class Watchers: @unchecked Sendable {
         let config = isNew ? ProjectConfig.load(s.root) : nil
         if let c = config, s.autoStart == nil, c.autoStart == true { s.autoStart = true }
         defer { if let config { added(s, config) } }
-        if let i = stacks.firstIndex(where: { $0.root == s.root }) { stacks[i] = s } else { stacks.append(s) }
-        stacks.sort { $0.name.lowercased() < $1.name.lowercased() }
+        // Saved into the list as it is on disk, so a project added meanwhile by `devtop mcp` or the command line stays.
+        let saved = StackFile.update { all in
+            if let i = all.firstIndex(where: { $0.root == s.root }) { all[i] = s } else { all.append(s) }
+        }
+        stacks = saved.sorted { $0.name.lowercased() < $1.name.lowercased() }
+        stacksSeen = StackFile.modified()
         suggestions.removeAll { $0.root == s.root }
-        StackFile.save(stacks)
     }
-    func remove(_ s: Stack) { stacks.removeAll { $0.root == s.root }; StackFile.save(stacks) }
+    func remove(_ s: Stack) {
+        stacks = StackFile.update { $0.removeAll { $0.root == s.root } }.sorted { $0.name.lowercased() < $1.name.lowercased() }
+        stacksSeen = StackFile.modified()
+    }
+
+    /// When the saved list was last read or written here.
+    private var stacksSeen: Date?
+    /// Picks up projects added, changed or removed outside the window (`devtop mcp`, the command line, a hand edit).
+    /// New ones get what their .devtop.yaml names, as if they had been added here.
+    func reloadIfChanged() {
+        let m = StackFile.modified()
+        guard m != stacksSeen else { return }
+        stacksSeen = m
+        let disk = StackFile.load().sorted { $0.name.lowercased() < $1.name.lowercased() }
+        guard disk != stacks else { return }
+        let known = Set(stacks.map(\.root))
+        stacks = disk
+        suggestions.removeAll { s in disk.contains { $0.root == s.root } }
+        for s in disk where !known.contains(s.root) { if let c = ProjectConfig.load(s.root) { added(s, c) } }
+    }
 
     /// Projects in the dev folder that have something to run, and no saved stack yet.
     /// `running` adds projects found from what is running, wherever they live (a monorepo app two folders down).

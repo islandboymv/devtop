@@ -3,6 +3,195 @@ import Foundation
 extension DevtopTools {
     /// Adding, changing and removing saved projects.
     static func projectSetupTools(_ env: Env) -> [MCPTool] {
-        []
+        let project: [String: any Sendable] = ["type": "string", "description": "The project's folder name, such as shop. Leave out to use the project the folder below is in."]
+        let folder: [String: any Sendable] = ["type": "string", "description": "The folder you are working in; Devtop picks the project it belongs to."]
+        let partSpec: [String: any Sendable] = [
+            "type": "object",
+            "properties": [
+                "name": ["type": "string", "description": "Short name, such as web, api or queue."],
+                "folder": ["type": "string", "description": "Where it runs, relative to the project; leave out for the project's own folder."],
+                "command": ["type": "string", "description": "What starts it, such as php artisan serve --port=8010."],
+                "port": ["type": "integer", "description": "The port it listens on, if it is a server."],
+                "health": ["type": "string", "description": "A path that answers once it is ready, such as /up."],
+            ] as [String: any Sendable],
+            "required": ["name", "command"],
+        ]
+        return [
+            // The window notices the saved list changed within a few seconds, and at once when asked to start a project it hasn't read yet.
+            MCPTool("add_project", "Save a project folder in Devtop so it can be started, stopped and watched with the other tools. Leave out parts and Devtop works them out the way its Add Project window does (Laravel, Next.js, Vite, Django, Rails, Go, Procfiles, monorepos with an app per folder, a queue worker when the app uses a queue), with ports from the developer's port registry. Check the parts it answers with, and change any with update_project.",
+                    changes: true, properties: [
+                        "path": ["type": "string", "description": "The project's folder (absolute, or starting with ~)."],
+                        "parts": ["type": "array", "items": partSpec, "description": "What to run, when you know better than Devtop's guess."],
+                        "auto_start": ["type": "boolean", "description": "Start it when the developer logs in."],
+                    ], required: ["path"]) { a in
+                try addProject(a, env)
+            },
+            MCPTool("update_project", "Change one part of a saved project, add a part, or remove one: its command, port, folder or health path. Name an existing part to change it, a new name with a command to add it. Restart the project afterwards for a running part to use the change.",
+                    changes: true, properties: [
+                        "project": project, "folder": folder,
+                        "part": ["type": "string", "description": "The part to change, add or remove."],
+                        "command": ["type": "string", "description": "Its new command."],
+                        "port": ["type": "integer", "description": "Its new port. 0 means it has none to watch."],
+                        "part_folder": ["type": "string", "description": "Where it runs, relative to the project; \"\" for the project's own folder."],
+                        "health": ["type": "string", "description": "A path that answers once it is ready, such as /up; \"\" for none."],
+                        "remove": ["type": "boolean", "description": "Remove this part."],
+                        "auto_start": ["type": "boolean", "description": "Start the project when the developer logs in."],
+                        "auto_restart": ["type": "boolean", "description": "Start a part again when it crashes."],
+                    ], required: ["part"]) { a in
+                try updateProject(a, env)
+            },
+            MCPTool("remove_project", "Take a project off Devtop's list. Its folder, files and databases are left alone. Stop it first if it is running.",
+                    changes: true, properties: ["project": project, "folder": folder]) { a in
+                try removeProject(a, env)
+            },
+        ]
     }
+
+    static func projectPath(_ raw: String) throws -> String {
+        let path = URL(fileURLWithPath: (raw as NSString).expandingTildeInPath).standardizedFileURL.resolvingSymlinksInPath().path
+        var dir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: path, isDirectory: &dir), dir.boolValue else { throw ToolFailure("There's no folder at \(path).") }
+        guard path != NSHomeDirectory(), path != "/" else { throw ToolFailure("Give the project's own folder, not \(path).") }
+        return path
+    }
+
+    static func addProject(_ a: [String: Any], _ env: Env) throws -> String {
+        guard let raw = a.string("path") else { throw ToolFailure("Give the project's folder as path.") }
+        let root = try projectPath(raw)
+        let saved = env.stacks()
+        if let s = saved.first(where: { $0.root == root }) {
+            throw ToolFailure("\(s.name) is already saved:\n" + describe(s) + "\nChange a part with update_project.")
+        }
+        if let outer = saved.first(where: { root.hasPrefix($0.root + "/") }) {
+            throw ToolFailure("\(root) is inside \(outer.name), which is already saved. Add a part to it with update_project instead.")
+        }
+        let procs = env.procs()
+        let others = SavedPorts.others(saved, besides: root)
+        let own = procs.filter { $0.projectRoot == root || $0.cwd == root || $0.cwd.hasPrefix(root + "/") }
+            .flatMap { $0.listeners.map(\.port) }.filter(AgentSession.served)
+        let listening = Set(procs.flatMap { $0.listeners.map(\.port) }).subtracting(own)
+        var parts: [StackPart]
+        var guessed = false
+        if let given = a["parts"] as? [[String: Any]], !given.isEmpty {
+            parts = try given.map { try part(from: $0, root: root) }
+        } else {
+            parts = StackSuggest.parts(root: root, registry: env.registry(), taken: others.union(listening), own: Array(Set(own)))
+            guessed = true
+        }
+        guard !parts.isEmpty else {
+            throw ToolFailure("Devtop can't tell what runs in \(root): no package.json dev script, artisan, manage.py, Procfile or compose file. Give the parts yourself.")
+        }
+        try check(parts, root: root, others: others, registry: env.registry())
+        var st = Stack(root: root, parts: parts)
+        if a["auto_start"] != nil { st.autoStart = a.bool("auto_start") ? true : nil }
+        StackFile.update { $0.removeAll { $0.root == root }; $0.append(st) }
+        var reply = "Saved \(st.name) in Devtop\(guessed ? ", with the parts it found" : ""):\n" + describe(st)
+        let busy = parts.compactMap(\.port).filter { listening.contains($0) }
+        if !busy.isEmpty { reply += "\nSomething else is listening on " + busy.map { ":\($0)" }.joined(separator: " ") + " now; port_owner says what." }
+        if guessed { reply += "\nIf a command or port is wrong, change it with update_project. Start it with start_project." }
+        return reply
+    }
+
+    static func updateProject(_ a: [String: Any], _ env: Env) throws -> String {
+        var st = try stack(a, env)
+        guard let name = a.string("part") else { throw ToolFailure("Name the part to change, add or remove.") }
+        let i = st.parts.firstIndex { $0.name.lowercased() == name.lowercased() }
+        var what: String
+        if a.bool("remove") {
+            guard let i else { throw ToolFailure("\(st.name) has no part called \(name). Parts: \(st.parts.map(\.name).joined(separator: ", "))") }
+            if env.running().contains(where: { $0.root == st.root && $0.part == st.parts[i].name }) { throw ToolFailure("\(name) is running. Stop it with stop_project first.") }
+            st.parts.remove(at: i)
+            what = "Removed \(name) from \(st.name)."
+        } else if let i {
+            var p = st.parts[i]
+            if let c = a.string("command") { p.command = c }
+            if let port = a.int("port") { p = try port == 0 ? { var q = p; q.port = nil; return q }() : p.withPort(try validPort(port)) }
+            if let f = a["part_folder"] as? String { p.folder = try relative(f, root: st.root) }
+            if let h = a["health"] as? String { p.health = h.isEmpty ? nil : (h.hasPrefix("/") ? h : "/" + h) }
+            st.parts[i] = p
+            what = "Changed \(st.name) · \(p.name)."
+        } else {
+            guard a.string("command") != nil else { throw ToolFailure("\(st.name) has no part called \(name). Give a command to add it, or pick one of: \(st.parts.map(\.name).joined(separator: ", "))") }
+            var spec: [String: Any] = ["name": name, "command": a.string("command")!]
+            spec["port"] = a["port"]; spec["folder"] = a["part_folder"]; spec["health"] = a["health"]
+            st.parts.append(try part(from: spec, root: st.root))
+            what = "Added \(name) to \(st.name)."
+        }
+        if a["auto_start"] != nil { st.autoStart = a.bool("auto_start") ? true : nil }
+        if a["auto_restart"] != nil { st.autoRestart = a.bool("auto_restart") ? true : nil }
+        guard !st.parts.isEmpty else { throw ToolFailure("That would leave \(st.name) with nothing to run. Remove the project with remove_project instead.") }
+        try check(st.parts, root: st.root, others: SavedPorts.others(env.stacks(), besides: st.root), registry: env.registry())
+        let saved = st
+        StackFile.update { all in if let j = all.firstIndex(where: { $0.root == saved.root }) { all[j] = saved } }
+        let running = env.running().contains { $0.root == st.root }
+        return what + "\n" + describe(st) + (running ? "\nIt is running: restart_project to use the change." : "")
+    }
+
+    static func removeProject(_ a: [String: Any], _ env: Env) throws -> String {
+        let st = try stack(a, env)
+        if env.running().contains(where: { $0.root == st.root }) { throw ToolFailure("\(st.name) is running. Stop it with stop_project first.") }
+        StackFile.update { $0.removeAll { $0.root == st.root } }
+        return "Took \(st.name) off Devtop's list. Its folder and files are unchanged; add_project saves it again."
+    }
+
+    // MARK: - Helpers
+
+    static func part(from d: [String: Any], root: String) throws -> StackPart {
+        guard let name = d.string("name"), let command = d.string("command") else { throw ToolFailure("Each part needs a name and a command.") }
+        guard name.range(of: "^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$", options: .regularExpression) != nil else {
+            throw ToolFailure("\(name) can't be a part's name: use letters, digits, dots, dashes or underscores.")
+        }
+        var p = StackPart(name: name, folder: try relative((d["folder"] as? String) ?? "", root: root), command: command,
+                          port: try d.int("port").flatMap { $0 == 0 ? nil : try validPort($0) })
+        if let h = d.string("health") { p.health = h.hasPrefix("/") ? h : "/" + h }
+        return p
+    }
+
+    static func validPort(_ n: Int) throws -> UInt16 {
+        guard (1024...65535).contains(n) else { throw ToolFailure("\(n) isn't a port a project can use: pick one from 1024 to 65535 (free_port finds one).") }
+        return UInt16(n)
+    }
+
+    /// A folder inside the project, as the path relative to it.
+    static func relative(_ f: String, root: String) throws -> String {
+        let t = f.trimmingCharacters(in: CharacterSet(charactersIn: " /"))
+        if t.isEmpty || t == "." { return "" }
+        let full = f.hasPrefix("/") || f.hasPrefix("~") ? URL(fileURLWithPath: (f as NSString).expandingTildeInPath).standardizedFileURL.path
+            : URL(fileURLWithPath: root + "/" + t).standardizedFileURL.path
+        guard full.hasPrefix(root + "/") else { throw ToolFailure("\(f) isn't inside \(root).") }
+        var dir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: full, isDirectory: &dir), dir.boolValue else { throw ToolFailure("There's no folder \(f) in \(root).") }
+        return String(full.dropFirst(root.count + 1))
+    }
+
+    static func check(_ parts: [StackPart], root: String, others: Set<UInt16>, registry: PortRegistry? = nil) throws {
+        // The developer's port registry gives each port to a project (by its folder or an enclosing one); a shared
+        // service's port (MySQL, Redis) belongs to no project and can't be a part's either.
+        let owners = Set(([(root as NSString).lastPathComponent] + (root as NSString).pathComponents.dropLast().suffix(2)).map { $0.lowercased() })
+        for p in parts {
+            guard let port = p.port, let entries = registry?.entries[port], !entries.isEmpty else { continue }
+            if !entries.contains(where: { e in e.projects.contains { owners.contains($0.lowercased()) } }) {
+                throw ToolFailure(":\(port) is given to \(registry?.owner(port) ?? "another project") in the developer's port registry. Use one of this project's ports, or free_port for a new one (and add it to the registry).")
+            }
+        }
+        var names = Set<String>()
+        for p in parts where !names.insert(p.name.lowercased()).inserted { throw ToolFailure("Two parts are called \(p.name).") }
+        let ports = parts.compactMap(\.port)
+        if Set(ports).count != ports.count { throw ToolFailure("Two parts use the same port.") }
+        if let taken = ports.first(where: others.contains) { throw ToolFailure("Another saved project starts on :\(taken). Pick another port (free_port finds one).") }
+        if let bad = ports.first(where: { [5000, 7000].contains($0) }) { throw ToolFailure(":\(bad) belongs to macOS (AirPlay Receiver). Pick another port.") }
+    }
+
+    static func describe(_ st: Stack) -> String {
+        st.parts.map { p in
+            "  • \(p.name)" + (p.port.map { " :\($0)" } ?? "") + " · " + (p.folder.isEmpty ? "" : p.folder + ": ") + p.command
+                + (p.health.map { " · ready when \($0) answers" } ?? "")
+        }.joined(separator: "\n") + (st.autoStart == true ? "\n  Starts when the developer logs in." : "")
+    }
+
+}
+
+extension StackPart {
+    /// The same part on a new port, its command changed to match where it names the old one.
+    func withPort(_ new: UInt16) -> StackPart { port == nil ? { var p = self; p.port = new; return p }() : moved(to: new) }
 }

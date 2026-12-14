@@ -166,6 +166,14 @@ public enum StackSuggest {
                     let r = take(["reverb", "websocket"], api: true)
                     parts.append(.init(name: folder.isEmpty ? "reverb" : name + "-reverb", folder: folder, command: "php artisan reverb:start" + (r.map { " --port=\($0)" } ?? ""), port: r))
                 }
+                // A queue that isn't run inline needs a worker, or jobs (mail, PDFs, imports) wait forever. queue:listen
+                // picks up code changes, as Laravel's own `composer dev` does.
+                let env = (try? String(contentsOfFile: dir + "/.env", encoding: .utf8)) ?? ""
+                if let q = env.split(whereSeparator: \.isNewline).first(where: { $0.hasPrefix("QUEUE_CONNECTION=") })?
+                    .dropFirst("QUEUE_CONNECTION=".count).trimmingCharacters(in: CharacterSet(charactersIn: " \"'")).lowercased(),
+                   !["", "sync", "null"].contains(q) {
+                    parts.append(.init(name: folder.isEmpty ? "queue" : name + "-queue", folder: folder, command: "php artisan queue:listen --tries=1"))
+                }
                 if let dev = script(dir, "dev"), !orchestrates(dev) { parts.append(.init(name: folder.isEmpty ? "vite" : name + "-vite", folder: folder, command: runner(dir) + " run dev")) }
             } else if let dev = script(dir, "dev") ?? script(dir, "start") {
                 let api = ["backend", "api", "server"].contains { name.lowercased().contains($0) }
@@ -270,11 +278,32 @@ public enum StackFile {
         guard !FileManager.default.fileExists(atPath: copy) else { return }
         FileManager.default.createFile(atPath: copy, contents: d, attributes: [.posixPermissions: 0o600])
     }
-    public static func save(_ s: [Stack]) {
+    public static func save(_ s: [Stack]) { _ = update { $0 = s } }
+
+    /// Changes the saved list as it is on disk now, under a lock, so the app, the command line and `devtop mcp`
+    /// can each add or change a project without writing over what another just saved. Returns the list as saved.
+    @discardableResult
+    public static func update(_ change: (inout [Stack]) throws -> Void) rethrows -> [Stack] {
+        let dir = (path as NSString).deletingLastPathComponent
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        let lock = open(path + ".lock", O_CREAT | O_RDWR, 0o600)
+        if lock >= 0 { flock(lock, LOCK_EX) }
+        defer { if lock >= 0 { flock(lock, LOCK_UN); close(lock) } }
+        var all = load()
+        try change(&all)
         let e = JSONEncoder(); e.outputFormatting = [.prettyPrinted, .sortedKeys]
-        guard let d = try? e.encode(s) else { return }
-        try? FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
-        FileManager.default.createFile(atPath: path, contents: d, attributes: [.posixPermissions: 0o600])
+        guard let d = try? e.encode(all) else { return all }
+        // Written whole beside it and moved into place: a reader never sees half a file.
+        let tmp = path + ".saving"
+        if FileManager.default.createFile(atPath: tmp, contents: d, attributes: [.posixPermissions: 0o600]) {
+            if rename(tmp, path) != 0 { FileManager.default.createFile(atPath: path, contents: d, attributes: [.posixPermissions: 0o600]) }
+        }
+        return all
+    }
+
+    /// When the list was last saved, by anyone; nil when there is none.
+    public static func modified() -> Date? {
+        (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date
     }
 }
 

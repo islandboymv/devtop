@@ -224,6 +224,10 @@ struct Digest {
         if url.host == "services", URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.contains(where: { $0.name == "new" }) == true { newDBServer = true }
         // From the command line: devtop://start?root=…, devtop://stop?root=…, devtop://project?root=…
         let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        // devtop://reload: the saved projects changed outside the window (`devtop mcp` added one).
+        if url.host == "reload" { stacks.reloadIfChanged(); return }
+        // A project saved a moment ago from outside may not be read yet.
+        if let root = items.first(where: { $0.name == "root" })?.value, !stacks.stacks.contains(where: { $0.root == root }) { stacks.reloadIfChanged() }
         if let root = items.first(where: { $0.name == "root" })?.value, let stack = stacks.stacks.first(where: { $0.root == root }) {
             let parts = items.first { $0.name == "part" }?.value.flatMap { p in stack.parts.filter { $0.name == p } }
             switch url.host {
@@ -378,6 +382,7 @@ struct Digest {
         let key = selection, registry = registry, known = tunnels.known, ownList = registryFromStacks
         // The digest feeds Overview, Projects, Servers, Agents and the menu panel, and refreshes every other tick.
         tickCount += 1
+        stacks.reloadIfChanged() // one stat of stacks.json; reads it only when someone else saved
         let wantDigest = full || menuOpen || ([.overview, .projects, .ports, .agents, .services, .processes, .tree].contains(section) && (tickCount % 2 == 0 || tickCount < 4))
         queue.async { [sampler, watchers, history] in
             let snap = sampler.sample()
