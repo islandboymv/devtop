@@ -116,7 +116,7 @@ public enum DevtopTools {
                                                 "message": ["type": "string", "description": "What the checkpoint is for."]]) { a in
                 try checkpoint(a, env)
             },
-        ]
+        ] + projectSetupTools(env) + setupTools(env) + devTools(env)
     }
 
     // MARK: - Projects
