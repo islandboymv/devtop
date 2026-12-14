@@ -189,7 +189,7 @@ public enum DevtopTools {
         let w = env.problems
         w.start() // already running from `devtop mcp`'s start; this waits for its first look if it isn't done yet
         let before = w.cursor(w.current)
-        return try work() + "\n\ncursor: \(before) (pass it as since to wait_for_problem to hear about crashes and errors from this point on)"
+        return try work() + "\n\ncursor: \(before) (pass it as since to wait_for_problem to hear about crashes and errors from this point on; it moves on only when a problem is recorded)"
     }
 
     static func control(_ verb: String, _ a: [String: Any], _ env: Env) throws -> String {
