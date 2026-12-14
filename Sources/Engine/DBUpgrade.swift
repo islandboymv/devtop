@@ -561,6 +561,10 @@ public struct LiveUpgradeRunner: UpgradeRunner {
         let bin = OwnServers.binaries(s) + "/bin/"
         switch s.engine {
         case "postgresql":
+            // A database closed to connections can't be backed up, and would be left behind without a word.
+            let closed = try Self.query(bin + "psql", Self.pg(s, "postgres") + ["-Atq", "-c",
+                "SELECT datname FROM pg_database WHERE NOT datallowconn AND datname <> 'template0' ORDER BY 1"]).lines
+            if let e = Self.closedToConnections(closed) { throw DBTools.Failure(e) }
             // Templates people made are databases too; template0 and template1 come with every server.
             return try Self.query(bin + "psql", Self.pg(s, "postgres") + ["-Atq", "-c",
                 "SELECT datname FROM pg_database WHERE datallowconn AND datname NOT IN ('template0', 'template1') ORDER BY 1"]).lines
@@ -569,6 +573,13 @@ public struct LiveUpgradeRunner: UpgradeRunner {
                 .filter { !["mysql", "sys", "performance_schema", "information_schema"].contains($0) }
         default: throw DBTools.Failure("\(s.type) has no databases to list.")
         }
+    }
+    /// Why PostgreSQL databases that don't allow connections stop the upgrade, or nil if there are none.
+    static func closedToConnections(_ names: [String]) -> String? {
+        guard let first = names.first else { return nil }
+        let list = names.map { "\"\($0)\"" }.joined(separator: ", ")
+        return "\(list) \(names.count == 1 ? "doesn't" : "don't") allow connections, so \(names.count == 1 ? "it" : "they") couldn't be backed up and would be left behind. "
+            + "Allow them first (ALTER DATABASE \(pgName(first)) ALLOW_CONNECTIONS true;), upgrade, then turn them off again. Nothing was changed."
     }
     public func tableCount(_ s: OwnServer, _ db: String) throws -> Int { try tableCount(s, db, snapshot: nil) }
     /// PostgreSQL: `snapshot` is an exported snapshot to count in (see `backup`).

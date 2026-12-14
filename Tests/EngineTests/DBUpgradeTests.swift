@@ -485,6 +485,15 @@ final class DBUpgradeTests: XCTestCase {
         XCTAssertFalse(DBTools.validName("2024-shop"))
     }
 
+    /// PostgreSQL databases closed to connections are named, not left behind.
+    func testDatabasesClosedToConnectionsAreNamed() {
+        XCTAssertNil(LiveUpgradeRunner.closedToConnections([]))
+        let one = LiveUpgradeRunner.closedToConnections(["old-shop"])!
+        XCTAssertTrue(one.hasPrefix("\"old-shop\" doesn't allow connections"))
+        XCTAssertTrue(one.contains("ALTER DATABASE \"old-shop\" ALLOW_CONNECTIONS true;"))
+        XCTAssertTrue(LiveUpgradeRunner.closedToConnections(["a", "b"])!.hasPrefix("\"a\", \"b\" don't allow connections, so they"))
+    }
+
     // MARK: Redis
 
     let redis = OwnServer(engine: "redis", formula: "redis", version: "7.4.2", name: "Redis 7.4", port: 6380)
