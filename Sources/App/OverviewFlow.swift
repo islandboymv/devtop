@@ -27,7 +27,9 @@ struct FlowMap: View {
         /// The addresses its settings point at, to link it to another app it calls.
         var calls: [ProjectPart.Call] = []
         var project: String { (root as NSString).lastPathComponent }
-        var id: String { root + "|" + (folder ?? "") }
+        /// The saved part it is, when the project is saved in Devtop (two parts can share a folder).
+        var part: String? = nil
+        var id: String { root + "|" + (folder ?? "") + "|" + (part ?? "") }
     }
     struct Address: Identifiable { let name: String, port: UInt16; var local = false; var url: URL? = nil; var id: String { name } }
     struct Service: Identifiable { let name: String, port: UInt16, server: Server; var id: UInt16 { port } }
@@ -37,6 +39,13 @@ struct FlowMap: View {
     @Environment(\.windowSize) private var windowSize
     /// Addresses and data narrow on a small window so the apps in the middle keep their names.
     private var sideColumn: CGFloat { only != nil || windowSize.width > 0 && windowSize.width < 1100 ? 140 : 210 } // a project's map sits in a narrower card
+    /// Wide enough for the longest address (lock icon, name, arrow), within what the window leaves the apps.
+    private func addressColumn(_ addresses: [Address]) -> CGFloat {
+        let longest = addresses.map { ($0.name as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: .medium)]).width }.max() ?? 0
+        let cap: CGFloat = windowSize.width > 0 && windowSize.width < 1100 ? 200 : 290
+        return min(max(sideColumn, ceil(longest) + 66), cap)
+    }
+
     var body: some View {
         let apps = split(Self.apps(digest).filter { only == nil || $0.root == only })
         let shown = full ? apps : Array(apps.prefix(6))
@@ -54,7 +63,7 @@ struct FlowMap: View {
                         if addresses.isEmpty { hint("No local domains", "Add one in Domains") }
                         ForEach(addresses) { a in addressNode(a).anchorPreference(key: NodeAnchors.self, value: .bounds) { ["a:" + a.name: $0] } }
                     }
-                    .frame(width: sideColumn)
+                    .frame(width: addressColumn(addresses))
                     column("Apps", count: apps.count) {
                         ForEach(groups(shown), id: \.first!.id) { g in
                             if g.count > 1 { projectGroup(g, all: shown) } else { appNode(g[0]).anchorPreference(key: NodeAnchors.self, value: .bounds) { ["p:" + g[0].id: $0] } }
@@ -323,31 +332,39 @@ struct FlowMap: View {
         (a.databases ?? usage.filter { $0.project == a.project }).contains { u in u.port == s.port || (u.port == nil && s.name.lowercased().hasPrefix(u.engine.prefix(5))) }
     }
 
-    /// A project with several parts becomes one app per part that has a server running: each server goes to the part
-    /// whose folder holds its working directory (php artisan serve runs in public/, so the deepest match wins).
+    /// A project with several parts becomes one app per part that has a server running. A saved project's parts say
+    /// which ports are theirs, so each server goes to the saved part that owns its port; otherwise to the detected
+    /// part whose folder holds its working directory (php artisan serve runs in public/, so the deepest match wins).
     private func split(_ apps: [App]) -> [App] {
         apps.flatMap { a -> [App] in
-            guard let ps = parts[a.root], ps.count > 1 else { return [a] }
-            func part(_ s: Server) -> ProjectPart? {
+            let saved = (model.stacks.stacks.first { $0.root == a.root }?.parts ?? []).filter { !$0.ports.isEmpty }
+            let ps = parts[a.root] ?? []
+            guard saved.count > 1 || ps.count > 1 else { return [a] }
+            func byFolder(_ s: Server) -> ProjectPart? {
                 let cwd = s.proc.cwd
                 return ps.filter { $0.folder.isEmpty ? cwd == a.root || cwd.hasPrefix(a.root + "/") : cwd == a.root + "/" + $0.folder || cwd.hasPrefix(a.root + "/" + $0.folder + "/") }
                     .max { $0.folder.count < $1.folder.count }
             }
-            var groups: [(ProjectPart?, [Server])] = []
+            struct Group { let key: String, name: String, folder: String, part: String?, detected: ProjectPart?; var servers: [Server] }
+            var groups: [Group] = []
             for s in a.servers {
-                let p = part(s)
-                if let i = groups.firstIndex(where: { $0.0?.folder == p?.folder }) { groups[i].1.append(s) } else { groups.append((p, [s])) }
+                let g: Group
+                if let sp = saved.first(where: { $0.ports.contains(s.port) }) {
+                    g = Group(key: "s:" + sp.name, name: sp.name, folder: sp.folder, part: sp.name, detected: ps.first { $0.folder == sp.folder }, servers: [])
+                } else if let p = byFolder(s) {
+                    g = Group(key: "f:" + p.folder, name: p.folder.isEmpty ? a.name : p.name, folder: p.folder, part: nil, detected: p, servers: [])
+                } else {
+                    g = Group(key: "", name: a.name, folder: "", part: nil, detected: nil, servers: [])
+                }
+                if let i = groups.firstIndex(where: { $0.key == g.key }) { groups[i].servers.append(s) } else { var n = g; n.servers = [s]; groups.append(n) }
             }
             guard groups.count > 1 else { return [a] }
-            return groups.map { p, servers in
+            return groups.map { g in
                 var seen = Set<Int32>()
-                let procs = servers.map(\.proc).filter { seen.insert($0.pid).inserted }
-                // The name the project's saved part gives this server's port (logto), else the folder's.
-                let ports = Set(servers.map(\.port))
-                let saved = model.stacks.stacks.first { $0.root == a.root }?.parts.first { !ports.isDisjoint(with: $0.ports) }?.name
-                return App(root: a.root, name: saved ?? p.map { $0.folder.isEmpty ? a.name : $0.name } ?? a.name, servers: servers,
+                let procs = g.servers.map(\.proc).filter { seen.insert($0.pid).inserted }
+                return App(root: a.root, name: g.name, servers: g.servers,
                            cpu: procs.reduce(0) { $0 + ($1.cpu ?? 0) }, memory: procs.reduce(0) { $0 + ($1.memory ?? 0) },
-                           working: a.working, folder: p?.folder ?? "", databases: p?.databases, calls: p?.calls ?? [])
+                           working: a.working, folder: g.folder, databases: g.detected?.databases, calls: g.detected?.calls ?? [], part: g.part)
             }
             .sorted { $0.name < $1.name }
         }
