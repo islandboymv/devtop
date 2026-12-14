@@ -23,6 +23,7 @@ extension DevtopTools {
                         "path": ["type": "string", "description": "The project's folder (absolute, or starting with ~)."],
                         "parts": ["type": "array", "items": partSpec, "description": "What to run, when you know better than Devtop's guess."],
                         "auto_start": ["type": "boolean", "description": "Start it when the developer logs in."],
+                        "domain": ["type": "string", "description": "The name its suggested local domains end in, such as id.shop.test (the front end gets it, the API api.id.shop.test). Leave out to use the folder's name."],
                     ], required: ["path"]) { a in
                 try addProject(a, env)
             },
@@ -89,7 +90,18 @@ extension DevtopTools {
         let busy = parts.compactMap(\.port).filter { listening.contains($0) }
         if !busy.isEmpty { reply += "\nSomething else is listening on " + busy.map { ":\($0)" }.joined(separator: " ") + " now; port_owner says what." }
         if guessed { reply += "\nIf a command or port is wrong, change it with update_project. Start it with start_project." }
-        let names = domainSuggestions(st, taken: Set(env.routes().map(\.domain)))
+        // A monorepo whose root script starts every app (turbo, nx, concurrently): one part per app was chosen.
+        if guessed, parts.contains(where: { !$0.folder.isEmpty }), let s = StackSuggest.script(root, "dev"), StackSuggest.orchestrates(s) {
+            reply += "\nThe root's dev script (\(s)) starts every app at once. Devtop gave each app its own part so each is watched, logged and "
+                + "restarted on its own; to run the root script as one part instead, give parts yourself: [{name: dev, command: \(StackSuggest.runner(root)) run dev}]."
+        }
+        var base: String? = nil
+        if let d = a.string("domain") {
+            let n = DomainName.normalize(d)
+            base = n.hasSuffix(".test") ? String(n.dropLast(5)) : n.contains(".") ? nil : n
+            if base == nil { reply += "\n\(d) doesn't end in .test, so the suggestions below use the folder's name." }
+        }
+        let names = domainSuggestions(st, taken: Set(env.routes().map(\.domain)), base: base)
         if !names.isEmpty {
             reply += "\nLocal domains it could have, as Devtop's Domains screen offers (ask the developer first; sign-in callbacks, CORS and "
                 + "APP_URL-style settings that name localhost would need the domain too):\n"
@@ -144,8 +156,8 @@ extension DevtopTools {
 
     /// The names the Domains screen suggests: the front end gets name.test, an API api.name.test, anything else
     /// <part>.name.test. Parts without a port get none.
-    static func domainSuggestions(_ st: Stack, taken: Set<String>) -> [(part: String, name: String)] {
-        let base = String(DomainName.suggestion(st.root).dropLast(5))
+    static func domainSuggestions(_ st: Stack, taken: Set<String>, base given: String? = nil) -> [(part: String, name: String)] {
+        let base = given ?? String(DomainName.suggestion(st.root).dropLast(5))
         func api(_ p: StackPart) -> Bool {
             let c = p.command.lowercased()
             return ["artisan serve", "artisan octane", "manage.py", "rails server", "go run", "uvicorn", "flask", "fastapi"].contains(where: c.contains)

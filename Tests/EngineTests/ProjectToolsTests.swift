@@ -150,5 +150,6 @@ final class ProjectToolsTests: XCTestCase {
         XCTAssertEqual(s.map(\.name), ["bakery.test", "api.bakery.test"])
         XCTAssertEqual(s.map(\.part), ["web", "api"])
         XCTAssertEqual(DevtopTools.domainSuggestions(st, taken: ["bakery.test"]).map(\.name), ["web.bakery.test", "api.bakery.test"])
+        XCTAssertEqual(DevtopTools.domainSuggestions(st, taken: [], base: "shop.bakery").map(\.name), ["shop.bakery.test", "api.shop.bakery.test"])
     }
 }
