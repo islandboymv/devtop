@@ -194,7 +194,7 @@ public struct MCPServer: Sendable {
             let known = Set(((tool.schema["properties"] as? [String: Any]) ?? [:]).keys)
             let unknown = args.keys.filter { !known.contains($0) }.sorted()
             if !unknown.isEmpty {
-                let text = "\(name) doesn't take \(unknown.joined(separator: ", ")), so nothing was done. It takes: \(known.sorted().joined(separator: ", ")). "
+                let text = "\(name) doesn't take \(unknown.joined(separator: ", ")), so nothing was done. " + (known.isEmpty ? "It takes no fields. " : "It takes: \(known.sorted().joined(separator: ", ")). ")
                     + "If you expected that field, your list of Devtop's tools may be older than Devtop: reconnect to it to load the current one."
                 return encode(["jsonrpc": "2.0", "id": id, "result": ["content": [["type": "text", "text": text + note]], "isError": true]])
             }
