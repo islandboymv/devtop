@@ -23,7 +23,7 @@ extension DevtopTools {
                                  "count": ["type": "integer", "description": "How many, newest first. 10 when left out; at most 50."]]) { a in
                 try readDumps(a, env)
             },
-            MCPTool("project_health", "Can the project run: its .env against the example, installed packages, the Laravel app key, tool versions, databases its .env names, pending migrations, ports held by something else and addresses .devtop.yaml asks for. Each problem comes with its fix.",
+            MCPTool("project_health", "Can the project run: its .env against the example, installed packages, the Laravel app key, tool versions, whether each saved part's command is found on the PATH Devtop starts parts with, whether the database servers its .env names accept connections, databases its .env names, pending migrations, ports held by something else and addresses .devtop.yaml asks for. Each problem comes with its fix.",
                     properties: ["project": project, "folder": folder,
                                  "audit": ["type": "boolean", "description": "Also audit the packages for known security problems (slower; uses the network)."]]) { a in
                 try projectHealth(a, env)
@@ -254,8 +254,14 @@ extension DevtopTools {
             let report = EnvCheck.check(dir) { EnvCheck.installed($0, in: dir) }
             checks += ProjectHealth.files(dir, env: report).map { ($0, part.folder) }
         }
+        // Each saved part's program, found the way Devtop starts it.
+        checks += commandChecks(env.stacks().first { $0.root == root }?.parts ?? [], root: root, env: env.partEnv()).map { ($0, "") }
+        // The database servers its .env files name accept connections on their ports (passwords are never read out).
+        let reached = databaseChecks(ProjectDB.read(root), connects: env.connects)
+        checks += reached.map { ($0, "") }
+        let down = Set(reached.filter { !$0.ok }.map(\.id))
         // Databases its .env files name, on servers that are running.
-        let uses = ProjectDB.read(root).filter { $0.database != nil }
+        let uses = ProjectDB.read(root).filter { $0.database != nil && !down.contains(dbPortID($0)) }
         if !uses.isEmpty {
             let servers = dbServers(env.procs())
             for u in uses {
@@ -313,6 +319,38 @@ extension DevtopTools {
             if !c.check.ok, let fix = c.check.fix { out.append("    Fix: " + describe(fix, folder: c.folder)) }
         }
         return out.joined(separator: "\n")
+    }
+
+    /// One check per saved part whose command runs a program: whether Devtop's shell finds it. Each program is
+    /// looked up once per folder.
+    static func commandChecks(_ parts: [StackPart], root: String, env: [String: String]) -> [ProjectHealth.Check] {
+        var seen: [String: Bool] = [:], out: [ProjectHealth.Check] = []
+        for p in parts {
+            guard let prog = PartCommand.program(p.command) else { continue }
+            let dir = p.folder.isEmpty ? root : root + "/" + p.folder
+            let key = dir + "|" + prog
+            let ok = seen[key] ?? PartCommand.resolves(prog, in: dir, root: root, env: StackRunner.environment(for: p, base: env))
+            seen[key] = ok
+            out.append(.init(id: "command-" + p.name, title: "\(p.name) command",
+                             detail: ok ? "\(prog) is found the way Devtop starts it" : PartCommand.fix(prog), ok: ok))
+        }
+        return out
+    }
+
+    static func dbPortID(_ u: ProjectDB) -> String { "db-port-\(u.engine)-\(u.port.map(String.init) ?? "")" }
+
+    /// Whether each database server the project's .env names (on this Mac) accepts connections on its port.
+    static func databaseChecks(_ uses: [ProjectDB], connects: (UInt16) -> Bool) -> [ProjectHealth.Check] {
+        var seen = Set<String>(), out: [ProjectHealth.Check] = []
+        for u in uses where u.isLocal {
+            guard let port = u.port, seen.insert(dbPortID(u)).inserted else { continue }
+            let name = ["postgresql": "PostgreSQL", "mysql": "MySQL", "mariadb": "MariaDB", "redis": "Redis", "mongodb": "MongoDB"][u.engine] ?? u.engine
+            let ok = connects(port)
+            out.append(.init(id: dbPortID(u), title: "\(name) on :\(port)",
+                             detail: ok ? "Accepts connections" : "Nothing accepts connections on port \(port), which .env names. Start it (DBngin, or Devtop's Services screen), or fix the port in .env",
+                             ok: ok))
+        }
+        return out
     }
 
     static func serves(_ s: DBServer, _ u: ProjectDB) -> Bool {

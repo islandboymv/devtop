@@ -78,7 +78,7 @@ public struct PortRegistry: Sendable {
         m += "| \(StackSuggest.apiRange.lowerBound)–\(StackSuggest.apiRange.upperBound) | APIs, backends and websockets |\n\n"
         m += "## Projects\n\n| Port | Project | Service |\n|---|---|---|\n"
         for st in stacks.sorted(by: { $0.name.lowercased() < $1.name.lowercased() }) {
-            for p in st.parts { if let port = p.port { m += "| \(port) | `\(st.name)` | \(p.name) |\n" } }
+            for p in st.parts { for (i, port) in p.ports.enumerated() { m += "| \(port) | `\(st.name)` | \(p.name)\(i == 0 && p.port != nil ? "" : " (also)") |\n" } }
         }
         return m
     }

@@ -177,6 +177,7 @@ final class DevMCPToolsTests: XCTestCase {
         write(".env", "APP_KEY=\nKEY_A=1\nDB_CONNECTION=pgsql\nDB_PORT=5999\nDB_DATABASE=orchard_app\nDB_PASSWORD=supersecret\n")
         DevtopTools.dbServers = { _ in [DBServer(id: "t1", name: "PostgreSQL", type: "PostgreSQL", version: "16", port: 5999, running: true, managed: true)] }
         DevtopTools.dbNames = { _ in ["postgres", "other"] }
+        env.connects = { $0 == 5999 } // the made-up server above accepts connections
         let asked = Box()
         DevtopTools.artisan = { _, args in asked.add(args); return args == "migrate:status" ? "  2024_05_01_000000_create_orders_table .... Pending\n" : "" }
         // Port 4100, saved for orchard's web part, held by another project's server.

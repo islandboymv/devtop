@@ -14,6 +14,9 @@ struct StackEditor: View {
     @State private var names: [String: String] = [:]
     @State private var secure: [String: Bool] = [:]
     @State private var env: [String: String] = [:]
+    /// Per part, as typed: its extra ports ("3002") and the parts it starts after ("logto").
+    @State private var extraPorts: [String: String] = [:]
+    @State private var after: [String: String] = [:]
     @State private var showEnv = false
     @State private var newEnvironment = ""
     @State private var kube = KubeDraft()
@@ -51,13 +54,17 @@ struct StackEditor: View {
     private var parts: some View {
         VStack(alignment: .leading, spacing: 8) {
             Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 8) {
-                GridRow { Text("Name"); Text("Folder"); Text("Command"); Text("Port"); Text("Health path"); Text("") }.font(.caption).foregroundStyle(.secondary)
+                GridRow { Text("Name"); Text("Folder"); Text("Command"); Text("Port"); Text("More ports"); Text("After"); Text("Health path"); Text("") }.font(.caption).foregroundStyle(.secondary)
                 ForEach($stack.parts.indices, id: \.self) { i in
                     GridRow {
                         TextInput("web", text: $stack.parts[i].name).frame(width: 140)
                         TextInput("root", text: $stack.parts[i].folder).frame(width: 140)
                         TextInput("npm run dev", text: $stack.parts[i].command, monospaced: true).frame(minWidth: 200, maxWidth: .infinity)
                         TextField("none", value: $stack.parts[i].port, format: .number.grouping(.never)).inputField().frame(width: 80)
+                        TextInput("none", text: Binding(get: { extraPorts[stack.parts[i].name] ?? "" }, set: { extraPorts[stack.parts[i].name] = $0 }), monospaced: true)
+                            .frame(width: 90).help("Other ports the same command serves, such as an admin console beside the app, separated by commas. No other project is given them.")
+                        TextInput("none", text: Binding(get: { after[stack.parts[i].name] ?? "" }, set: { after[stack.parts[i].name] = $0 }))
+                            .frame(width: 90).help("Parts of this stack that must be ready first, separated by commas. When the stack starts, this part waits until they answer (up to a minute).")
                         TextInput("/", text: Binding(get: { stack.parts[i].health ?? "" }, set: { stack.parts[i].health = $0.isEmpty ? nil : $0 }), monospaced: true)
                             .frame(width: 90).help("Checked every 15 seconds while it runs. Leave empty to check \"/\"; any answer below 500 counts as working.")
                         IconButton("minus.circle", "Remove part") { stack.parts.remove(at: i) }
@@ -221,6 +228,8 @@ struct StackEditor: View {
             names[p.name] = rs.map(\.domain).joined(separator: ", ")
             secure[p.name] = rs.first.map(\.secure) ?? true
             env[p.name] = Self.envText(p.env)
+            extraPorts[p.name] = (p.extraPorts ?? []).map(String.init).joined(separator: ", ")
+            after[p.name] = (p.after ?? []).joined(separator: ", ")
         }
         showEnv = stack.parts.contains { $0.env != nil }
     }
@@ -229,6 +238,16 @@ struct StackEditor: View {
     private func save() {
         stack.parts.removeAll { $0.command.trimmingCharacters(in: .whitespaces).isEmpty }
         syncEnv()
+        for i in stack.parts.indices {
+            let n = stack.parts[i].name
+            let words = { (t: String) in t.split { $0 == "," || $0 == " " }.map(String.init) }
+            let ports = words(extraPorts[n] ?? "")
+            if let bad = ports.first(where: { UInt16($0) == nil || UInt16($0)! < 1 }) { error = "\(bad) isn't a port (\(n), More ports)."; return }
+            stack.parts[i].extraPorts = ports.isEmpty ? nil : ports.compactMap { UInt16($0) }
+            let names = words(after[n] ?? "")
+            stack.parts[i].after = names.isEmpty ? nil : names
+        }
+        if let why = StartOrder.problem(stack.parts) { error = why; return }
         store.save(stack)
         if Module.domains.isOn, domains.running { linkDomains() }
         dismiss()
@@ -821,7 +840,12 @@ struct ProjectCard: View {
                 Dot(tone: tone)
                 Text(part.name).fontWeight(.medium)
                 if let p = part.port { PortTag(port: p) }
+                ForEach(part.ports.dropFirst(part.port == nil ? 0 : 1), id: \.self) { p in PortTag(port: p).help("Also served by \(part.name)") }
                 if !part.folder.isEmpty { Text(part.folder + "/").font(.caption).foregroundStyle(.tertiary) }
+                if let after = part.after, !after.isEmpty {
+                    Text("after " + after.joined(separator: ", ")).font(.caption).foregroundStyle(.tertiary)
+                        .help("Starts once \(after.joined(separator: " and ")) \(after.count == 1 ? "is" : "are") ready, when the project starts together.")
+                }
                 if case .ours(let s) = state, s.extras?.contains("xdebug") == true {
                     Chip("ladybug", "Xdebug", .info, help: "Started with Xdebug: every request and command stops at your editor's breakpoints (port 9003).")
                 }
@@ -927,6 +951,10 @@ struct ProjectCard: View {
                 .padding(10).frame(maxWidth: .infinity, alignment: .leading)
                 .background(Color(nsColor: Tone.warning.color).opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             } else if let why = stacks.problems[k] { Label(why, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(Color(nsColor: Tone.critical.color)) }
+            if let wait = stacks.waiting[k], case .stopped = state {
+                HStack(spacing: 4) { ProgressView().controlSize(.mini); Text(wait).font(.caption).foregroundStyle(.secondary) }
+                    .help("It starts once these answer, or after a minute anyway.")
+            }
         }
     }
     private func isUp(_ s: StackStore.State) -> Bool { if case .ours = s { true } else if case .elsewhere = s { true } else { false } }

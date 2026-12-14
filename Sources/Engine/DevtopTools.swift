@@ -40,6 +40,10 @@ public enum DevtopTools {
         /// Parts the app (or devtopd) started that are still running.
         public var running: @Sendable () -> [StackRunner.Started] = { StackRunner.runningNow() }
         public var wait: TimeInterval = 30
+        /// The environment parts start with (before their login shell sets PATH); tests give their own HOME and PATH.
+        public var partEnv: @Sendable () -> [String: String] = { ProcessInfo.processInfo.environment }
+        /// Whether something accepts connections on a port on this Mac.
+        public var connects: @Sendable (UInt16) -> Bool = { Health.connects($0, timeout: 0.5) }
         /// Follows every project's logs and crashes for wait_for_problem and the problems resources.
         public var problems = ProblemWatch()
         public init() {}
@@ -160,10 +164,12 @@ public enum DevtopTools {
             let started = Set(env.running().filter { $0.root == st.root }.map(\.part))
             for p in st.parts {
                 var line = "  • \(p.name)"
-                if let port = p.port { line += " :\(port) \(open.contains(port) ? "running" : "not running")" }
+                if let port = p.port {
+                    line += " :\(port)" + (p.extraPorts ?? []).filter { $0 != port }.map { " :\($0)" }.joined() + " \(open.contains(port) ? "running" : "not running")"
+                }
                 else { line += started.contains(p.name) ? " running" : " not running" } // a worker: Devtop started it, or not
                 if let r = routes.first(where: { $0.enabled && $0.localPort == p.port && p.port != nil }) { line += " · \(r.secure ? "https" : "http")://\(r.sampleHost)" }
-                line += " · \(p.folder.isEmpty ? "" : p.folder + ": ")\(p.command)"
+                line += " · \(p.folder.isEmpty ? "" : p.folder + ": ")\(p.command)" + order(p)
                 out.append(line)
             }
             for o in env.running().filter({ r in r.root == st.root && !st.parts.contains { $0.name == r.part } }) {
@@ -204,25 +210,42 @@ public enum DevtopTools {
         guard let url = c.url, env.ask(url) else { throw ToolFailure("Couldn't reach the Devtop app. Is it installed in Applications?") }
         let ports = chosen.compactMap(\.port), want = verb == "start"
         let label = st.name + (a.string("part") != nil ? " · \(chosen[0].name)" : "")
+        // One part started on its own doesn't start what it starts after: say so when that isn't running.
+        var pre = ""
+        if want, a.string("part") != nil, let p = chosen.first {
+            let open = Set(env.procs().flatMap { $0.listeners.map(\.port) })
+            let down = StartOrder.deps(p, in: st.parts).compactMap { n in st.parts.first { $0.name == n } }.filter { d in
+                d.port.map { !open.contains($0) } ?? !env.running().contains { $0.root == st.root && $0.part == d.name }
+            }
+            let closed = (p.waitFor ?? []).filter { !open.contains($0) }
+            if !down.isEmpty { pre += "\(p.name) starts after \(down.map(\.name).joined(separator: ", ")), which \(down.count == 1 ? "isn't" : "aren't") running; start \(down.count == 1 ? "it" : "them") too (start_project with that part, or the whole project). " }
+            if !closed.isEmpty { pre += "\(p.name) waits up to a minute for " + closed.map { ":\($0)" }.joined(separator: " ") + ", which nothing is listening on now. " }
+        }
+        if want, a.string("part") == nil, StartOrder.plan(chosen).count > 1 {
+            pre += "Parts start in order: " + StartOrder.plan(chosen).map { $0.parts.map(\.name).joined(separator: " and ") }.joined(separator: ", then ") + ". "
+        }
+        // Parts that wait for others start later: allow for each step of the order.
+        let steps = want ? StartOrder.plan(chosen).count + (chosen.contains { !($0.waitFor ?? []).isEmpty } ? 1 : 0) : 1
+        let wait = env.wait * Double(min(max(steps, 1), 4))
         // Stopping the whole project waits for everything Devtop started for it, saved part or not.
         let names = Set(chosen.map(\.name)).union(verb == "stop" && a.string("part") == nil ? env.running().filter { $0.root == st.root }.map(\.part) : [])
         // Stopped means the processes have exited, not only that the ports closed, so a start right after works.
         func exited() -> Bool { !env.running().contains { $0.root == st.root && names.contains($0.part) } }
         guard !ports.isEmpty else {
-            if !want { let end = Date().addingTimeInterval(env.wait); while !exited() && Date() < end { Thread.sleep(forTimeInterval: 0.25) } }
-            return "\(want ? "Starting" : exited() ? "Stopped" : "Stopping") \(label)." + (want ? " Its parts have no port to watch; see read_logs." : "")
+            if !want { let end = Date().addingTimeInterval(wait); while !exited() && Date() < end { Thread.sleep(forTimeInterval: 0.25) } }
+            return pre + "\(want ? "Starting" : exited() ? "Stopped" : "Stopping") \(label)." + (want ? " Its parts have no port to watch; see read_logs." : "")
         }
-        let end = Date().addingTimeInterval(env.wait)
+        let end = Date().addingTimeInterval(wait)
         while true {
             let open = Set(env.procs().flatMap { $0.listeners.map(\.port) })
             if ports.allSatisfy({ open.contains($0) == want }) && (want || exited()) {
-                return want ? "\(label) is running on " + ports.map { ":\($0)" }.joined(separator: " ") + "." : "\(label) stopped."
+                return want ? pre + "\(label) is running on " + ports.map { ":\($0)" }.joined(separator: " ") + "." : "\(label) stopped."
             }
             if Date() >= end { break }
             Thread.sleep(forTimeInterval: 0.5)
         }
-        if !want { return "\(label) is still running after \(Int(env.wait)) seconds." }
-        var reply = "\(label) hasn't opened " + ports.filter { p in !env.procs().contains { $0.listeners.contains { $0.port == p } } }.map { ":\($0)" }.joined(separator: " ") + " after \(Int(env.wait)) seconds."
+        if !want { return "\(label) is still running after \(Int(wait)) seconds." }
+        var reply = pre + "\(label) hasn't opened " + ports.filter { p in !env.procs().contains { $0.listeners.contains { $0.port == p } } }.map { ":\($0)" }.joined(separator: " ") + " after \(Int(wait)) seconds."
         for p in chosen {
             let tail = StackRunner.tail(StackRunner.logPath(st.root, p.name), lines: 12)
             guard !tail.isEmpty else { continue }
@@ -352,7 +375,7 @@ public enum DevtopTools {
 
     static func freePort(_ a: [String: Any], _ env: Env) throws -> String {
         let used = Set(env.procs().flatMap { $0.listeners.map(\.port) }), r = env.registry()
-        let saved = Set(env.stacks().flatMap { $0.parts.compactMap(\.port) })
+        let saved = SavedPorts.all(env.stacks())
         let backend = a.string("kind") == "backend"
         // Without a starting point: the registry's "Next free" for this kind, else 4000 or 8100. Never below 1024.
         let declared = r?.declaredNext.filter { d in

@@ -359,7 +359,7 @@ struct Digest {
     }
     /// Every port already spoken for: saved projects, the registry and whatever is listening now.
     var takenPorts: Set<UInt16> {
-        Set(stacks.stacks.flatMap { $0.parts.compactMap(\.port) })
+        SavedPorts.all(stacks.stacks)
             .union(registry?.entries.keys.map { $0 } ?? [])
             .union(live.snapshot?.procs.flatMap { $0.listeners.map(\.port) } ?? [])
     }

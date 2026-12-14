@@ -5,6 +5,12 @@ extension DevtopTools {
     static func projectSetupTools(_ env: Env) -> [MCPTool] {
         let project: [String: any Sendable] = ["type": "string", "description": "The project's folder name, such as shop. Leave out to use the project the folder below is in."]
         let folder: [String: any Sendable] = ["type": "string", "description": "The folder you are working in; Devtop picks the project it belongs to."]
+        let extraPorts: [String: any Sendable] = ["type": "array", "items": ["type": "integer"] as [String: any Sendable],
+                                                  "description": "More ports the same command serves, such as an admin console beside the app. They are this project's, like its port."]
+        let after: [String: any Sendable] = ["type": "array", "items": ["type": "string"] as [String: any Sendable],
+                                             "description": "Parts of this project that must be ready first, by name. When the project starts, this part waits until they answer (up to a minute)."]
+        let waitFor: [String: any Sendable] = ["type": "array", "items": ["type": "integer"] as [String: any Sendable],
+                                               "description": "Ports that must accept connections before this part starts, such as a database or another project's server (up to a minute)."]
         let partSpec: [String: any Sendable] = [
             "type": "object",
             "properties": [
@@ -13,6 +19,7 @@ extension DevtopTools {
                 "command": ["type": "string", "description": "What starts it, such as php artisan serve --port=8010."],
                 "port": ["type": "integer", "description": "The port it listens on, if it is a server."],
                 "health": ["type": "string", "description": "A path that answers once it is ready, such as /up."],
+                "extra_ports": extraPorts, "after": after, "wait_for_port": waitFor,
             ] as [String: any Sendable],
             "required": ["name", "command"],
         ]
@@ -35,6 +42,9 @@ extension DevtopTools {
                         "port": ["type": "integer", "description": "Its new port. 0 means it has none to watch."],
                         "part_folder": ["type": "string", "description": "Where it runs, relative to the project; \"\" for the project's own folder."],
                         "health": ["type": "string", "description": "A path that answers once it is ready, such as /up; \"\" for none."],
+                        "extra_ports": extraPorts.merging(["description": "Its extra ports, replacing the ones it has; [] for none."]) { $1 },
+                        "after": after.merging(["description": "The parts it starts after, replacing the ones it has; [] for none."]) { $1 },
+                        "wait_for_port": waitFor.merging(["description": "Ports it waits for before starting, replacing the ones it has; [] for none."]) { $1 },
                         "remove": ["type": "boolean", "description": "Remove this part."],
                         "auto_start": ["type": "boolean", "description": "Start the project when the developer logs in."],
                         "auto_restart": ["type": "boolean", "description": "Start a part again when it crashes."],
@@ -87,7 +97,7 @@ extension DevtopTools {
         if a["auto_start"] != nil { st.autoStart = a.bool("auto_start") ? true : nil }
         StackFile.update { $0.removeAll { $0.root == root }; $0.append(st) }
         var reply = "Saved \(st.name) in Devtop\(guessed ? ", with the parts it found" : ""):\n" + describe(st)
-        let busy = parts.compactMap(\.port).filter { listening.contains($0) }
+        let busy = parts.flatMap(\.ports).filter { listening.contains($0) }
         if !busy.isEmpty { reply += "\nSomething else is listening on " + busy.map { ":\($0)" }.joined(separator: " ") + " now; port_owner says what." }
         if guessed { reply += "\nIf a command or port is wrong, change it with update_project. Start it with start_project." }
         // A monorepo whose root script starts every app (turbo, nx, concurrently): one part per app was chosen.
@@ -118,7 +128,9 @@ extension DevtopTools {
         if a.bool("remove") {
             guard let i else { throw ToolFailure("\(st.name) has no part called \(name). Parts: \(st.parts.map(\.name).joined(separator: ", "))") }
             if env.running().contains(where: { $0.root == st.root && $0.part == st.parts[i].name }) { throw ToolFailure("\(name) is running. Stop it with stop_project first.") }
-            st.parts.remove(at: i)
+            let gone = st.parts.remove(at: i).name
+            // Parts that started after it no longer wait for it.
+            for j in st.parts.indices { st.parts[j].after = st.parts[j].after?.filter { $0.lowercased() != gone.lowercased() }; if st.parts[j].after?.isEmpty == true { st.parts[j].after = nil } }
             what = "Removed \(name) from \(st.name)."
         } else if let i {
             var p = st.parts[i]
@@ -126,12 +138,14 @@ extension DevtopTools {
             if let port = a.int("port") { p = try port == 0 ? { var q = p; q.port = nil; return q }() : p.withPort(try validPort(port)) }
             if let f = a["part_folder"] as? String { p.folder = try relative(f, root: st.root) }
             if let h = a["health"] as? String { p.health = h.isEmpty ? nil : (h.hasPrefix("/") ? h : "/" + h) }
+            try lists(a, into: &p)
             st.parts[i] = p
             what = "Changed \(st.name) · \(p.name)."
         } else {
             guard a.string("command") != nil else { throw ToolFailure("\(st.name) has no part called \(name). Give a command to add it, or pick one of: \(st.parts.map(\.name).joined(separator: ", "))") }
             var spec: [String: Any] = ["name": name, "command": a.string("command")!]
             spec["port"] = a["port"]; spec["folder"] = a["part_folder"]; spec["health"] = a["health"]
+            spec["extra_ports"] = a["extra_ports"]; spec["after"] = a["after"]; spec["wait_for_port"] = a["wait_for_port"]
             st.parts.append(try part(from: spec, root: st.root))
             what = "Added \(name) to \(st.name)."
         }
@@ -184,7 +198,27 @@ extension DevtopTools {
         var p = StackPart(name: name, folder: try relative((d["folder"] as? String) ?? "", root: root), command: command,
                           port: try d.int("port").flatMap { $0 == 0 ? nil : try validPort($0) })
         if let h = d.string("health") { p.health = h.hasPrefix("/") ? h : "/" + h }
+        try lists(d, into: &p)
         return p
+    }
+
+    /// extra_ports, after and wait_for_port, when given: each replaces what the part had; an empty list clears it.
+    static func lists(_ d: [String: Any], into p: inout StackPart) throws {
+        func ints(_ key: String) throws -> [UInt16]? {
+            guard let raw = d[key], !(raw is NSNull) else { return nil }
+            guard let list = raw as? [Any] else { throw ToolFailure("Give \(key) as a list of port numbers, such as [3002].") }
+            return try list.map { v in
+                guard let n = (v as? NSNumber)?.intValue ?? (v as? String).flatMap({ Int($0) }) else { throw ToolFailure("\(v) in \(key) isn't a port number.") }
+                return try validPort(n)
+            }
+        }
+        if let e = try ints("extra_ports") { var seen = Set<UInt16>(); let kept = e.filter { $0 != p.port && seen.insert($0).inserted }; p.extraPorts = kept.isEmpty ? nil : kept }
+        if let w = try ints("wait_for_port") { p.waitFor = w.isEmpty ? nil : w }
+        if let raw = d["after"], !(raw is NSNull) {
+            guard let list = raw as? [Any], list.allSatisfy({ $0 is String }) else { throw ToolFailure("Give after as a list of part names, such as [\"logto\"].") }
+            let names = (list as! [String]).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            p.after = names.isEmpty ? nil : names
+        }
     }
 
     static func validPort(_ n: Int) throws -> UInt16 {
@@ -209,23 +243,31 @@ extension DevtopTools {
         // service's port (MySQL, Redis) belongs to no project and can't be a part's either.
         let owners = Set(([(root as NSString).lastPathComponent] + (root as NSString).pathComponents.dropLast().suffix(2)).map { $0.lowercased() })
         for p in parts {
-            guard let port = p.port, let entries = registry?.entries[port], !entries.isEmpty else { continue }
-            if !entries.contains(where: { e in e.projects.contains { owners.contains($0.lowercased()) } }) {
-                throw ToolFailure(":\(port) is given to \(registry?.owner(port) ?? "another project") in the developer's port registry. Use one of this project's ports, or free_port for a new one (and add it to the registry).")
+            for port in p.ports {
+                guard let entries = registry?.entries[port], !entries.isEmpty else { continue }
+                if !entries.contains(where: { e in e.projects.contains { owners.contains($0.lowercased()) } }) {
+                    throw ToolFailure(":\(port) is given to \(registry?.owner(port) ?? "another project") in the developer's port registry. Use one of this project's ports, or free_port for a new one (and add it to the registry).")
+                }
             }
         }
         var names = Set<String>()
         for p in parts where !names.insert(p.name.lowercased()).inserted { throw ToolFailure("Two parts are called \(p.name).") }
-        let ports = parts.compactMap(\.port)
+        let ports = parts.flatMap(\.ports)
         if Set(ports).count != ports.count { throw ToolFailure("Two parts use the same port.") }
         if let taken = ports.first(where: others.contains) { throw ToolFailure("Another saved project starts on :\(taken). Pick another port (free_port finds one).") }
         if let bad = ports.first(where: { [5000, 7000].contains($0) }) { throw ToolFailure(":\(bad) belongs to macOS (AirPlay Receiver). Pick another port.") }
+        if let why = StartOrder.problem(parts) { throw ToolFailure(why) }
+    }
+
+    /// " · starts after logto · waits for :5432", or "".
+    static func order(_ p: StackPart) -> String {
+        (p.after.map { " · starts after " + $0.joined(separator: ", ") } ?? "") + (p.waitFor.map { " · waits for " + $0.map { ":\($0)" }.joined(separator: " ") } ?? "")
     }
 
     static func describe(_ st: Stack) -> String {
         st.parts.map { p in
-            "  • \(p.name)" + (p.port.map { " :\($0)" } ?? "") + " · " + (p.folder.isEmpty ? "" : p.folder + ": ") + p.command
-                + (p.health.map { " · ready when \($0) answers" } ?? "")
+            "  • \(p.name)" + (p.ports.isEmpty ? "" : " " + p.ports.map { ":\($0)" }.joined(separator: " ")) + " · " + (p.folder.isEmpty ? "" : p.folder + ": ") + p.command
+                + (p.health.map { " · ready when \($0) answers" } ?? "") + order(p)
         }.joined(separator: "\n") + (st.autoStart == true ? "\n  Starts when the developer logs in." : "")
     }
 
