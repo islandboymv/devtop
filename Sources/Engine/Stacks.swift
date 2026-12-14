@@ -103,6 +103,8 @@ public struct Stack: Codable, Hashable, Sendable, Identifiable {
     public var environments: [StackEnvironment]?
     /// The environment in use, by name; nil is the stack's own setup.
     public var environment: String?
+    /// Addresses checked by smoke_project and project_health while the project runs, each with the answer it should give.
+    public var smoke: [SmokeCheck]?
     public var id: String { root }
     public var name: String { (root as NSString).lastPathComponent }
     public init(root: String, parts: [StackPart], autoStart: Bool? = nil, environments: [StackEnvironment]? = nil, environment: String? = nil) {

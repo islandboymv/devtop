@@ -23,7 +23,7 @@ extension DevtopTools {
                                  "count": ["type": "integer", "description": "How many, newest first. 10 when left out; at most 50."]]) { a in
                 try readDumps(a, env)
             },
-            MCPTool("project_health", "Can the project run: its .env against the example, installed packages, the Laravel app key, tool versions, whether each saved part's command is found on the PATH Devtop starts parts with, whether the database servers its .env names accept connections, databases its .env names, pending migrations, ports held by something else and addresses .devtop.yaml asks for. Each problem comes with its fix.",
+            MCPTool("project_health", "Can the project run: its .env against the example, installed packages, the Laravel app key, tool versions, whether each saved part's command is found on the PATH Devtop starts parts with, whether the database servers its .env names accept connections, databases its .env names, pending migrations, ports held by something else, addresses .devtop.yaml asks for and, while the project runs, its smoke checks (set_smoke). Each problem comes with its fix.",
                     properties: ["project": project, "folder": folder,
                                  "audit": ["type": "boolean", "description": "Also audit the packages for known security problems (slower; uses the network)."]]) { a in
                 try projectHealth(a, env)
@@ -303,6 +303,8 @@ extension DevtopTools {
                                  detail: missing.isEmpty ? cfg.domains.joined(separator: ", ") + " set up" : missing.joined(separator: ", ") + " from .devtop.yaml not set up in Devtop's Domains screen",
                                  ok: missing.isEmpty), ""))
         }
+        // The project's smoke checks, while it runs.
+        checks += smokeHealthChecks(env.stacks().first { $0.root == root }, env).map { ($0, "") }
         if a.bool("audit") {
             for part in ProjectPart.read(root) {
                 let dir = part.folder.isEmpty ? root : root + "/" + part.folder

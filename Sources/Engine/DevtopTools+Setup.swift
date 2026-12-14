@@ -30,7 +30,7 @@ extension DevtopTools {
                     properties: ["domain": domain], required: ["domain"]) { a in
                 try testDomain(a, env)
             },
-            MCPTool("connect_mail", "Send a project's email to Devtop's mail catcher (SMTP 127.0.0.1:8135), so sign-up and password-reset mail can be read with read_mail and nothing reaches real inboxes. Laravel gets MAIL_MAILER=smtp and MAIL_* in .env. Other apps keep the names they use (MAIL_*, SMTP_*, EMAIL_*, a MAILER_DSN-style URL), changed in the env file that wins (.env.development.local, .env.local, .env.development, .env); with none set, the names come from the code. When it can't tell, nothing is written and it says what it found: then give `keys` and `file`. A transport setting that isn't SMTP (MAIL_TRANSPORT=graph, EMAIL_BACKEND…) is reported, and changed only with switch_transport. Devtop keeps a copy of each file. Restart the part afterwards.",
+            MCPTool("connect_mail", "Send a project's email to Devtop's mail catcher (SMTP 127.0.0.1:8135), so sign-up and password-reset mail can be read with read_mail and nothing reaches real inboxes. Laravel gets MAIL_MAILER=smtp and MAIL_* in .env. Other apps keep the names they use (MAIL_*, SMTP_*, EMAIL_*, a MAILER_DSN-style URL), changed in the env file that wins (.env.development.local, .env.local, .env.development, .env); with none set, the names come from the code. When it can't tell, nothing is written and it says what it found: then give `keys` and `file`. A transport setting that isn't SMTP (MAIL_TRANSPORT=graph, MAILER_DSN=resend+api://…, EMAIL_BACKEND…) is reported with the key to switch, and changed only with switch_transport. An app that only sends through a provider's HTTP API (Microsoft Graph, Resend, Postmark, SendGrid, Mailgun, SES…, found from key and package names) is told so, with that provider's usual way to test without real inboxes. Values are never shown. Devtop keeps a copy of each file. Restart the part afterwards.",
                     changes: true, properties: ["project": project, "folder": folder, "part": part,
                                                 "file": ["type": "string", "description": "The env file in the part's folder to write, such as .env.local. Leave out to use the one that holds the settings."],
                                                 "keys": ["type": "object", "description": "The setting names the app reads, when Devtop can't tell: host, port, and optionally secure, url (an smtp:// URL setting) and transport.",
@@ -299,7 +299,9 @@ extension DevtopTools {
         var folders = try partFolders(st, a)
         if folders.count > 1 {
             // The part that sends mail: a Laravel app, else the one with mail settings.
-            let senders = folders.filter { FileManager.default.fileExists(atPath: dir(st, $0) + "/artisan") || mailSetting(dir(st, $0)) != nil }
+            var senders = folders.filter { FileManager.default.fileExists(atPath: dir(st, $0) + "/artisan") || mailSetting(dir(st, $0)) != nil }
+            // Else the one that sends through a provider's API, to say so.
+            if senders.isEmpty { senders = folders.filter { !MailAPI.detect(dir(st, $0), files: MailEnv.read(dir(st, $0), laravel: false)).found.isEmpty } }
             guard senders.count == 1 else {
                 throw ToolFailure("\(st.name) has several parts (\(folders.map { $0.isEmpty ? "(root)" : $0 }.joined(separator: ", "))). Say which one sends the mail with `part`.")
             }
@@ -316,6 +318,9 @@ extension DevtopTools {
         do { try DBTools.applyEnv(root: st.root, lines: lines, folder: d) } catch { throw ToolFailure("Couldn't write \(name)'s .env: \(error.localizedDescription)") }
         let after = mailSetting(d)
         var out = "\(name) sent its mail to \(describe(before)); its .env now sets \(lines.compactMap { $0.split(separator: "=").first.map(String.init) }.joined(separator: ", "))."
+        if let m = before?.mailer, let api = MailAPI.provider(forValue: m) {
+            out += " MAIL_MAILER picked \(api.name)'s API before, which Devtop's catcher can't receive; it is smtp now. Set it back to \(MailAPI.shown(m) ?? api.id) to send real mail again."
+        }
         if after?.sendsTo(port: mailPort) == true {
             out += " Mail now goes to Devtop's mail catcher; read it with read_mail."
         } else {
@@ -346,15 +351,57 @@ extension DevtopTools {
         }
         let before = mailSetting(d)
         let p = MailEnv.plan(d, port: mailPort, file: file, keys: keys, switchTransport: a.bool("switch_transport"))
+        let api = MailAPI.detect(d, files: MailEnv.read(d, laravel: false))
+        func isURL(_ k: String) -> Bool { MailEnv.urlKeys.contains(k) || k.hasSuffix("_URL") || k.hasSuffix("_DSN") }
+        /// "graph (Microsoft Graph's API)", or only the provider when the value isn't a plain word.
+        func through(_ value: String) -> String {
+            let provider = MailAPI.provider(forValue: value).map { $0.name + "'s API" }
+            switch (MailAPI.shown(value), provider) {
+            case let (v?, p?): return "\(v) (\(p))"
+            case let (v?, nil): return v
+            case let (nil, p?): return p
+            default: return "something other than SMTP"
+            }
+        }
         func transportNote(_ t: (key: String, file: String?, value: String)) -> String {
-            let set = t.key == "EMAIL_BACKEND" ? "django.core.mail.backends.smtp.EmailBackend" : MailEnv.urlKeys.contains(t.key) || t.key.hasSuffix("_URL") || t.key.hasSuffix("_DSN") ? "smtp://127.0.0.1:\(mailPort)" : "smtp"
-            return " \(t.key)\(t.file.map { " (in \($0))" } ?? "") says mail goes through \(t.value), not SMTP, so the app doesn't use these SMTP settings. To send to Devtop, \(t.key) has to be \(set): call connect_mail again with switch_transport: true to set it (Devtop keeps a copy), or change it yourself."
+            let set = t.key == "EMAIL_BACKEND" ? "django.core.mail.backends.smtp.EmailBackend" : isURL(t.key) ? "smtp://127.0.0.1:\(mailPort)" : "smtp"
+            return " \(t.key)\(t.file.map { " (in \($0))" } ?? "") says mail goes through \(through(t.value)), not SMTP, so the app doesn't use these SMTP settings. To send to Devtop, \(t.key) has to be \(set): call connect_mail again with switch_transport: true to set it (Devtop keeps a copy), or change it yourself."
+        }
+        /// Provider settings no transport setting picks: maybe left over, maybe what the app really sends through.
+        func apiNote() -> String {
+            let loose = api.found.filter { $0.pickedBy == nil && $0.provider.name != p.transport.flatMap({ MailAPI.provider(forValue: $0.value) })?.name }
+            guard !loose.isEmpty else { return "" }
+            return " It also has settings or packages for " + loose.map { "\($0.provider.name) (\($0.evidence.prefix(3).joined(separator: ", ")))" }.joined(separator: "; ")
+                + ": mail the app sends through that API doesn't reach Devtop's catcher."
         }
         if p.unchanged {
-            return "\(name) already sends its mail to Devtop's mail catcher. Nothing changed."
+            return "\(name) already sends its mail to Devtop's mail catcher. Nothing changed." + apiNote()
+        }
+        // A switch that picks an API, but no SMTP host and port to send to once it says SMTP.
+        if let t = p.transport, !isURL(t.key), p.smtpKeys.isEmpty {
+            return "\(name): \(t.key)\(t.file.map { " (in \($0))" } ?? "") says mail goes through \(through(t.value)), not SMTP, so Devtop's catcher can't receive it as it is. "
+                + "\(t.key) is the setting to switch, to \(t.key == "EMAIL_BACKEND" ? "django.core.mail.backends.smtp.EmailBackend" : "smtp"), but Devtop can't tell which SMTP host and port settings the app reads then. "
+                + "Call connect_mail again with switch_transport: true and `keys` naming them, such as {\"host\": \"SMTP_HOST\", \"port\": \"SMTP_PORT\", \"transport\": \"\(t.key)\"}. Nothing was written."
         }
         if p.writes.isEmpty {
             if let t = p.transport { return "\(name): its SMTP settings already point at Devtop's mail catcher." + transportNote(t) + " Nothing changed." }
+            // Nothing SMTP at all: an app that sends through a provider's API.
+            if !api.found.isEmpty {
+                let evidence = api.found.flatMap { $0.evidence }.prefix(6).joined(separator: ", ")
+                let switches = MailEnv.transportKeys.filter { MailEnv.effective(MailEnv.read(d, laravel: false), $0) != nil }
+                if api.apiOnly && switches.isEmpty {
+                    var out = "\(name) sends its mail through \(api.names) (\(evidence)), not SMTP, so Devtop's mail catcher can't receive it. Nothing was written."
+                    let options = api.found.compactMap { f in f.provider.devOption.map { "\(f.provider.name): \($0)" } }
+                    out += options.isEmpty ? " There is no SMTP setting to point here; to catch its mail locally the app would need an SMTP option (nodemailer, or a transport setting) for development." : " For development: " + options.joined(separator: ". ") + "."
+                    return out
+                }
+                var out = "\(name) has settings or packages for \(api.names) (\(evidence)), which Devtop's catcher can't receive"
+                if !switches.isEmpty { out += ", and \(switches.joined(separator: ", ")) to choose how mail is sent: that is the setting to switch to smtp" }
+                if !api.smtpPackages.isEmpty { out += ", and \(api.smtpPackages.joined(separator: ", ")), which can send over SMTP" }
+                out += ". Devtop can't tell which SMTP host and port settings the app reads, so nothing was written. Call connect_mail again with `keys` naming them, such as {\"host\": \"SMTP_HOST\", \"port\": \"SMTP_PORT\"}"
+                out += switches.isEmpty ? "" : ", with switch_transport: true and \"transport\": \"\(switches[0])\""
+                return out + ", and `file` for the env file to write (such as .env.local)."
+            }
             var out = "\(name): Devtop can't tell which settings this app reads for its SMTP server, so nothing was written."
             out += p.files.isEmpty ? " It has no env file (\(MailEnv.files(laravel: false).joined(separator: ", ")))." : " Env files: \(p.files.joined(separator: ", "))."
             out += p.seen.isEmpty ? " None of them has mail settings, and its source doesn't read any (MAIL_HOST, SMTP_PORT…)." : " Mail settings in them: \(p.seen.joined(separator: ", "))."
@@ -390,6 +437,7 @@ extension DevtopTools {
             out += transportNote(t)
         } else {
             out += " Mail now goes to Devtop's mail catcher (127.0.0.1:\(mailPort)); read it with read_mail. Username and password are left as they are; the catcher accepts any."
+            out += apiNote()
         }
         out += " Devtop kept a copy of each file it changed. Restart \(name) (restart_project) to pick it up."
         return out

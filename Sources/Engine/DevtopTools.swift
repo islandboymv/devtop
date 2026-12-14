@@ -51,7 +51,7 @@ public enum DevtopTools {
     process you didn't start without asking.
     To set a project up: add_project saves it (Devtop works out its parts and ports; check them and fix any with \
     update_project), check_env finds settings its .env is missing, add_domain gives a part a local domain such as \
-    shop.test, and connect_mail sends its mail to Devtop's inbox (read it with read_mail). Then start_project and \
+    shop.test, and connect_mail sends its mail to Devtop's inbox (read it with read_mail, or wait_for_mail right after the app sends one). set_smoke saves addresses the project should answer, and smoke_project checks them. Then start_project and \
     wait_for_problem. Never edit Devtop's own files (stacks.json and the rest) by hand: use these tools.
     """
 
@@ -150,17 +150,23 @@ public enum DevtopTools {
                                  "failed_only": ["type": "boolean", "description": "Only responses of 400 and up, and errors."]]) { a in
                 try recentRequests(a)
             },
-            MCPTool("read_mail", "Email the developer's projects sent to Devtop's mail catcher (SMTP 127.0.0.1:8135): sign-up and password-reset messages, with their links. Nothing reaches real inboxes.",
-                    properties: ["to": ["type": "string", "description": "Only mail to this address."],
-                                 "count": ["type": "integer", "description": "How many, newest first. 5 when left out."]]) { a in
+            MCPTool("read_mail", "Email the developer's projects sent to Devtop's mail catcher (SMTP 127.0.0.1:8135): sign-up and password-reset messages, with their links and any verification code. Nothing reaches real inboxes. Ends with a cursor for wait_for_mail's `since`.",
+                    properties: mailFilters.merging(["count": ["type": "integer", "description": "How many, newest first. 5 when left out; at most 20."]]) { a, _ in a }) { a in
                 readMail(a, env)
+            },
+            MCPTool("wait_for_mail", "Wait for an email to reach Devtop's mail catcher, such as the sign-up or password-reset mail the app sends after you submit a form, and return it as read_mail does (links and code included). Returns as soon as a message matching `to`, `subject` and `from` arrives after the call started, or after `since`. Ends after timeout_seconds with \"No new mail\".",
+                    concurrent: 4, properties: mailFilters.merging([
+                        "timeout_seconds": ["type": "number", "description": "How long to wait. 30 when left out; at most 120."],
+                        "since": ["type": "string", "description": "The cursor from read_mail or the last wait_for_mail: mail that arrived after it counts, so a message sent before this call isn't missed."],
+                    ]) { a, _ in a }) { a, call in
+                try waitForMail(a, env, call)
             },
             MCPTool("save_checkpoint", "Save every uncommitted change in a project's git repository as a checkpoint, without changing the work, the index or the branch. Do this before a risky change; it can be restored with git.",
                     changes: true, properties: ["project": project, "folder": folder,
                                                 "message": ["type": "string", "description": "What the checkpoint is for."]]) { a in
                 try checkpoint(a, env)
             },
-        ] + projectSetupTools(env) + setupTools(env) + devTools(env)
+        ] + projectSetupTools(env) + setupTools(env) + devTools(env) + smokeTools(env)
     }
 
     // MARK: - Projects
@@ -460,27 +466,6 @@ public enum DevtopTools {
         if rows.isEmpty { return "No \(a.bool("failed_only") ? "failed " : "")requests\(domain.map { " to \($0)" } ?? "") yet." }
         let f = DateFormatter(); f.dateFormat = "HH:mm:ss"
         return rows.prefix(60).map { e in "\(f.string(from: e.time)) \(e.status) \(e.method) \(e.domain)\(e.path) \(e.millis) ms\(e.error.map { " — \($0)" } ?? "")" }.joined(separator: "\n")
-    }
-
-    static func readMail(_ a: [String: Any], _ env: Env) -> String {
-        let fm = FileManager.default
-        let files = ((try? fm.contentsOfDirectory(atPath: env.mail)) ?? []).filter { $0.hasSuffix(".eml") }.map { env.mail + "/" + $0 }
-        let dated = files.map { ($0, (try? fm.attributesOfItem(atPath: $0)[.modificationDate] as? Date) ?? .distantPast) }.sorted { $0.1 > $1.1 }
-        let to = a.string("to")?.lowercased(), n = min(max(a.int("count") ?? 5, 1), 20)
-        var out: [String] = []
-        for (path, date) in dated {
-            guard out.count < n, let raw = try? String(contentsOfFile: path, encoding: .utf8) else { continue }
-            let m = MailParser.parse(raw, id: (path as NSString).lastPathComponent, received: date)
-            if let to, !m.to.contains(where: { $0.lowercased().contains(to) }) { continue }
-            let body = m.text ?? m.html.map(stripTags) ?? ""
-            let links = links(in: (m.html ?? "") + "\n" + (m.text ?? ""))
-            var s = "From: \(m.from)\nTo: \(m.to.joined(separator: ", "))\nSubject: \(m.subject)\nReceived: \(ISO8601DateFormatter().string(from: date))"
-            if !links.isEmpty { s += "\nLinks:\n" + links.map { "  \($0)" }.joined(separator: "\n") }
-            s += "\n\n" + String(body.trimmingCharacters(in: .whitespacesAndNewlines).prefix(2000))
-            out.append(s)
-        }
-        if out.isEmpty { return "No mail\(to.map { " to \($0)" } ?? "") yet. Projects send to Devtop with MAIL_HOST=127.0.0.1 and MAIL_PORT=8135." }
-        return out.joined(separator: "\n\n────────\n\n")
     }
 
     static func links(in s: String) -> [String] {

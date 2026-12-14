@@ -112,6 +112,8 @@ enum MailEnv {
         var seen: [String] = []
         var files: [String] = []
         var unchanged = false
+        /// The SMTP settings (host, port, an smtp:// URL) it found or was given, whatever the transport says.
+        var smtpKeys: [String] = []
     }
 
     /// Plans pointing the app in `dir` at the catcher. `keys` (host, port, secure, url, transport) names the settings;
@@ -170,9 +172,11 @@ enum MailEnv {
                 targets.append((pre + s, v, anchor))
             }
         }
+        p.smtpKeys = targets.map(\.key)
         for u in urls {
             let current = effective(files, u)?.value ?? ""
             if current.isEmpty || current.lowercased().hasPrefix("smtp") {
+                p.smtpKeys.append(u)
                 targets.append((u, catcherURL(current, port: port) ?? "smtp://\(host):\(port)", nil))
             } else if p.transport == nil {
                 p.transport = (u, effective(files, u)?.file, current.components(separatedBy: "://").first ?? current)
