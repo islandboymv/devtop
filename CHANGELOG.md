@@ -43,6 +43,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - **Start from a domain.** A domain with nothing listening has a Start button in place of Open when a saved part starts on its port. When none does, the button opens the project's stack with a new part on that port, so you can say how it starts.
 
 ### Fixed
+- Database upgrades: a PostgreSQL database that doesn't allow connections now stops the upgrade before anything changes, by name, instead of being left behind.
+- Database upgrades to MySQL 8.4: users with a default role and accounts given ALL PRIVILEGES on 8.0 now carry over (SET_USER_ID becomes SET_ANY_DEFINER and ALLOW_NONEXISTENT_DEFINER, as MySQL's own upgrade does).
 - Run Failed Again runs everything when one of the earlier failures can't be picked out by name (a Swift Testing test known by its display name, a file that didn't load), so it can't stay failed forever.
 - pytest is found in a project whose own virtualenv has it, without a config file; Pest failures no longer start with the test's name glued to the message; Jest test files are shown relative to the project.
 - The database browser also checks functions called through quoted names, and refuses `pg_sleep`, statistics resets and advisory locks.
