@@ -80,9 +80,40 @@ public final class ProblemWatch: @unchecked Sendable {
 
     public let sources: Sources
     /// Tells cursors from an earlier `devtop mcp` apart from this one's.
-    public let session = String(UUID().uuidString.prefix(8)).lowercased()
+    public let session: String
 
-    public init(_ sources: Sources = Sources()) { self.sources = sources }
+    /// Where a watch had got to, for the watch of a newer `devtop mcp` that takes over its connection: the cursors it
+    /// handed out keep working.
+    public struct Resume: Codable, Equatable, Sendable {
+        public var session: String, seq: Int
+        public var since: Date?
+        /// The last problem seen: when, and "project · part".
+        public var last: Date?, lastWhere: String?
+        public var text: String { (try? JSONEncoder().encode(self)).map { String(decoding: $0, as: UTF8.self) } ?? "" }
+        public init?(text: String) {
+            guard let r = try? JSONDecoder().decode(Resume.self, from: Data(text.utf8)) else { return nil }
+            self = r
+        }
+        public init(session: String, seq: Int, since: Date?, last: Date?, lastWhere: String?) {
+            self.session = session; self.seq = seq; self.since = since; self.last = last; self.lastWhere = lastWhere
+        }
+    }
+    private let resumed: Resume?
+
+    public init(_ sources: Sources = Sources(), resume: Resume? = nil) {
+        self.sources = sources
+        session = resume?.session ?? String(UUID().uuidString.prefix(8)).lowercased()
+        resumed = resume
+        seq = resume?.seq ?? 0
+    }
+
+    /// What a watch taking over from this one needs.
+    public var resume: Resume {
+        cond.lock(); defer { cond.unlock() }
+        let last = problems.last
+        return Resume(session: session, seq: seq, since: _since, last: last?.at ?? (seq == resumed?.seq ? resumed?.last : nil),
+                      lastWhere: last.map { "\($0.project) · \($0.part)" } ?? (seq == resumed?.seq ? resumed?.lastWhere : nil))
+    }
 
     // Followed by poll(), one at a time.
     private struct Tail { var id: UInt64?; var offset: UInt64; var partial = ""; var before: [String] = [] }
@@ -106,6 +137,9 @@ public final class ProblemWatch: @unchecked Sendable {
     private var thread: Thread?
     private var stopped = false
     private var waiters = 0
+    /// After taking over: the position after the first look, below which nothing counts as new (what that look found
+    /// happened before, while the earlier watch was in charge).
+    private var floor = 0
     private var _since: Date?
     /// When the watch began.
     public var since: Date? { cond.lock(); defer { cond.unlock() }; return _since }
@@ -147,7 +181,28 @@ public final class ProblemWatch: @unchecked Sendable {
     public func position(_ cursor: String) -> Int? {
         let p = cursor.trimmingCharacters(in: .whitespaces).split(separator: "-")
         guard p.count == 2, p[0] == session[...], let n = Int(p[1]), n >= 0 else { return nil }
-        return min(n, current)
+        cond.lock(); defer { cond.unlock() }
+        return max(min(n, seq), floor)
+    }
+
+    /// What a cursor's position means, for answers: "no problems recorded since 11:48:31" or "last problem 11:50:02,
+    /// in shop · web", and how many came after it.
+    public func describe(_ n: Int) -> String {
+        let f = DateFormatter(); f.dateFormat = "HH:mm:ss"
+        cond.lock(); defer { cond.unlock() }
+        var s: String
+        if let p = problems.first(where: { $0.seq == n }) {
+            s = "last problem \(f.string(from: p.at)), in \(p.project) · \(p.part)"
+        } else if let r = resumed, n == r.seq, let at = r.last {
+            s = "last problem \(f.string(from: at))" + (r.lastWhere.map { ", in \($0)" } ?? "")
+        } else if n <= floor || n == 0 {
+            s = "no problems recorded" + (_since.map { " since \(f.string(from: $0))" } ?? "")
+        } else {
+            s = "problem \(n) of this session"
+        }
+        let after = seq - n
+        if after > 0 { s += "; \(after) recorded since, which wait_for_problem with this cursor shows" }
+        return s
     }
 
     /// The problems seen so far, newest last.
@@ -227,7 +282,9 @@ public final class ProblemWatch: @unchecked Sendable {
         dead = dead.filter { listed.contains($0.key) }
         if reported.count > 2000 { reported = reported.intersection(listed) }
 
-        if first { cond.lock(); _since = now; cond.unlock() }
+        if first { cond.lock(); _since = resumed?.since ?? now; cond.unlock() }
+        // Taking over: whatever the first look finds happened before, so it isn't new to any cursor.
+        defer { if first && resumed != nil { cond.lock(); floor = seq; cond.unlock() } }
         guard !found.isEmpty else { return }
         cond.lock()
         var fresh: [Problem] = []

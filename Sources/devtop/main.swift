@@ -115,7 +115,13 @@ case "mcp":
     // For trying the server against made-up projects: their own data and log folders.
     if let d = ProcessInfo.processInfo.environment["DEVTOP_DATA_DIR"] { Paths.support = d; StackFile.path = d + "/stacks.json" }
     if let d = ProcessInfo.processInfo.environment["DEVTOP_LOG_DIR"] { Paths.logs = d; StackRunner.logs = d }
-    let env = DevtopTools.Env()
+    // Started by an older devtop mcp that replaced itself with this one after an update: carry on its connection.
+    let handoff = MCPHandoff.take()
+    let env: DevtopTools.Env = {
+        var e = DevtopTools.Env()
+        if let r = handoff?.extras["problems"].flatMap(ProblemWatch.Resume.init(text:)) { e.problems = ProblemWatch(resume: r) }
+        return e
+    }()
     // Watching starts now, not at the first wait_for_problem, so a crash during start_project is seen.
     DispatchQueue.global(qos: .utility).async { env.problems.start() }
     let routes = FileManager.default.contents(atPath: LocalDomainsConfig.routesFile).flatMap { try? JSONDecoder.devtop.decode([DomainRoute].self, from: $0) } ?? []
@@ -123,6 +129,13 @@ case "mcp":
     var server = MCPServer(version: version, instructions: instructions, tools: DevtopTools.all(env), resources: DevtopTools.resources(env))
     let stale = MCPStaleCheck(executable: CommandLine.arguments[0].hasPrefix("/") ? CommandLine.arguments[0] : Bundle.main.executablePath ?? CommandLine.arguments[0])
     server.footer = { stale.note() }
+    // When Devtop is updated, the next message runs the new program in this process, on the same connection.
+    var reload = MCPReload(check: stale, arguments: CommandLine.arguments)
+    let problems = env.problems
+    reload.extras = { ["problems": problems.resume.text] }
+    reload.probe = { MCPReload.runs($0, ["help"]) }
+    server.reload = reload
+    if let handoff { server.resume(handoff) }
     server.run()
 case "help", "--help", "-h": print(usage)
 default: fail(usage, 2)

@@ -300,3 +300,147 @@ final class MCPStaleCheckTests: XCTestCase {
         XCTAssertTrue(check.note()!.contains("Reconnect"))
     }
 }
+
+/// After an update the server swaps itself for the new program on the same connection.
+final class MCPReloadTests: XCTestCase {
+    var dir = "", exe = ""
+    override func setUp() {
+        dir = NSTemporaryDirectory() + "reload-\(UUID().uuidString)"
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        exe = dir + "/devtop"
+        FileManager.default.createFile(atPath: exe, contents: Data("old".utf8))
+    }
+    override func tearDown() { try? FileManager.default.removeItem(atPath: dir) }
+
+    final class Execs: @unchecked Sendable {
+        let lock = NSLock(); var calls: [(String, [String], MCPHandoff)] = []; var succeed = true
+        func add(_ c: (String, [String], MCPHandoff)) { lock.lock(); calls.append(c); lock.unlock() }
+    }
+    func server(_ execs: Execs, tools: [MCPTool] = []) -> MCPServer {
+        var s = MCPServer(version: "1", instructions: "", tools: tools + [MCPTool("echo", "Says it back", properties: ["text": ["type": "string"]]) { a in a.string("text") ?? "" }])
+        s.footer = { "Reconnect, please." }
+        var r = MCPReload(check: MCPStaleCheck(executable: exe), arguments: ["/x/devtop", "mcp"])
+        r.settle = 0
+        r.extras = { ["problems": "where it got to"] }
+        r.exec = { path, args, h in execs.add((path, args, h)); return execs.succeed }
+        s.reload = r
+        return s
+    }
+    func replace() {
+        try? FileManager.default.removeItem(atPath: exe)
+        FileManager.default.createFile(atPath: exe, contents: Data("new".utf8))
+    }
+
+    func testHandoffSurvivesTheEnvironment() throws {
+        let h = MCPHandoff(protocolVersion: "2025-06-18", initialized: true, subscribed: ["devtop://projects/bakery/problems"],
+                           pending: Data("{\"id\":1}\n{\"id\":".utf8), version: "12-34", extras: ["problems": "x"])
+        XCTAssertEqual(MCPHandoff.decode(h.encoded()), h)
+        XCTAssertNil(MCPHandoff.decode("not base64 json"))
+        setenv(MCPHandoff.variable, h.encoded(), 1)
+        XCTAssertEqual(MCPHandoff.take(), h)
+        XCTAssertNil(getenv(MCPHandoff.variable), "taken out, so nothing it starts inherits it")
+    }
+
+    func testReaderKnowsWhatItReadPastTheLine() throws {
+        var fds: [Int32] = [0, 0]; XCTAssertEqual(pipe(&fds), 0)
+        let text = "first\r\nsecond\nthi"
+        _ = text.withCString { write(fds[1], $0, strlen($0)) }
+        let r = MCPLineReader(fd: fds[0])
+        XCTAssertEqual(r.next().map { String(decoding: $0, as: UTF8.self) }, "first")
+        XCTAssertEqual(String(decoding: r.buffered, as: UTF8.self), "second\nthi", "read ahead, not lost")
+        close(fds[1])
+        XCTAssertEqual(r.next().map { String(decoding: $0, as: UTF8.self) }, "second")
+        XCTAssertEqual(r.next().map { String(decoding: $0, as: UTF8.self) }, "thi")
+        XCTAssertNil(r.next())
+        close(fds[0])
+    }
+
+    func testSaysToolsCanChange() throws {
+        let r = server(Execs()).handle(#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#)!
+        XCTAssertTrue(r.contains(#""tools":{"listChanged":true}"#), r)
+    }
+
+    func testHandsOverToTheNewProgramOncePerVersion() throws {
+        let execs = Execs(), s = server(execs)
+        _ = s.handle(#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#)
+        _ = s.handle(#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#)
+        let line = Data(#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#.utf8), rest = Data(#"{"jsonrpc":"2.0","id":3,"meth"#.utf8)
+        XCTAssertFalse(s.reloadIfReplaced(line: line, rest: rest), "nothing changed yet")
+        XCTAssertNil(s.note(), "the note waits until switching has failed")
+        replace()
+        XCTAssertTrue(s.reloadIfReplaced(line: line, rest: rest))
+        XCTAssertEqual(execs.calls.count, 1)
+        let (path, args, h) = execs.calls[0]
+        XCTAssertEqual(path, URL(fileURLWithPath: exe).resolvingSymlinksInPath().path)
+        XCTAssertEqual(args, ["/x/devtop", "mcp"])
+        XCTAssertEqual(h.protocolVersion, "2025-06-18")
+        XCTAssertTrue(h.initialized)
+        XCTAssertEqual(h.extras["problems"], "where it got to")
+        XCTAssertEqual(String(decoding: h.pending, as: UTF8.self), #"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"# + "\n" + #"{"jsonrpc":"2.0","id":3,"meth"#)
+        // Never twice for the same version of the program.
+        XCTAssertFalse(s.reloadIfReplaced(line: line, rest: Data()))
+        XCTAssertEqual(execs.calls.count, 1)
+    }
+
+    func testWaitsWhileACallIsRunning() throws {
+        let execs = Execs(), gate = DispatchSemaphore(value: 0)
+        let s = server(execs, tools: [MCPTool("slow", "Waits") { _ in gate.wait(); return "done" }])
+        let out = Flags(); s.output { out.add($0) }
+        replace()
+        s.receive(#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"slow","arguments":{}}}"#)
+        XCTAssertFalse(s.reloadIfReplaced(line: Data("{}".utf8), rest: Data()))
+        XCTAssertTrue(execs.calls.isEmpty, "a call in flight would be cut off")
+        gate.signal(); s.drain()
+        XCTAssertTrue(s.reloadIfReplaced(line: Data("{}".utf8), rest: Data()))
+        XCTAssertEqual(execs.calls.count, 1)
+    }
+
+    func testWhenSwitchingFailsTheNoteComesBack() throws {
+        let execs = Execs(); execs.succeed = false
+        let s = server(execs)
+        replace()
+        XCTAssertFalse(s.reloadIfReplaced(line: Data("{}".utf8), rest: Data()))
+        XCTAssertEqual(s.note(), "Reconnect, please.")
+        let r = s.handle(#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"echo","arguments":{"text":"hi"}}}"#)!
+        XCTAssertTrue(r.contains("Reconnect, please."), r)
+        XCTAssertFalse(s.reloadIfReplaced(line: Data("{}".utf8), rest: Data()), "not tried again for the same version")
+        XCTAssertEqual(execs.calls.count, 1)
+    }
+
+    func testAProgramThatDoesntRunIsNotSwitchedTo() throws {
+        let execs = Execs()
+        var s = server(execs)
+        s.reload?.probe = { MCPReload.runs($0, []) } // a text file, not a program
+        replace()
+        XCTAssertFalse(s.reloadIfReplaced(line: Data("{}".utf8), rest: Data()))
+        XCTAssertTrue(execs.calls.isEmpty)
+        XCTAssertEqual(s.note(), "Reconnect, please.")
+        XCTAssertTrue(MCPReload.runs("/usr/bin/true", []))
+        XCTAssertFalse(MCPReload.runs("/usr/bin/false", []))
+    }
+
+    /// The new program answers what the old one had read, then tells the app to fetch the tools again.
+    func testTheNewServerAnswersThePendingRequestThenSaysToolsChanged() throws {
+        for first in [#"{"jsonrpc":"2.0","id":7,"method":"tools/list"}"#, #"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"echo","arguments":{"text":"hi"}}}"#] {
+            let s = server(Execs())
+            let out = Flags(); s.output { out.add($0) }
+            let h = MCPHandoff(protocolVersion: "2025-06-18", initialized: true, pending: Data((first + "\n" + #"{"jsonrpc":"2.0","id":8,"method":"ping"}"#).utf8))
+            s.resume(h)
+            var fds: [Int32] = [0, 0]; XCTAssertEqual(pipe(&fds), 0); close(fds[1])
+            s.run(input: fds[0]); close(fds[0])
+            let lines = out.all
+            let answered = try XCTUnwrap(lines.firstIndex { $0.contains(#""id":7"#) }, "\(lines)")
+            let changed = try XCTUnwrap(lines.firstIndex { $0.contains("notifications/tools/list_changed") }, "\(lines)")
+            XCTAssertLessThan(answered, changed)
+            XCTAssertTrue(lines.contains { $0.contains(#""id":8"#) }, "the rest read ahead is handled too")
+            XCTAssertEqual(lines.filter { $0.contains("list_changed") }.count, 1)
+        }
+    }
+
+    func testAnAppThatHadntInitializedHearsNothingExtra() {
+        let s = server(Execs())
+        let out = Flags(); s.output { out.add($0) }
+        s.resume(MCPHandoff(protocolVersion: nil, initialized: false))
+        XCTAssertTrue(out.all.isEmpty)
+    }
+}

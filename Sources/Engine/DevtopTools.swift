@@ -80,6 +80,8 @@ public enum DevtopTools {
         public var partEnv: @Sendable () -> [String: String] = { ProcessInfo.processInfo.environment }
         /// Whether something accepts connections on a port on this Mac.
         public var connects: @Sendable (UInt16) -> Bool = { Health.connects($0, timeout: 0.5) }
+        /// Whether a part's health path on a port gets an answer below 500.
+        public var healthAnswers: @Sendable (UInt16, String) -> Bool = { StartOrder.answers(port: $0, path: $1) }
         /// Follows every project's logs and crashes for wait_for_problem and the problems resources.
         public var problems = ProblemWatch()
         public init() {}
@@ -117,7 +119,7 @@ public enum DevtopTools {
             MCPTool("find_problems", "What is wrong right now: ports used by the wrong project, clashes, servers stuck at high CPU or with growing memory, processes left behind, and why parts of saved projects failed to start.") { _ in
                 findProblems(env)
             },
-            MCPTool("wait_for_problem", "Wait until something goes wrong in a project, then say what: a part crashed or stopped unexpectedly, or printed a new error (with the lines around it and the likely cause). Use it after start_project, restart_project, or a change to code, .env or config, to see whether it broke something; also while the developer tries the app. Returns at once when a problem is already waiting after `since`. Ends after timeout_seconds with \"No new problems\". Every answer ends with a cursor: pass it as `since` next time so problems in between aren't missed. After start_project, stop_project or restart_project, pass the cursor they returned.",
+            MCPTool("wait_for_problem", "Wait until something goes wrong in a project, then say what: a part crashed or stopped unexpectedly, or printed a new error (with the lines around it and the likely cause). Use it after start_project, restart_project, or a change to code, .env or config, to see whether it broke something; also while the developer tries the app. Returns at once when a problem is already waiting after `since`. Ends after timeout_seconds with \"No new problems\", naming parts that are still starting (their port or health path not answering yet). Every answer ends with a cursor: pass it as `since` next time so problems in between aren't missed. After start_project, stop_project or restart_project, pass the cursor they returned.",
                     concurrent: 4, properties: ["project": project, "folder": folder,
                                  "timeout_seconds": ["type": "number", "description": "How long to wait. 60 when left out; at most 300."],
                                  "since": ["type": "string", "description": "The cursor from the last wait_for_problem, start_project, stop_project or restart_project. Leave out to wait for problems from now on."]]) { a, call in
@@ -239,8 +241,22 @@ public enum DevtopTools {
     static func withCursor(_ env: Env, _ work: () throws -> String) throws -> String {
         let w = env.problems
         w.start() // already running from `devtop mcp`'s start; this waits for its first look if it isn't done yet
-        let before = w.cursor(w.current)
-        return try work() + "\n\ncursor: \(before) (pass it as since to wait_for_problem to hear about crashes and errors from this point on; it moves on only when a problem is recorded)"
+        let n = w.current
+        let text = try work()
+        // Described after the work, so a crash during it shows as recorded since.
+        return text + "\n\ncursor: \(w.cursor(n)) (\(w.describe(n)). Pass it as since to wait_for_problem to hear about crashes and errors from this point on; it moves on only when a problem is recorded)"
+    }
+
+    /// Parts Devtop started that aren't ready yet: their port doesn't accept connections, or their health path doesn't
+    /// answer. "web (:3006 not answering yet)". `only` limits it to some parts.
+    static func stillStarting(_ st: Stack, only: [StackPart]? = nil, _ env: Env) -> [String] {
+        let started = Set(env.running().filter { $0.root == st.root }.map(\.part))
+        return (only ?? st.parts).filter { started.contains($0.name) }.compactMap { p in
+            guard let port = p.port else { return nil }
+            guard env.connects(port) else { return "\(p.name) (:\(port) not answering yet)" }
+            if let path = p.health, !env.healthAnswers(port, path) { return "\(p.name) (\(path.hasPrefix("/") ? path : "/" + path) on :\(port) not answering yet)" }
+            return nil
+        }
     }
 
     static func control(_ verb: String, _ a: [String: Any], _ env: Env) throws -> String {
@@ -318,13 +334,19 @@ public enum DevtopTools {
         while true {
             let open = Set(env.procs().flatMap { $0.listeners.map(\.port) })
             if ports.allSatisfy({ open.contains($0) == want }) && (want || exited()) {
-                return want ? pre + "\(label) is running on " + ports.map { ":\($0)" }.joined(separator: " ") + "." : "\(label) stopped." + post
+                guard want else { return "\(label) stopped." + post }
+                // Ports open, but a health path may not answer yet (the app is still compiling).
+                let starting = chosen.contains { $0.health != nil } ? stillStarting(st, only: chosen.filter { $0.health != nil }, env) : []
+                return pre + "\(label) is running on " + ports.map { ":\($0)" }.joined(separator: " ") + "."
+                    + (starting.isEmpty ? "" : " Still starting: " + starting.joined(separator: ", ") + ".")
             }
             if Date() >= end { break }
             Thread.sleep(forTimeInterval: 0.5)
         }
         if !want { return "\(label) is still running after \(Int(wait)) seconds." + post }
         var reply = pre + "\(label) hasn't opened " + ports.filter { p in !env.procs().contains { $0.listeners.contains { $0.port == p } } }.map { ":\($0)" }.joined(separator: " ") + " after \(Int(wait)) seconds."
+        let starting = stillStarting(st, only: chosen, env).map { $0.components(separatedBy: " (").first ?? $0 }
+        if !starting.isEmpty { reply += " Still starting (running, not answering yet): " + starting.joined(separator: ", ") + "; wait_for_problem says if one crashes." }
         for p in chosen {
             let tail = StackRunner.tail(StackRunner.logPath(st.root, p.name), lines: 12)
             guard !tail.isEmpty else { continue }
@@ -391,10 +413,14 @@ public enum DevtopTools {
         call.whenCancelled { w.wake() }
         let r = w.wait(after: after, roots: roots, until: w.sources.now().addingTimeInterval(timeout), cancelled: { call.isCancelled })
         if call.isCancelled { throw ToolFailure("Cancelled.") }
-        let cursor = "\n\ncursor: \(w.cursor(r.next)) (pass it as since to the next wait_for_problem; it moves on only when a problem is recorded)"
+        let cursor = "\n\ncursor: \(w.cursor(r.next)) (\(w.describe(r.next)). Pass it as since to the next wait_for_problem; it moves on only when a problem is recorded)"
         if r.problems.isEmpty {
             let secs = timeout == timeout.rounded() ? "\(Int(timeout))" : String(format: "%.1f", timeout)
-            return note + "No new problems in \(label) in \(secs) seconds." + cursor
+            // Quiet isn't the same as fine while parts are still coming up.
+            let watched = env.stacks().filter { roots?.contains($0.root) ?? true }
+            let starting = watched.flatMap { st in stillStarting(st, env).map { roots == nil ? "\(st.name) · \($0)" : $0 } }
+            let still = starting.isEmpty ? "" : " Still starting: " + starting.joined(separator: ", ") + ". Wait again to hear if one fails."
+            return note + "No new problems in \(label) in \(secs) seconds." + still + cursor
         }
         let shown = r.problems.suffix(10)
         let more = r.problems.count > shown.count ? "\(r.problems.count - shown.count) earlier problems not shown.\n\n" : ""
