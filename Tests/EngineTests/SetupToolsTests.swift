@@ -74,6 +74,31 @@ final class SetupToolsTests: XCTestCase {
         }
     }
 
+    func testAddDomainsTakesAListAndReportsEach() {
+        let e = monorepo()
+        XCTAssertThrowsError(try DevtopTools.addDomains(["project": "bakery", "domains": [["domain": "bakery.test", "part": "web"], ["domain": "api.bakery.test", "part": "api"], ["domain": "nope"]]], e, client: offline)) {
+            let m = $0.localizedDescription
+            XCTAssertTrue(m.contains("Devtop › Domains"), m)
+            XCTAssertTrue(m.contains("nope: not added."), m)
+        }
+        XCTAssertThrowsError(try DevtopTools.addDomains(["domains": [["domain": "nope"]]], e, client: offline)) { XCTAssertTrue($0.localizedDescription.contains("isn't a domain")) }
+        XCTAssertThrowsError(try DevtopTools.addDomains(["domains": [] as [Any]], e, client: offline))
+    }
+
+    func testAddDomainListsSettingsThatStillPointAtThePort() throws {
+        _ = monorepo()
+        write("bakery/frontend/.env.local", "NEXTAUTH_URL=http://localhost:4190\nNEXT_PUBLIC_API_URL=http://127.0.0.1:8190/api\nSECRET=http://localhost:41900\n")
+        write("bakery/backend/.env", "APP_URL=http://127.0.0.1:8190\nFRONTEND_URL=http://localhost:4190/\nLOGTO_ENDPOINT=http://localhost:4190\n")
+        let st = Stack(root: dir + "/bakery", parts: [StackPart(name: "api", folder: "backend", command: "php artisan serve", port: 8190),
+                                                      StackPart(name: "web", folder: "frontend", command: "npm run dev", port: 4190)])
+        let text = try XCTUnwrap(DevtopTools.portReferences(st, port: 4190, part: "web", url: "https://bakery.test"))
+        XCTAssertTrue(text.contains("frontend: NEXTAUTH_URL (.env.local)."), text)
+        XCTAssertTrue(text.contains("In bakery's other parts: backend: FRONTEND_URL, LOGTO_ENDPOINT (.env)."), text)
+        XCTAssertTrue(text.contains("https://bakery.test") && text.contains("redirect URIs"), text)
+        XCTAssertFalse(text.contains("SECRET") || text.contains("localhost:"), text)
+        XCTAssertNil(DevtopTools.portReferences(st, port: 9999, part: nil, url: "https://x.test"))
+    }
+
     func testDomainTestReadsLikeTheCommandLine() {
         let t = DomainTest(domain: "bakery.test", target: "http://127.0.0.1:4190", checks: [.init("DNS", .ok, "bakery.test resolves to 127.77.0.1"),
                                                                                           .init("App", .failed, "Nothing answers on 4190", fix: "Start the app.")])
@@ -104,11 +129,87 @@ final class SetupToolsTests: XCTestCase {
         write("bakery/frontend/.env", "MAIL_HOST=smtp.example.com\nMAIL_PORT=587\nSECRET=hunter2\n")
         let text = try DevtopTools.connectMail(["folder": dir + "/bakery/frontend/src"], e)
         XCTAssertTrue(text.contains("SMTP smtp.example.com:587"), text)
+        XCTAssertTrue(text.contains("Mail now goes to Devtop's mail catcher"), text)
         XCTAssertFalse(text.contains("hunter2"))
         let env = read("bakery/frontend/.env")
-        XCTAssertTrue(env.contains("MAIL_HOST=127.0.0.1\nMAIL_PORT=8135\n"), env)
-        XCTAssertTrue(env.contains("SMTP_HOST=127.0.0.1\nSMTP_PORT=8135\nSMTP_SECURE=false"), env)
-        XCTAssertTrue(env.contains("SECRET=hunter2"))
+        XCTAssertEqual(env, "MAIL_HOST=127.0.0.1\nMAIL_PORT=8135\nSECRET=hunter2\n")
+        XCTAssertTrue(try DevtopTools.connectMail(["project": "bakery", "part": "web"], e).contains("already sends"))
+    }
+
+    func testConnectMailEditsTheFileThatHoldsTheSettings() throws {
+        let e = monorepo()
+        // A Next.js app reading MAIL_* from .env.local; .env only sets an unrelated key.
+        write("bakery/frontend/.env.local", "MAIL_HOST=smtp.office365.com\nMAIL_PORT=587\nMAIL_SECURE=true\nMAIL_USER=a@b.mv\n")
+        write("bakery/frontend/.env", "MAIL_PORT=25\nOTHER=1\n")
+        let text = try DevtopTools.connectMail(["project": "bakery", "part": "web"], e)
+        XCTAssertTrue(text.contains("Set MAIL_HOST, MAIL_PORT, MAIL_SECURE in .env.local"), text)
+        XCTAssertEqual(read("bakery/frontend/.env.local"), "MAIL_HOST=127.0.0.1\nMAIL_PORT=8135\nMAIL_SECURE=false\nMAIL_USER=a@b.mv\n")
+        XCTAssertEqual(read("bakery/frontend/.env"), "MAIL_PORT=25\nOTHER=1\n", "the file that loses is left alone")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir + "/bakery/frontend/.env.development"))
+        XCTAssertFalse(read("bakery/frontend/.env.local").contains("SMTP_"))
+    }
+
+    func testConnectMailSplitsKeysByTheFileThatWins() {
+        write("shop/.env", "SMTP_HOST=mail.example.com\nSMTP_PORT=465\n")
+        write("shop/.env.development.local", "SMTP_HOST=dev-mail.example.com\n")
+        let p = MailEnv.plan(dir + "/shop", port: 8135)
+        XCTAssertEqual(p.writes.map { "\($0.file) \($0.key)=\($0.value)" }, [".env.development.local SMTP_HOST=127.0.0.1", ".env SMTP_PORT=8135"])
+    }
+
+    func testConnectMailRewritesAnSMTPURL() throws {
+        XCTAssertEqual(MailEnv.catcherURL("smtps://me:p%40ss@smtp.example.com:465?verify_peer=0", port: 8135), "smtp://me:p%40ss@127.0.0.1:8135?verify_peer=0")
+        XCTAssertEqual(MailEnv.catcherURL("smtp://smtp.example.com", port: 8135), "smtp://127.0.0.1:8135")
+        XCTAssertNil(MailEnv.catcherURL("ses+api://KEY:SECRET@default", port: 8135))
+        write("shop/.env", "MAILER_DSN=smtp://u:pw@smtp.example.com:587\n")
+        XCTAssertEqual(MailEnv.plan(dir + "/shop", port: 8135).writes.map(\.value), ["smtp://u:pw@127.0.0.1:8135"])
+        // An API transport is reported, not changed, unless asked.
+        write("shop/.env", "MAILER_DSN=ses+api://KEY:SECRET@default\n")
+        let p = MailEnv.plan(dir + "/shop", port: 8135)
+        XCTAssertTrue(p.writes.isEmpty)
+        XCTAssertEqual(p.transport?.key, "MAILER_DSN")
+        XCTAssertEqual(p.transport?.value, "ses+api")
+        XCTAssertEqual(MailEnv.plan(dir + "/shop", port: 8135, switchTransport: true).writes.map(\.value), ["smtp://127.0.0.1:8135"])
+    }
+
+    func testConnectMailLearnsTheNamesFromTheCode() throws {
+        let e = monorepo()
+        write("bakery/frontend/.env.local", "NEXTAUTH_URL=http://localhost:4190\n")
+        write("bakery/frontend/src/lib/mail.ts", "createTransport({ host: process.env.APP_SMTP_HOST, port: Number(process.env['APP_SMTP_PORT']), secure: process.env.APP_SMTP_SECURE === 'true' })\n")
+        write("bakery/frontend/node_modules/x/index.js", "process.env.VENDOR_MAIL_HOST\n")
+        let text = try DevtopTools.connectMail(["project": "bakery", "part": "web"], e)
+        XCTAssertTrue(text.contains("the names its code reads (src/lib/mail.ts)"), text)
+        XCTAssertEqual(read("bakery/frontend/.env.local"), "NEXTAUTH_URL=http://localhost:4190\n\nAPP_SMTP_HOST=127.0.0.1\nAPP_SMTP_PORT=8135\nAPP_SMTP_SECURE=false\n")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir + "/bakery/frontend/.env"))
+    }
+
+    func testConnectMailWritesNothingWhenItCantTell() throws {
+        let e = monorepo()
+        write("bakery/frontend/.env.local", "NEXTAUTH_SECRET=hunter2\n")
+        let text = try DevtopTools.connectMail(["project": "bakery", "part": "web"], e)
+        XCTAssertTrue(text.contains("nothing was written"), text)
+        XCTAssertTrue(text.contains("Env files: .env.local"), text)
+        XCTAssertFalse(text.contains("hunter2"))
+        XCTAssertEqual(read("bakery/frontend/.env.local"), "NEXTAUTH_SECRET=hunter2\n")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir + "/bakery/frontend/.env"))
+        // The caller decides.
+        let given = try DevtopTools.connectMail(["project": "bakery", "part": "web", "file": ".env.local", "keys": ["host": "OUT_HOST", "port": "OUT_PORT"]], e)
+        XCTAssertTrue(given.contains("the names you gave"), given)
+        XCTAssertEqual(read("bakery/frontend/.env.local"), "NEXTAUTH_SECRET=hunter2\n\nOUT_HOST=127.0.0.1\nOUT_PORT=8135\n")
+        XCTAssertThrowsError(try DevtopTools.connectMail(["project": "bakery", "part": "web", "file": "../.env"], e))
+    }
+
+    func testConnectMailReportsATransportThatIsntSMTP() throws {
+        let e = monorepo()
+        write("bakery/frontend/.env.local", "MAIL_TRANSPORT=graph\nMAIL_HOST=smtp.example.com\nMAIL_PORT=587\n")
+        let text = try DevtopTools.connectMail(["project": "bakery", "part": "web"], e)
+        XCTAssertTrue(text.contains("MAIL_TRANSPORT (in .env.local) says mail goes through graph"), text)
+        XCTAssertTrue(text.contains("switch_transport"), text)
+        XCTAssertTrue(read("bakery/frontend/.env.local").hasPrefix("MAIL_TRANSPORT=graph\nMAIL_HOST=127.0.0.1\nMAIL_PORT=8135\n"), read("bakery/frontend/.env.local"))
+        let again = try DevtopTools.connectMail(["project": "bakery", "part": "web"], e)
+        XCTAssertTrue(again.contains("already point at Devtop") && again.contains("graph"), again)
+        let switched = try DevtopTools.connectMail(["project": "bakery", "part": "web", "switch_transport": true], e)
+        XCTAssertTrue(switched.contains("Mail now goes to Devtop"), switched)
+        XCTAssertTrue(read("bakery/frontend/.env.local").hasPrefix("MAIL_TRANSPORT=smtp\n"))
     }
 
     func testConnectMailAsksWhichPartWhenItCantTell() {
