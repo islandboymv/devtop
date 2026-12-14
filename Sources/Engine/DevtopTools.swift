@@ -13,6 +13,10 @@ public enum DevtopTools {
     and restart_project end with a cursor taken before they acted: pass it to wait_for_problem as `since` so a crash \
     during the start isn't missed, and pass the cursor each wait_for_problem returns to the next call. Never stop a \
     process you didn't start without asking.
+    To set a project up: add_project saves it (Devtop works out its parts and ports; check them and fix any with \
+    update_project), check_env finds settings its .env is missing, add_domain gives a part a local domain such as \
+    shop.test, and connect_mail sends its mail to Devtop's inbox (read it with read_mail). Then start_project and \
+    wait_for_problem. Never edit Devtop's own files (stacks.json and the rest) by hand: use these tools.
     """
 
     /// Where things live; tests point these elsewhere.
