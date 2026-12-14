@@ -213,6 +213,16 @@ public enum PHPDev {
         }
     }
 
+    /// Forgets kept dumps, as the window's Clear does: all of them, or those `keep` says no to.
+    public static func forgetDumps(keeping keep: ((Dump) -> Bool)? = nil) {
+        for path in [dumpLogOlder, dumpLog] {
+            guard let keep else { try? FileManager.default.removeItem(atPath: path); continue }
+            guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { continue }
+            let lines = text.split(separator: "\n").filter { l in Dump.parse(String(l)).map(keep) ?? false }
+            try? (lines.joined(separator: "\n") + (lines.isEmpty ? "" : "\n")).write(toFile: path, atomically: true, encoding: .utf8)
+        }
+    }
+
     /// A Composer autoloader that can load the dump server: the first of these projects with symfony/var-dumper.
     public static func autoload(_ roots: [String]) -> String? {
         for r in roots {

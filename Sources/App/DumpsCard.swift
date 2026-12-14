@@ -77,8 +77,10 @@ import SwiftUI
         state = .off
     }
     func clear(_ root: String?, roots: [String]) {
-        guard let root else { dumps.removeAll(); return }
+        // What devtop mcp's read_dumps sees goes too.
+        guard let root else { dumps.removeAll(); PHPDev.forgetDumps(); return }
         dumps.removeAll { ($0.project(in: roots) ?? root) == root }
+        PHPDev.forgetDumps { ($0.project(in: roots) ?? root) != root }
     }
 
     /// Who listens on the dump port, unless nobody does. A catcher left behind by an earlier Devtop that didn't quit

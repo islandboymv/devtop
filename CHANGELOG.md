@@ -5,6 +5,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ## [Unreleased]
 
 ### Added
+- `devtop mcp` can set a project up and work in it the way the window does. New tools: add_project, update_project and remove_project (Devtop works out the parts and ports, checked against the port registry); add_domain, remove_domain and test_domain; connect_mail; check_env and fill_env_from_example (key names only, never values); run_tests and last_test_results; read_dumps; project_health (with pending Laravel migrations); list_jobs and retry_failed_jobs; list_databases and query_database (read only).
+- A Laravel app whose queue isn't run inline gets a queue worker part when it is added.
 - Request flow has a legend under it, naming the colours it shows: public, local domain, localhost, this Mac only, open to the network, and lines carrying traffic now. Databases are drawn in a neutral colour, so their edge no longer looks like the orange "open to the network" warning.
 - Request flow boxes the parts of one project together under its name, and shows which part calls which, read from the addresses in each part's settings (API_URL=http://127.0.0.1:8010 or NEXT_PUBLIC_API_URL=https://api.shop.test leads to the part answering there).
 - **Tests on a project's page.** A new Tests tab finds how each of the project's apps runs its tests (PHPUnit, Pest, Laravel, Vitest, Jest, pytest, Go, Cargo, Swift, RSpec or Rails), or uses the command you set, and runs them with the output showing as it goes. It then shows how many passed, failed and were skipped, and each failure with its message and file and line, which opens in your editor. Run Failed Again runs only the tests that failed. From the terminal, `devtop test` does the same, and `--failed` re-runs only the last failures.
@@ -45,6 +47,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - **Start from a domain.** A domain with nothing listening has a Start button in place of Open when a saved part starts on its port. When none does, the button opens the project's stack with a new part on that port, so you can say how it starts.
 
 ### Fixed
+- Projects added or changed outside the window (by `devtop mcp`, the command line or by hand) show up within seconds, and starting one the window hasn't read yet works; saving in the window no longer writes over them.
 - Request flow shows each part of a project as its own app (a Laravel API and a Next.js front end, say), with each address leading to the part that answers it and each database linked to the part whose .env uses it, instead of one app named after the first server.
 - Connections made straight to devtopd's ports (127.0.0.1:8180 and :8143), as tunnels and the link gate do, no longer hang once the network helper is updated: ports 80 and 443 are forwarded to devtopd on Devtop's own address instead, where it now listens too. Devtop asks to update the helper in Domains › Setup.
 - Database upgrades: a PostgreSQL database that doesn't allow connections now stops the upgrade before anything changes, by name, instead of being left behind.
