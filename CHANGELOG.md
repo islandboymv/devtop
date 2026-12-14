@@ -43,6 +43,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - **Start from a domain.** A domain with nothing listening has a Start button in place of Open when a saved part starts on its port. When none does, the button opens the project's stack with a new part on that port, so you can say how it starts.
 
 ### Fixed
+- Request flow shows each part of a project as its own app (a Laravel API and a Next.js front end, say), with each address leading to the part that answers it and each database linked to the part whose .env uses it, instead of one app named after the first server.
 - Connections made straight to devtopd's ports (127.0.0.1:8180 and :8143), as tunnels and the link gate do, no longer hang once the network helper is updated: ports 80 and 443 are forwarded to devtopd on Devtop's own address instead, where it now listens too. Devtop asks to update the helper in Domains › Setup.
 - Database upgrades: a PostgreSQL database that doesn't allow connections now stops the upgrade before anything changes, by name, instead of being left behind.
 - Database upgrades to MySQL 8.4: users with a default role and accounts given ALL PRIVILEGES on 8.0 now carry over (SET_USER_ID becomes SET_ANY_DEFINER and ALLOW_NONEXISTENT_DEFINER, as MySQL's own upgrade does).

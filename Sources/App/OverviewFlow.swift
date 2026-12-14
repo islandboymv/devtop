@@ -12,6 +12,8 @@ struct FlowMap: View {
     /// One project's own map (its Traffic tab): its addresses, the app, and the data it uses.
     var only: String? = nil
     @State private var usage: [ProjectDB] = []
+    /// Each running project's parts (portal-backend/, apps/web/…), so a monorepo shows one app per part.
+    @State private var parts: [String: [ProjectPart]] = [:]
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     struct App: Identifiable {
@@ -19,7 +21,11 @@ struct FlowMap: View {
         var servers: [Server]
         var cpu: Double, memory: UInt64
         var working: Bool
-        var id: String { root }
+        /// Set for one part of a project with several: its folder, and the databases its own .env names.
+        var folder: String? = nil
+        var databases: [ProjectDB]? = nil
+        var project: String { (root as NSString).lastPathComponent }
+        var id: String { root + "|" + (folder ?? "") }
     }
     struct Address: Identifiable { let name: String, port: UInt16; var local = false; var url: URL? = nil; var id: String { name } }
     struct Service: Identifiable { let name: String, port: UInt16, server: Server; var id: UInt16 { port } }
@@ -30,7 +36,7 @@ struct FlowMap: View {
     /// Addresses and data narrow on a small window so the apps in the middle keep their names.
     private var sideColumn: CGFloat { only != nil || windowSize.width > 0 && windowSize.width < 1100 ? 140 : 210 } // a project's map sits in a narrower card
     var body: some View {
-        let apps = Self.apps(digest).filter { only == nil || $0.root == only }
+        let apps = split(Self.apps(digest).filter { only == nil || $0.root == only })
         let shown = full ? apps : Array(apps.prefix(6))
         let services = Self.services(digest)
         let addresses = addresses(shown)
@@ -48,7 +54,7 @@ struct FlowMap: View {
                     }
                     .frame(width: sideColumn)
                     column("Apps", count: apps.count) {
-                        ForEach(shown) { a in appNode(a).anchorPreference(key: NodeAnchors.self, value: .bounds) { ["p:" + a.root: $0] } }
+                        ForEach(shown) { a in appNode(a).anchorPreference(key: NodeAnchors.self, value: .bounds) { ["p:" + a.id: $0] } }
                         if apps.count > shown.count {
                             Button("\(apps.count - shown.count) more on the full map") { model.showMap() }.buttonStyle(.link).font(.caption)
                         }
@@ -183,7 +189,8 @@ struct FlowMap: View {
                             Image(systemName: "sparkles").font(.caption2).foregroundStyle(Color(nsColor: Theme.disk)).help("A coding agent is working here")
                         }
                     }
-                    Text(lead.map { Frameworks.of($0.proc)?.name ?? $0.proc.label } ?? "").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Text((lead.map { Frameworks.of($0.proc)?.name ?? $0.proc.label } ?? "") + (a.folder != nil ? " · \(a.project)" : ""))
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }.layoutPriority(1)
                 Spacer(minLength: 8)
                 // Load and ports when there's room; on a narrow window, the first port only.
@@ -199,7 +206,7 @@ struct FlowMap: View {
                 .help("\(Format.cpu(a.cpu)) CPU · \(Format.memory(a.memory))")
             }
         }
-        .help(a.root)
+        .help(a.folder.map { a.root + "/" + $0 } ?? a.root)
     }
 
     private func serviceNode(_ s: Service, users: Int) -> some View {
@@ -225,7 +232,34 @@ struct FlowMap: View {
     // MARK: Data
 
     private func links(_ a: App, _ s: Service) -> Bool {
-        usage.contains { u in u.project == a.name && (u.port == s.port || (u.port == nil && s.name.lowercased().hasPrefix(u.engine.prefix(5)))) }
+        (a.databases ?? usage.filter { $0.project == a.project }).contains { u in u.port == s.port || (u.port == nil && s.name.lowercased().hasPrefix(u.engine.prefix(5))) }
+    }
+
+    /// A project with several parts becomes one app per part that has a server running: each server goes to the part
+    /// whose folder holds its working directory (php artisan serve runs in public/, so the deepest match wins).
+    private func split(_ apps: [App]) -> [App] {
+        apps.flatMap { a -> [App] in
+            guard let ps = parts[a.root], ps.count > 1 else { return [a] }
+            func part(_ s: Server) -> ProjectPart? {
+                let cwd = s.proc.cwd
+                return ps.filter { $0.folder.isEmpty ? cwd == a.root || cwd.hasPrefix(a.root + "/") : cwd == a.root + "/" + $0.folder || cwd.hasPrefix(a.root + "/" + $0.folder + "/") }
+                    .max { $0.folder.count < $1.folder.count }
+            }
+            var groups: [(ProjectPart?, [Server])] = []
+            for s in a.servers {
+                let p = part(s)
+                if let i = groups.firstIndex(where: { $0.0?.folder == p?.folder }) { groups[i].1.append(s) } else { groups.append((p, [s])) }
+            }
+            guard groups.count > 1 else { return [a] }
+            return groups.map { p, servers in
+                var seen = Set<Int32>()
+                let procs = servers.map(\.proc).filter { seen.insert($0.pid).inserted }
+                return App(root: a.root, name: p.map { $0.folder.isEmpty ? a.name : $0.name } ?? a.name, servers: servers,
+                           cpu: procs.reduce(0) { $0 + ($1.cpu ?? 0) }, memory: procs.reduce(0) { $0 + ($1.memory ?? 0) },
+                           working: a.working, folder: p?.folder ?? "", databases: p?.databases)
+            }
+            .sorted { $0.name < $1.name }
+        }
     }
 
     private func edges(_ apps: [App], _ addresses: [Address], _ services: [Service]) -> [Edge] {
@@ -233,8 +267,8 @@ struct FlowMap: View {
         for a in apps {
             let busy = a.cpu >= 1 || a.working
             let ports = Set(a.servers.map(\.port))
-            for d in addresses where ports.contains(d.port) { out.append(Edge(from: "a:" + d.name, to: "p:" + a.root, busy: busy)) }
-            for s in services where links(a, s) { out.append(Edge(from: "p:" + a.root, to: "s:\(s.port)", busy: busy)) }
+            for d in addresses where ports.contains(d.port) { out.append(Edge(from: "a:" + d.name, to: "p:" + a.id, busy: busy)) }
+            for s in services where links(a, s) { out.append(Edge(from: "p:" + a.id, to: "s:\(s.port)", busy: busy)) }
         }
         return out
     }
@@ -262,8 +296,9 @@ struct FlowMap: View {
 
     private func loadUsage() async {
         if Demo.on { usage = Demo.projectDBs; return }
+        let roots = Array(Set(digest.projects.map(\.root)))
+        parts = await Task.detached { Dictionary(uniqueKeysWithValues: roots.map { ($0, ProjectPart.read($0)) }) }.value
         guard Module.databases.isOn else { return }
-        let roots = digest.projects.map(\.root)
         usage = await Task.detached { roots.flatMap { ProjectDB.read($0) } }.value
     }
 }
