@@ -43,6 +43,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - **Start from a domain.** A domain with nothing listening has a Start button in place of Open when a saved part starts on its port. When none does, the button opens the project's stack with a new part on that port, so you can say how it starts.
 
 ### Fixed
+- Run Failed Again runs everything when one of the earlier failures can't be picked out by name (a Swift Testing test known by its display name, a file that didn't load), so it can't stay failed forever.
+- pytest is found in a project whose own virtualenv has it, without a config file; Pest failures no longer start with the test's name glued to the message; Jest test files are shown relative to the project.
 - The database browser also checks functions called through quoted names, and refuses `pg_sleep`, statistics resets and advisory locks.
 - Test runs set `CI=true` only for Jest and Vitest, so Playwright and other runners behave as they do by hand.
 - A saved project that can't be read (edited by hand, say) no longer hides the others; the file as it was is kept beside it as `stacks.json.unreadable`.

@@ -232,7 +232,7 @@ struct TestsCard: View {
                     Image(systemName: "xmark.octagon.fill").foregroundStyle(Color(nsColor: Tone.critical.color)).font(.caption)
                     Text(f.name).lineLimit(1).truncationMode(.middle)
                 }
-                .help(f.suite.isEmpty ? f.name : "\(f.suite)\n\(f.name)")
+                .help(f.suite.isEmpty ? f.name : "\(f.shownSuite(in: root))\n\(f.name)")
                 if !f.message.isEmpty {
                     Text(f.message).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(3).textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)

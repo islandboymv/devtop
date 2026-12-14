@@ -70,7 +70,9 @@ public struct TestPlan: Sendable, Equatable, Identifiable, Codable {
 
     /// Whether a run limited to `only` really runs fewer tests: some of them have a key to pick them out by. Without
     /// one the whole suite runs, and the result counts as a full run.
-    public func filters(_ only: [TestFailure]) -> Bool { rerunsFailures && only.contains { !$0.key.isEmpty } }
+    /// Whether a re-run can pick out exactly these failures. One that can't be named (a file that didn't load, a Swift
+    /// Testing test known by its display name) would never run again, so then everything runs.
+    public func filters(_ only: [TestFailure]) -> Bool { rerunsFailures && !only.isEmpty && only.allSatisfy { !$0.key.isEmpty } }
 
     /// A PCRE pattern between slashes matching any of `keys`, for PHPUnit's and Pest's --filter. Given delimited,
     /// PHPUnit uses it as it is: names with "/" aren't escaped twice, and "#2" or "@x" aren't read as data-set picks.
@@ -146,6 +148,9 @@ public struct TestFailure: Codable, Sendable, Hashable, Identifiable {
         self.name = name; self.suite = suite; self.message = message; self.file = file; self.line = line; self.key = key
     }
     /// "tests/Feature/LoginTest.php:24", relative to `root` when inside it.
+    /// The suite as shown: a test file's path relative to the project (Jest names files by their full path).
+    public func shownSuite(in root: String) -> String { suite.hasPrefix(root + "/") ? String(suite.dropFirst(root.count + 1)) : suite }
+
     public func location(in root: String) -> String? {
         guard let file else { return nil }
         let f = file.hasPrefix(root + "/") ? String(file.dropFirst(root.count + 1)) : file
@@ -325,7 +330,7 @@ public enum TestDetect {
         let pyproject = text("pyproject.toml"), setup = text("setup.cfg"), tox = text("tox.ini")
         let requirements = ["requirements.txt", "requirements-dev.txt", "requirements/dev.txt", "requirements/test.txt"].map(text).joined()
         if exists("pytest.ini") || exists("conftest.py") || pyproject.contains("pytest") || setup.contains("[tool:pytest]") || tox.contains("[pytest]")
-            || requirements.contains("pytest") {
+            || requirements.contains("pytest") || exists(".venv/bin/pytest") || exists("venv/bin/pytest") {
             let run = exists(".venv/bin/pytest") ? ".venv/bin/pytest" : exists("venv/bin/pytest") ? "venv/bin/pytest"
                 : exists("uv.lock") ? "uv run pytest" : exists("poetry.lock") ? "poetry run pytest" : "python3 -m pytest"
             return TestPlan(command: run, tool: .pytest)
@@ -569,6 +574,11 @@ public enum TestParse {
     static func summary(_ message: String?, _ text: String, header: [String]) -> String {
         if let m = message?.trimmingCharacters(in: .whitespacesAndNewlines), !m.isEmpty { return String(m.prefix(600)) }
         let lines = text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+            .map { l in
+                // Pest writes the test's name straight in front of the message: "it adds itemsFailed asserting…".
+                guard let h = header.first(where: { !$0.isEmpty && l.hasPrefix($0) && l.count > $0.count }) else { return l }
+                return String(l.dropFirst(h.count)).trimmingCharacters(in: .whitespaces)
+            }
             .filter { l in !l.isEmpty && !header.contains(l) && l.range(of: #"^(at |❯ )?\S+\.\w{1,5}:\d+"#, options: .regularExpression) == nil }
         return String(lines.prefix(4).joined(separator: "\n").prefix(600))
     }

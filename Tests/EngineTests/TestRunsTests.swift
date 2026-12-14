@@ -481,7 +481,8 @@ final class TestRunsTests: XCTestCase {
         let plan = TestPlan(command: "npx jest", tool: .jest)
         let fileFailed = TestFailure(name: "cart.test.ts", suite: "/w/shop/cart.test.ts", message: "SyntaxError", key: "")
         XCTAssertFalse(plan.filters([fileFailed]))
-        XCTAssertTrue(plan.filters([fileFailed, fail("adds")]))
+        XCTAssertFalse(plan.filters([fileFailed, fail("adds")]), "the file that didn't load would never run again")
+        XCTAssertTrue(plan.filters([fail("adds"), fail("removes")]))
         XCTAssertFalse(TestPlan(command: "npm test", tool: .npm).filters([fail("adds")]))
         let job = TestJob(plan: TestPlan(command: "echo 'Tests: 3 passed'"), root: dir, only: [fileFailed])
         XCTAssertFalse(job.run().onlyFailed, "the whole suite ran: a full run")
@@ -537,4 +538,34 @@ final class LockedLines: @unchecked Sendable {
     private let lock = NSLock(); private var lines: [String] = []
     func add(_ s: String) { lock.lock(); lines.append(s); lock.unlock() }
     var all: [String] { lock.lock(); defer { lock.unlock() }; return lines }
+}
+
+final class TestRunnerQuirksTests: XCTestCase {
+    func testPestMessagesLoseTheNameInFrontOfThem() throws {
+        let xml = """
+        <testsuites><testsuite name="Tests\\PriceTest" file="tests/PriceTest.php">
+        <testcase name="it prices two loaves" file="tests/PriceTest.php::it prices two loaves" class="Tests\\PriceTest" classname="Tests.PriceTest">
+        <failure type="PHPUnit\\Framework\\ExpectationFailedException">it prices two loavesFailed asserting that 6 is identical to 5.
+        at tests/PriceTest.php:3</failure></testcase></testsuite></testsuites>
+        """
+        let r = try XCTUnwrap(TestParse.junit(Data(xml.utf8)))
+        XCTAssertEqual(r.failures.first?.message, "Failed asserting that 6 is identical to 5.")
+        XCTAssertEqual(r.failures.first?.location(in: "/w/bakery"), "tests/PriceTest.php:3")
+    }
+
+    func testJestSuitesAreShownRelativeToTheProject() {
+        let f = TestFailure(name: "price two loaves", suite: "/w/bakery/src/price.test.js", message: "", key: "two loaves")
+        XCTAssertEqual(f.shownSuite(in: "/w/bakery"), "src/price.test.js")
+        XCTAssertEqual(f.shownSuite(in: "/w/other"), "/w/bakery/src/price.test.js")
+    }
+
+    func testPytestInTheProjectsVirtualenvIsFoundWithoutAConfigFile() throws {
+        let dir = NSTemporaryDirectory() + "pytest-\(UUID().uuidString)"
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        try FileManager.default.createDirectory(atPath: dir + "/.venv/bin", withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: dir + "/.venv/bin/pytest", contents: Data())
+        FileManager.default.createFile(atPath: dir + "/test_price.py", contents: Data("def test_one(): pass\n".utf8))
+        XCTAssertEqual(TestDetect.plans(dir).first?.command, ".venv/bin/pytest")
+        XCTAssertEqual(TestDetect.plans(dir).first?.tool, .pytest)
+    }
 }

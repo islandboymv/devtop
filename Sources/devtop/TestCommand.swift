@@ -48,7 +48,7 @@ func testCommand() {
         print("\(keep.ok ? "✓" : "✗") \(label): \(head) in \(r.took)\(r.onlyFailed ? " (earlier failures only)" : "")")
         if let note = keep.note { print("  " + note) }
         for f in keep.report?.failures ?? [] {
-            print("  ✗ \(f.suite.isEmpty || f.name.contains(f.suite) ? f.name : f.suite + " › " + f.name)")
+            print("  ✗ \(f.suite.isEmpty || f.name.contains(f.suite) ? f.name : f.shownSuite(in: root) + " › " + f.name)")
             if let at = f.location(in: root) { print("    \(at)") }
             for l in f.message.split(whereSeparator: \.isNewline).prefix(3) { print("    " + l) }
         }
