@@ -48,6 +48,8 @@ struct UpdateCommands: Commands {
             Button("Check for Updates…") { updates.check() }.disabled(!updates.canCheck)
         }
         CommandGroup(replacing: .help) {
+            Button("What's New in Devtop") { if let m = Delegate.current?.model { WhatsNew.show(m) } }
+            Divider()
             Link("Devtop Website", destination: Project.website)
             Link("Devtop on GitHub", destination: Project.repo)
             Divider()
@@ -99,48 +101,6 @@ struct UpdateSettings: View {
             }
         } else {
             LabeledContent("Updates", value: "Built from source: update with git pull and scripts/bundle.sh")
-        }
-    }
-}
-
-/// A one-time note at the top of Overview after Devtop updates itself: what changed, and a way to star the project.
-/// A first install only records the version, so the note never greets a new user. Demo and test runs leave it alone.
-struct UpdatedNote: View {
-    @AppStorage("lastRunVersion") private var last = ""
-    private static let current = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
-    private static let skip = Demo.on || ProcessInfo.processInfo.environment["DEVTOP_E2E"] != nil
-    /// DEVTOP_UPDATED_NOTE=1 with demo data shows the note without reading or saving the real setting.
-    private static let demoShow = Demo.on && ProcessInfo.processInfo.environment["DEVTOP_UPDATED_NOTE"] != nil
-    @State private var demoDismissed = false
-    /// Called when Overview appears: a first run records the version, so only a later update shows the note.
-    static func firstRun() {
-        guard !skip, !current.isEmpty, UserDefaults.standard.string(forKey: "lastRunVersion") == nil else { return }
-        UserDefaults.standard.set(current, forKey: "lastRunVersion")
-    }
-    private var shown: Bool {
-        if Self.demoShow { return !demoDismissed }
-        return !Self.skip && !last.isEmpty && last != Self.current && !Self.current.isEmpty
-    }
-    var body: some View {
-        Group {
-            if shown {
-                HStack(spacing: 10) {
-                    Image(systemName: "sparkles").foregroundStyle(Color.accentColor).accessibilityHidden(true)
-                    Text("Devtop updated to \(Self.current)").fontWeight(.medium)
-                    Text("A star on GitHub helps other developers find it.").foregroundStyle(.secondary).lineLimit(1)
-                    Spacer(minLength: 8)
-                    Link("What's New", destination: Project.release(Self.current))
-                    Link(destination: Project.repo) { Label("Star on GitHub", systemImage: "star") }
-                    IconButton("xmark", "Dismiss") {
-                        withAnimation(Motion.content) { if Self.demoShow { demoDismissed = true } else { last = Self.current } }
-                    }
-                }
-                .font(.callout)
-                .padding(.horizontal, Metrics.cardPadding).padding(.vertical, 8)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentPanel(cornerRadius: Metrics.radius)
-                .transition(.opacity)
-            }
         }
     }
 }

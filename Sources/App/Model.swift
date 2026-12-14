@@ -198,6 +198,8 @@ struct Digest {
     @Published var groupRequest: StackGroup?
     /// A stack to open in the stack editor on Projects (from another screen, such as a domain with nothing to start).
     @Published var stackRequest: Stack?
+    /// The What's New sheet: after an update, or from Help › What's New in Devtop.
+    @Published var whatsNew: WhatsNewRequest?
     /// A problem to hand to a coding agent (Fix with Agent…).
     @Published var fixRequest: FixRequest?
     func openProject(_ root: String, tab: ProjectTab? = nil) {

@@ -23,7 +23,7 @@ public struct SettingsBackup: Codable, Sendable {
     /// Preferences worth carrying: not the system's own (window sizes, update checks), not what describes this Mac's
     /// state or an account.
     public static func keeps(_ key: String) -> Bool {
-        let skip = ["NS", "SU", "com_apple", "Apple", "WebKit", "demo"]
+        let skip = ["NS", "SU", "com_apple", "Apple", "WebKit", "demo", "gettingStarted"] // the Getting started card is about this Mac
         let exact: Set<String> = ["lastSession", "lastRunVersion", "diskFreeByDay", "cleanupRemindedAt", "askedNotify", "welcomed", "migratedFromAMP",
                                   "permanentTunnelID", "permanentDomain", "permanentLinks", "ngrokDomain", "section", "shareWarned"]
         return !skip.contains { key.hasPrefix($0) } && !exact.contains(key)

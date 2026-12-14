@@ -1650,3 +1650,101 @@ struct LogoStack: View {
         return (main, badge)
     }
 }
+
+// MARK: Step-by-step sheets and feature rows
+
+/// Where a step-by-step sheet is: one short bar per step, filled up to the current one, and "2 of 6".
+/// Read out as "Step 2 of 6: Your projects".
+struct StepIndicator: View {
+    let steps: [String]
+    let current: Int
+    var body: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 4) {
+                ForEach(steps.indices, id: \.self) { i in
+                    Capsule().fill(i <= current ? Color.accentColor : Color.primary.opacity(0.12))
+                        .frame(width: i == current ? 28 : 16, height: 4)
+                }
+            }
+            Text("\(current + 1) of \(steps.count)").font(.caption.weight(.medium)).foregroundStyle(.secondary).monospacedDigit()
+        }
+        .animation(Motion.content, value: current)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Step \(current + 1) of \(steps.count): \(steps.indices.contains(current) ? steps[current] : "")")
+    }
+}
+
+/// A sheet that walks through a few steps (the welcome): the step indicator, a title and a line under it, the step's
+/// content in a fixed area (so the buttons stay put from step to step), then a quiet action on the left and the
+/// step's buttons on the right.
+struct StepFrame<Content: View, Leading: View, Trailing: View>: View {
+    let steps: [String]
+    let current: Int
+    let title: String
+    var subtitle: String? = nil
+    @ViewBuilder var content: Content
+    @ViewBuilder var leading: Leading
+    @ViewBuilder var trailing: Trailing
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            StepIndicator(steps: steps, current: current).padding(.bottom, 14)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
+                if let subtitle { Text(subtitle).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+            }
+            .padding(.bottom, 16)
+            content.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            RowDivider().padding(.top, 14)
+            HStack(spacing: 8) {
+                leading
+                Spacer(minLength: 8)
+                trailing
+            }
+            .padding(.top, 14)
+        }
+        .padding(Metrics.page)
+    }
+}
+
+/// A square tile with a symbol in a strong colour on a tinted, outlined ground: the mark beside a feature's name.
+struct FeatureIcon: View {
+    let symbol: String
+    var tint: NSColor = .controlAccentColor
+    var side: CGFloat = 32
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: side * 0.25, style: .continuous)
+        Image(systemName: symbol).font(.system(size: side * 0.44, weight: .semibold)).foregroundStyle(Color(nsColor: tint))
+            .frame(width: side, height: side)
+            .background(Color(nsColor: tint).opacity(0.16), in: shape)
+            .overlay(shape.strokeBorder(Color(nsColor: tint).opacity(0.5), lineWidth: 1))
+            .accessibilityHidden(true)
+    }
+}
+
+/// One feature: its icon, a name and a line or two about it, with an optional control or action on the right
+/// (a switch, a Show button). Used by the welcome, What's New and Getting started.
+struct FeatureRow<Trailing: View>: View {
+    let symbol: String
+    var tint: NSColor = .controlAccentColor
+    let title: String
+    var text: String? = nil
+    var dimmed = false
+    @ViewBuilder var trailing: Trailing
+    var body: some View {
+        HStack(alignment: .center, spacing: 12) {
+            FeatureIcon(symbol: symbol, tint: tint).opacity(dimmed ? 0.5 : 1)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.body.weight(.semibold)).foregroundStyle(dimmed ? .secondary : .primary)
+                if let text { Text(text).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            trailing
+        }
+        .accessibilityElement(children: .contain)
+    }
+}
+extension FeatureRow where Trailing == EmptyView {
+    init(symbol: String, tint: NSColor = .controlAccentColor, title: String, text: String? = nil, dimmed: Bool = false) {
+        self.init(symbol: symbol, tint: tint, title: title, text: text, dimmed: dimmed) { EmptyView() }
+    }
+}
