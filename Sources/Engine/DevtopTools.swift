@@ -128,17 +128,17 @@ public enum DevtopTools {
     /// The saved project named, else the one `folder` is in.
     static func stack(_ a: [String: Any], _ env: Env) throws -> Stack {
         let stacks = env.stacks()
-        if stacks.isEmpty { throw ToolFailure("No projects are saved in Devtop yet. The developer adds them on Devtop's Projects screen.") }
+        if stacks.isEmpty { throw ToolFailure("No projects are saved in Devtop yet. Save one with add_project.") }
         let names = stacks.map(\.name).sorted().joined(separator: ", ")
         if let name = a.string("project")?.lowercased() {
             if let s = stacks.first(where: { $0.name.lowercased() == name || $0.root.lowercased() == name }) { return s }
             let close = stacks.filter { $0.name.lowercased().contains(name) }
             if close.count == 1 { return close[0] }
-            throw ToolFailure("No saved project called \(name). Saved: \(names)")
+            throw ToolFailure("No saved project called \(name); add_project saves one. Saved: \(names)")
         }
         if let f = a.string("folder").map({ URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath).standardizedFileURL.path }),
            let s = stacks.filter({ f == $0.root || f.hasPrefix($0.root + "/") }).max(by: { $0.root.count < $1.root.count }) { return s }
-        if a.string("folder") != nil { throw ToolFailure("That folder isn't in a saved project. Saved: \(names)") }
+        if a.string("folder") != nil { throw ToolFailure("That folder isn't in a saved project; save it with add_project. Saved: \(names)") }
         throw ToolFailure("Name the project (or give your folder). Saved: \(names)")
     }
 
