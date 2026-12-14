@@ -118,7 +118,10 @@ case "mcp":
     let env = DevtopTools.Env()
     // Watching starts now, not at the first wait_for_problem, so a crash during start_project is seen.
     DispatchQueue.global(qos: .utility).async { env.problems.start() }
-    MCPServer(version: version, instructions: DevtopTools.instructions, tools: DevtopTools.all(env), resources: DevtopTools.resources(env)).run()
+    var server = MCPServer(version: version, instructions: DevtopTools.instructions, tools: DevtopTools.all(env), resources: DevtopTools.resources(env))
+    let stale = MCPStaleCheck(executable: CommandLine.arguments[0].hasPrefix("/") ? CommandLine.arguments[0] : Bundle.main.executablePath ?? CommandLine.arguments[0])
+    server.footer = { stale.note() }
+    server.run()
 case "help", "--help", "-h": print(usage)
 default: fail(usage, 2)
 }

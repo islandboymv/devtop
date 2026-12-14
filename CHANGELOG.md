@@ -5,6 +5,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ## [Unreleased]
 
 ### Added
+- `devtop mcp` says under each answer when Devtop has been updated since the app connected to it, and how to reconnect for the new tools.
 - `devtop mcp` can set a project up and work in it the way the window does. New tools: add_project, update_project and remove_project (Devtop works out the parts and ports, checked against the port registry); add_domain, remove_domain and test_domain; connect_mail; check_env and fill_env_from_example (key names only, never values); run_tests and last_test_results; read_dumps; project_health (with pending Laravel migrations); list_jobs and retry_failed_jobs; list_databases and query_database (read only).
 - A Laravel app whose queue isn't run inline gets a queue worker part when it is added.
 - Request flow has a legend under it, naming the colours it shows: public, local domain, localhost, this Mac only, open to the network, and lines carrying traffic now. Databases are drawn in a neutral colour, so their edge no longer looks like the orange "open to the network" warning.

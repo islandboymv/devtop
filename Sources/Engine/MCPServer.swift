@@ -76,6 +76,8 @@ public struct MCPServer: Sendable {
     public let name: String, version: String, instructions: String
     public let tools: [MCPTool]
     public let resources: MCPResources?
+    /// Added under every tool's answer when it says something, such as that a newer version is installed.
+    public var footer: @Sendable () -> String? = { nil }
     private let state = State()
     public init(name: String = "devtop", version: String, instructions: String, tools: [MCPTool], resources: MCPResources? = nil) {
         self.name = name; self.version = version; self.instructions = instructions; self.tools = tools; self.resources = resources
@@ -186,8 +188,9 @@ public struct MCPServer: Sendable {
                 return error(id, -32602, "Unknown tool: \(name)")
             }
             let args = params["arguments"] as? [String: Any] ?? [:]
-            do { result = ["content": [["type": "text", "text": try tool.run(args, call)]], "isError": false] }
-            catch { result = ["content": [["type": "text", "text": error.localizedDescription]], "isError": true] }
+            let note = footer().map { "\n\n" + $0 } ?? ""
+            do { result = ["content": [["type": "text", "text": try tool.run(args, call) + note]], "isError": false] }
+            catch { result = ["content": [["type": "text", "text": error.localizedDescription + note]], "isError": true] }
         case "notifications/cancelled":
             if let rid = params["requestId"] {
                 state.lock.lock(); let c = state.inFlight[Self.key(rid)]; state.lock.unlock()
@@ -243,4 +246,24 @@ public extension Dictionary where Key == String, Value == Any {
     func double(_ k: String) -> Double? { (self[k] as? Double) ?? (self[k] as? Int).map(Double.init) ?? (self[k] as? String).flatMap { Double($0) } }
     func int(_ k: String) -> Int? { (self[k] as? Int) ?? (self[k] as? Double).map { Int($0) } ?? (self[k] as? String).flatMap { Int($0) } }
     func bool(_ k: String) -> Bool { (self[k] as? Bool) ?? ((self[k] as? String) == "true") }
+}
+
+/// Notices when the program this server runs from is replaced (Devtop was updated or reinstalled) while an app keeps
+/// the old one connected: the new tools only appear once the app reconnects.
+public struct MCPStaleCheck: Sendable {
+    let path: String, inode: UInt64, modified: Int
+    public init(executable: String) {
+        path = URL(fileURLWithPath: executable).resolvingSymlinksInPath().path
+        (inode, modified) = Self.identity(path) ?? (0, 0)
+    }
+    static func identity(_ path: String) -> (UInt64, Int)? {
+        var st = stat()
+        guard stat(path, &st) == 0 else { return nil }
+        return (UInt64(st.st_ino), Int(st.st_mtimespec.tv_sec))
+    }
+    /// The note to add, or nil while this is still the installed program.
+    public func note() -> String? {
+        guard inode != 0, let now = Self.identity(path), now != (inode, modified) else { return nil }
+        return "Note: a newer Devtop has been installed since this connection started, so some tools may be missing or out of date. Reconnect the devtop MCP server (in Claude Code: /mcp, devtop, Reconnect) to use it."
+    }
 }

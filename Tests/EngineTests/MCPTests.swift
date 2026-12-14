@@ -276,3 +276,20 @@ final class AssistantLinkTests: XCTestCase {
         XCTAssertEqual(calls, [["mcp", "add", "--scope", "user", "devtop", "--", bin, "mcp"]])
     }
 }
+
+final class MCPStaleCheckTests: XCTestCase {
+    func testNoticesTheProgramWasReplaced() throws {
+        let dir = NSTemporaryDirectory() + "stale-\(UUID().uuidString)"
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let exe = dir + "/devtop"
+        FileManager.default.createFile(atPath: exe, contents: Data("old".utf8))
+        let check = MCPStaleCheck(executable: exe)
+        XCTAssertNil(check.note())
+        // A reinstall removes the app and copies a new one in: a new file at the same path.
+        try FileManager.default.removeItem(atPath: exe)
+        FileManager.default.createFile(atPath: exe, contents: Data("new".utf8))
+        XCTAssertNotNil(check.note())
+        XCTAssertTrue(check.note()!.contains("Reconnect"))
+    }
+}
