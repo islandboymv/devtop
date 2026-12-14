@@ -8,15 +8,19 @@ extension DevtopTools {
         let part: [String: any Sendable] = ["type": "string", "description": "One part of the project: its name in Devtop (web, api) or its folder (backend). Leave out for all of them."]
         let domain: [String: any Sendable] = ["type": "string", "description": "The local domain, such as shop.test or *.shop.test."]
         return [
-            MCPTool("add_domain", "Give a local port a domain such as shop.test, served by Devtop with HTTPS (or HTTP only). Name a project, and its part, to show it on that project's card; the part's port is used when no port or url is given. Says whether the port answers.",
+            MCPTool("add_domain", "Give a local port a domain such as shop.test, served by Devtop with HTTPS (or HTTP only). Name a project, and its part, to show it on that project's card; the part's port is used when no port or url is given. Several at once: `domains`, a list of {domain, port or url, part, http_only} (project and folder apply to all). Says whether each port answers, and which env settings (names only) still point at that port, in this part and the project's other parts.",
                     changes: true, properties: ["domain": domain,
+                                                "domains": ["type": "array", "description": "Several domains in one call, instead of `domain`.",
+                                                            "items": ["type": "object", "properties": ["domain": domain,
+                                                                                                       "port": ["type": "integer"], "url": ["type": "string"],
+                                                                                                       "part": ["type": "string"], "http_only": ["type": "boolean"]],
+                                                                      "required": ["domain"]]],
                                                 "port": ["type": "integer", "description": "The port on this Mac it sends to."],
                                                 "url": ["type": "string", "description": "Instead of a port: where it sends to, such as http://127.0.0.1:8000."],
                                                 "http_only": ["type": "boolean", "description": "Serve it over plain HTTP. HTTPS from Devtop's own certificate authority is the default."],
                                                 "project": project, "folder": folder,
-                                                "part": ["type": "string", "description": "The part of the project the domain is for, such as web or api."]],
-                    required: ["domain"]) { a in
-                try addDomain(a, env)
+                                                "part": ["type": "string", "description": "The part of the project the domain is for, such as web or api."]]) { a in
+                try addDomains(a, env)
             },
             MCPTool("remove_domain", "Remove a local domain from Devtop. The app it pointed at keeps running.",
                     changes: true, properties: ["domain": domain], required: ["domain"]) { a in
@@ -26,8 +30,12 @@ extension DevtopTools {
                     properties: ["domain": domain], required: ["domain"]) { a in
                 try testDomain(a)
             },
-            MCPTool("connect_mail", "Send a project's email to Devtop's mail catcher (SMTP 127.0.0.1:8135) by setting its .env, so sign-up and password-reset mail can be read with read_mail and nothing reaches real inboxes. Says where its mail went before. Devtop keeps a copy of the old .env. Restart the part afterwards.",
-                    changes: true, properties: ["project": project, "folder": folder, "part": part]) { a in
+            MCPTool("connect_mail", "Send a project's email to Devtop's mail catcher (SMTP 127.0.0.1:8135), so sign-up and password-reset mail can be read with read_mail and nothing reaches real inboxes. Laravel gets MAIL_MAILER=smtp and MAIL_* in .env. Other apps keep the names they use (MAIL_*, SMTP_*, EMAIL_*, a MAILER_DSN-style URL), changed in the env file that wins (.env.development.local, .env.local, .env.development, .env); with none set, the names come from the code. When it can't tell, nothing is written and it says what it found: then give `keys` and `file`. A transport setting that isn't SMTP (MAIL_TRANSPORT=graph, EMAIL_BACKEND…) is reported, and changed only with switch_transport. Devtop keeps a copy of each file. Restart the part afterwards.",
+                    changes: true, properties: ["project": project, "folder": folder, "part": part,
+                                                "file": ["type": "string", "description": "The env file in the part's folder to write, such as .env.local. Leave out to use the one that holds the settings."],
+                                                "keys": ["type": "object", "description": "The setting names the app reads, when Devtop can't tell: host, port, and optionally secure, url (an smtp:// URL setting) and transport.",
+                                                         "properties": ["host": ["type": "string"], "port": ["type": "string"], "secure": ["type": "string"], "url": ["type": "string"], "transport": ["type": "string"]]],
+                                                "switch_transport": ["type": "boolean", "description": "Also set a transport setting that isn't SMTP (MAIL_TRANSPORT, MAIL_DRIVER, MAILER, EMAIL_BACKEND…) to SMTP."]]) { a in
                 try connectMail(a, env)
             },
             MCPTool("check_env", "Is the project's .env complete? For each part: settings its .env.example names that .env lacks, empty settings, ones still holding the example's placeholder, and runtime versions (node, php…) that don't match what the project asks for. Only key names are shown, never values.",
@@ -102,21 +110,84 @@ extension DevtopTools {
     static func addDomain(_ a: [String: Any], _ env: Env, client: DaemonClient = DaemonClient()) throws -> String {
         let r = try domainRoute(a, env)
         let routes = try daemon { try client.routes() }
+        return try addRoute(r, existing: routes, env, client: client)
+    }
+
+    /// add_domain with `domains`: each checked first, then added one by one, with a line for each.
+    static func addDomains(_ a: [String: Any], _ env: Env, client: DaemonClient = DaemonClient()) throws -> String {
+        guard let list = a["domains"] as? [Any] else { return try addDomain(a, env, client: client) }
+        if list.isEmpty { throw ToolFailure("`domains` is empty. Give at least one {domain, port}.") }
+        var out: [String] = [], ready: [DomainRoute] = []
+        for (i, raw) in list.enumerated() {
+            guard var item = raw as? [String: Any] else { out.append("Item \(i + 1): give an object such as {\"domain\": \"shop.test\", \"port\": 4000}."); continue }
+            for k in ["project", "folder", "http_only"] where item[k] == nil { item[k] = a[k] }
+            let label = item.string("domain") ?? "Item \(i + 1)"
+            do {
+                let r = try domainRoute(item, env)
+                if ready.contains(where: { $0.domain == r.domain }) { out.append("\(r.domain): given twice; added once."); continue }
+                ready.append(r)
+            } catch { out.append("\(label): not added. \(error.localizedDescription)") }
+        }
+        if ready.isEmpty { throw ToolFailure(out.joined(separator: "\n")) }
+        let routes: [DomainRoute]
+        do { routes = try daemon { try client.routes() } } catch { throw ToolFailure(([error.localizedDescription] + out).joined(separator: "\n")) }
+        var results: [String] = []
+        for r in ready {
+            do { results.append(try addRoute(r, existing: routes, env, client: client)) } catch { results.append("\(r.domain): not added. \(error.localizedDescription)") }
+        }
+        return (results + out).joined(separator: "\n")
+    }
+
+    static func addRoute(_ r: DomainRoute, existing routes: [DomainRoute], _ env: Env, client: DaemonClient) throws -> String {
         if let old = routes.first(where: { $0.domain == r.domain }) {
             throw ToolFailure("\(r.domain) already exists and goes to \(old.target)\(old.project.map { " for \(($0 as NSString).lastPathComponent)" } ?? ""). Remove it first with remove_domain to point it elsewhere.")
         }
         let made = try daemon { try client.add(r) }
         let settings = (try? client.status())?.settings ?? .load()
         let forwarded = (try? LocalDomainsHelper.status()).map { $0.aliased && $0.forwarding } ?? false
-        var out = "Added \(made.url(settings, forwarded: forwarded)) → \(made.target)"
+        let url = made.url(settings, forwarded: forwarded)
+        var out = "Added \(url) → \(made.target)"
         if let p = made.project { out += " for \((p as NSString).lastPathComponent)\(made.part.map { " · \($0)" } ?? "")" }
         out += "."
         if let port = made.localPort {
             out += SystemLookup.connects(host: "127.0.0.1", port: port, timeout: 0.3)
                 ? " Port \(port) answers."
                 : " Nothing answers on port \(port) yet; start the app, then open the address."
+            if let root = made.project, let st = env.stacks().first(where: { $0.root == root }),
+               let refs = portReferences(st, port: port, part: made.part, url: url) { out += " " + refs }
         }
         if made.secure, LocalDomainsInstaller.trusted() == false { out += " The browser won't trust its HTTPS until the developer trusts Devtop's certificate authority in Devtop › Domains." }
+        return out
+    }
+
+    /// The env settings (names only) in the project's parts whose values still point at this port on this Mac
+    /// (NEXTAUTH_URL=http://localhost:4000, APP_URL, LOGTO_ENDPOINT…): the part the domain is for first, then the others.
+    static func portReferences(_ st: Stack, port: UInt16, part: String?, url: String) -> String? {
+        guard let re = try? NSRegularExpression(pattern: #"(?i)(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]):\#(port)(?![0-9])"#) else { return nil }
+        let own = part.flatMap { p in st.parts.first { $0.name == p }?.folder }
+        let folders = Array(Set(ProjectPart.read(st.root).map(\.folder) + st.parts.map(\.folder))).sorted { ($0 == own ? 0 : 1, $0) < ($1 == own ? 0 : 1, $1) }
+        var mine: [String] = [], others: [String] = []
+        for f in folders {
+            let d = dir(st, f)
+            var perFile: [String] = []
+            for name in [".env.development.local", ".env.local", ".env.development", ".env"] {
+                guard let text = try? String(contentsOfFile: d + "/" + name, encoding: .utf8) else { continue }
+                let values = EnvSecrets.values(text)
+                let keys = EnvSecrets.keys(text).filter { k in
+                    let v = values[k] ?? ""
+                    return re.firstMatch(in: v, range: NSRange(v.startIndex..., in: v)) != nil
+                }
+                if !keys.isEmpty { perFile.append("\(keys.joined(separator: ", ")) (\(name))") }
+            }
+            guard !perFile.isEmpty else { continue }
+            let where_ = (f.isEmpty ? "the project's root" : f) + ": " + perFile.joined(separator: "; ")
+            if f == own || own == nil { mine.append(where_) } else { others.append(where_) }
+        }
+        if mine.isEmpty && others.isEmpty { return nil }
+        var out = "Settings that still point at port \(port) on this Mac (names only):"
+        if !mine.isEmpty { out += " " + mine.joined(separator: "; ") + "." }
+        if !others.isEmpty { out += " In \(st.name)'s other parts: " + others.joined(separator: "; ") + "." }
+        out += " The app still works on its port; a real switch to \(url) would mean changing those, and the redirect URIs registered with any sign-in provider. Devtop didn't change them."
         return out
     }
 
@@ -216,9 +287,10 @@ extension DevtopTools {
         }
         guard let f = folders.first else { throw ToolFailure("\(st.name) has no app folder to set up.") }
         let d = dir(st, f), name = label(st, f)
+        let laravel = FileManager.default.fileExists(atPath: d + "/artisan")
+        if !laravel { return try connectAppMail(a, st: st, dir: d, name: name) }
         let before = mailSetting(d)
         if before?.sendsTo(port: mailPort) == true { return "\(name) already sends its mail to Devtop's mail catcher. Nothing changed." }
-        let laravel = FileManager.default.fileExists(atPath: d + "/artisan")
         let existing = (try? String(contentsOfFile: d + "/.env", encoding: .utf8)) ?? ""
         let lines = mailLines(laravel: laravel, existing: existing)
         do { try DBTools.applyEnv(root: st.root, lines: lines, folder: d) } catch { throw ToolFailure("Couldn't write \(name)'s .env: \(error.localizedDescription)") }
@@ -227,10 +299,79 @@ extension DevtopTools {
         if after?.sendsTo(port: mailPort) == true {
             out += " Mail now goes to Devtop's mail catcher; read it with read_mail."
         } else {
-            out += " Its settings still say \(describe(after)): another file (.env.local) or a setting such as MAILER_DSN wins, so check how the app reads its mail settings."
+            out += " Its settings still say \(describe(after)): a setting such as MAILER_DSN wins, so check how the app reads its mail settings."
         }
         out += " Devtop kept a copy of the old .env. Restart \(name) (restart_project) to pick it up."
-        if !laravel { out += " If the app reads other names for its SMTP host and port, point those at 127.0.0.1:\(mailPort) too." }
+        return out
+    }
+
+    /// connect_mail for anything but Laravel: the names the app already uses, in the file that holds them.
+    static func connectAppMail(_ a: [String: Any], st: Stack, dir d: String, name: String) throws -> String {
+        var file: String?
+        if let raw = a.string("file") {
+            let n = raw.trimmingCharacters(in: .whitespaces)
+            guard n.hasPrefix(".env"), !n.hasSuffix(".example"), !n.contains("/"), n != ".env.devtop", n != EnvSecrets.teamFile else {
+                throw ToolFailure("`file` is the env file in the part's folder to write, such as .env.local.")
+            }
+            file = n
+        }
+        var keys: [String: String] = [:]
+        if let given = a["keys"] as? [String: Any] {
+            for (role, v) in given {
+                guard ["host", "port", "secure", "url", "transport"].contains(role), let k = v as? String, !k.isEmpty else { continue }
+                guard EnvSecrets.isValidKey(k) else { throw ToolFailure("\(k) isn't a setting name.") }
+                keys[role] = k
+            }
+            if keys.isEmpty { throw ToolFailure("`keys` names the settings, such as {\"host\": \"MAIL_HOST\", \"port\": \"MAIL_PORT\"}.") }
+        }
+        let before = mailSetting(d)
+        let p = MailEnv.plan(d, port: mailPort, file: file, keys: keys, switchTransport: a.bool("switch_transport"))
+        func transportNote(_ t: (key: String, file: String?, value: String)) -> String {
+            let set = t.key == "EMAIL_BACKEND" ? "django.core.mail.backends.smtp.EmailBackend" : MailEnv.urlKeys.contains(t.key) || t.key.hasSuffix("_URL") || t.key.hasSuffix("_DSN") ? "smtp://127.0.0.1:\(mailPort)" : "smtp"
+            return " \(t.key)\(t.file.map { " (in \($0))" } ?? "") says mail goes through \(t.value), not SMTP, so the app doesn't use these SMTP settings. To send to Devtop, \(t.key) has to be \(set): call connect_mail again with switch_transport: true to set it (Devtop keeps a copy), or change it yourself."
+        }
+        if p.unchanged {
+            return "\(name) already sends its mail to Devtop's mail catcher. Nothing changed."
+        }
+        if p.writes.isEmpty {
+            if let t = p.transport { return "\(name): its SMTP settings already point at Devtop's mail catcher." + transportNote(t) + " Nothing changed." }
+            var out = "\(name): Devtop can't tell which settings this app reads for its SMTP server, so nothing was written."
+            out += p.files.isEmpty ? " It has no env file (\(MailEnv.files(laravel: false).joined(separator: ", ")))." : " Env files: \(p.files.joined(separator: ", "))."
+            out += p.seen.isEmpty ? " None of them has mail settings, and its source doesn't read any (MAIL_HOST, SMTP_PORT…)." : " Mail settings in them: \(p.seen.joined(separator: ", "))."
+            out += " Call connect_mail again with `keys` naming them, such as {\"host\": \"MAIL_HOST\", \"port\": \"MAIL_PORT\", \"secure\": \"MAIL_SECURE\"}, and `file` for the env file to write (such as .env.local)."
+            return out
+        }
+        var byFile: [String: [String]] = [:], order: [String] = []
+        for w in p.writes {
+            if byFile[w.file] == nil { order.append(w.file) }
+            byFile[w.file, default: []].append(EnvSecrets.line(w.key, w.value))
+        }
+        let created = order.filter { !FileManager.default.fileExists(atPath: d + "/" + $0) }
+        for fn in order {
+            do { try EnvSecrets.writeLines(d, byFile[fn]!, root: st.root, file: fn) } catch { throw ToolFailure("Couldn't write \(name)'s \(fn): \(error.localizedDescription)") }
+        }
+        var out = "\(name) sent its mail to \(describe(before)). Set "
+        out += order.map { fn in "\(byFile[fn]!.compactMap(EnvSecrets.lineKey).joined(separator: ", ")) in \(fn)\(created.contains(fn) ? " (new)" : "")" }.joined(separator: "; ")
+        switch p.learned {
+        case "source": out += ", the names its code reads (\(p.sourceFiles.prefix(3).joined(separator: ", ")))"
+        case "given": out += ", the names you gave"
+        default: out += ", where the app reads them from"
+        }
+        out += "."
+        // Whatever wins now, after writing.
+        let files = MailEnv.read(d, laravel: false)
+        let lost = p.writes.compactMap { w -> String? in
+            guard let e = MailEnv.effective(files, w.key), e.value != w.value else { return nil }
+            return "\(w.key) (\(e.file) wins)"
+        }
+        if !lost.isEmpty {
+            out += " These are set again in a file the app reads first, so they don't take effect: \(lost.joined(separator: ", "))."
+        } else if let t = p.transport, !a.bool("switch_transport") {
+            out += transportNote(t)
+        } else {
+            out += " Mail now goes to Devtop's mail catcher (127.0.0.1:\(mailPort)); read it with read_mail. Username and password are left as they are; the catcher accepts any."
+        }
+        out += " Devtop kept a copy of each file it changed. Restart \(name) (restart_project) to pick it up."
         return out
     }
 
