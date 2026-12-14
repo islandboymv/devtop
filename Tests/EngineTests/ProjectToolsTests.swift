@@ -174,4 +174,15 @@ final class ProjectToolsTests: XCTestCase {
         reply = try DevtopTools.updateProject(["project": "bakery", "part": api, "trust_devtop_ca": true], env())
         XCTAssertTrue(reply.contains("openssl.cafile"), reply)
     }
+
+    func testTheServerTellsASessionAboutTheProjectItIsIn() {
+        let root = bakery()
+        let withRoot = Stack(root: root, parts: [StackPart(name: "web", folder: "web", command: "npm run dev", port: 4310)])
+        let route = DomainRoute(domain: "bakery.test", target: "http://127.0.0.1:4310", project: root, part: "web")
+        let inWeb = DevtopTools.instructions(cwd: root + "/web", stacks: [withRoot], routes: [route])
+        XCTAssertTrue(inWeb.contains("This session is in bakery") && inWeb.contains("web :4310 (https://bakery.test)"), inWeb)
+        let unsaved = DevtopTools.instructions(cwd: root + "/web", stacks: [], routes: [])
+        XCTAssertTrue(unsaved.contains("isn't saved in Devtop yet"), unsaved)
+        XCTAssertEqual(DevtopTools.instructions(cwd: dir, stacks: [], routes: []), DevtopTools.instructions)
+    }
 }

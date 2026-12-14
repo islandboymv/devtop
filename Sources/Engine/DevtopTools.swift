@@ -3,9 +3,45 @@ import Foundation
 /// What `devtop mcp` offers connected apps: the same things the window and the command line do, worded for an
 /// assistant that is working in one of the person's projects.
 public enum DevtopTools {
+    /// The instructions for a session started in `cwd`: the general ones, then what Devtop knows about that folder, so
+    /// the agent reaches for these tools without being told (Claude Code starts the server in the session's folder).
+    public static func instructions(cwd: String, stacks: [Stack], routes: [DomainRoute]) -> String {
+        let here = URL(fileURLWithPath: cwd).resolvingSymlinksInPath().path
+        func inside(_ root: String) -> Bool {
+            let r = URL(fileURLWithPath: root).resolvingSymlinksInPath().path
+            return here == r || here.hasPrefix(r + "/")
+        }
+        if let st = stacks.filter({ inside($0.root) }).max(by: { $0.root.count < $1.root.count }) {
+            let parts = st.parts.map { p -> String in
+                let domains = routes.filter { r in r.project == st.root && (r.part == p.name || p.port.map { r.target.hasSuffix(":\($0)") } == true) }.map(\.domain)
+                return "\(p.name)" + (p.ports.isEmpty ? "" : " " + p.ports.map { ":\($0)" }.joined(separator: " "))
+                    + (domains.isEmpty ? "" : " (" + domains.map { "https://" + $0 }.joined(separator: ", ") + ")")
+            }.joined(separator: ", ")
+            return instructions + """
+
+            This session is in \(st.name), a project saved in Devtop (\(st.root)). Its parts: \(parts). \
+            Run, stop or restart it, read its logs, its mail and its PHP dumps, check its health and change its parts \
+            with these tools, not with npm run dev, pnpm dev, php artisan serve or similar in a shell: a server started \
+            that way clashes with Devtop's on the same port and isn't watched. Change its ports or domains only when the developer asks.
+            """
+        }
+        let markers = ["package.json", "composer.json", "artisan", "Gemfile", "go.mod", "pyproject.toml", "manage.py", "Procfile", "Cargo.toml", "deno.json"]
+        if markers.contains(where: { FileManager.default.fileExists(atPath: here + "/" + $0) }), here != NSHomeDirectory() {
+            return instructions + """
+
+            This session's folder (\(here)) isn't saved in Devtop yet. When the developer wants to run it, set it up, \
+            or give it a domain or a mail inbox, offer add_project rather than starting its dev server in a shell.
+            """
+        }
+        return instructions
+    }
+
     public static let instructions = """
-    Devtop runs the developer's local projects on this Mac. Each saved project has parts (a web server, an API, a queue \
-    worker…), each with a fixed port from the developer's port registry, and often a local domain such as shop.test.
+    Devtop runs the developer's local projects on this Mac. Reach for these tools whenever the work involves running \
+    an app locally: starting, stopping or restarting it, a port, a local domain (*.test), why it crashed or won't \
+    start, its logs, emails it sent, dump() output, its .env, its database, its queue jobs or its tests. Each saved project has parts (a web server, an API, a queue \
+    worker…), each with a fixed port from the developer's port registry, and often a local domain such as shop.test. \
+    list_projects shows them.
     Use these tools instead of starting servers yourself: start_project and stop_project keep logs, ports and domains \
     the way the developer set them up. Before picking a port, call free_port. When something fails, read_logs and \
     find_problems say why. After starting a project or changing its code or config, call wait_for_problem to hear at \
