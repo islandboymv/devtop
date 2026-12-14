@@ -561,6 +561,10 @@ public struct LiveUpgradeRunner: UpgradeRunner {
         let bin = OwnServers.binaries(s) + "/bin/"
         switch s.engine {
         case "postgresql":
+            // A database closed to connections can't be backed up, and would be left behind without a word.
+            let closed = try Self.query(bin + "psql", Self.pg(s, "postgres") + ["-Atq", "-c",
+                "SELECT datname FROM pg_database WHERE NOT datallowconn AND datname <> 'template0' ORDER BY 1"]).lines
+            if let e = Self.closedToConnections(closed) { throw DBTools.Failure(e) }
             // Templates people made are databases too; template0 and template1 come with every server.
             return try Self.query(bin + "psql", Self.pg(s, "postgres") + ["-Atq", "-c",
                 "SELECT datname FROM pg_database WHERE datallowconn AND datname NOT IN ('template0', 'template1') ORDER BY 1"]).lines
@@ -569,6 +573,13 @@ public struct LiveUpgradeRunner: UpgradeRunner {
                 .filter { !["mysql", "sys", "performance_schema", "information_schema"].contains($0) }
         default: throw DBTools.Failure("\(s.type) has no databases to list.")
         }
+    }
+    /// Why PostgreSQL databases that don't allow connections stop the upgrade, or nil if there are none.
+    static func closedToConnections(_ names: [String]) -> String? {
+        guard let first = names.first else { return nil }
+        let list = names.map { "\"\($0)\"" }.joined(separator: ", ")
+        return "\(list) \(names.count == 1 ? "doesn't" : "don't") allow connections, so \(names.count == 1 ? "it" : "they") couldn't be backed up and would be left behind. "
+            + "Allow them first (ALTER DATABASE \(pgName(first)) ALLOW_CONNECTIONS true;), upgrade, then turn them off again. Nothing was changed."
     }
     public func tableCount(_ s: OwnServer, _ db: String) throws -> Int { try tableCount(s, db, snapshot: nil) }
     /// PostgreSQL: `snapshot` is an exported snapshot to count in (see `backup`).
@@ -776,14 +787,18 @@ public struct LiveUpgradeRunner: UpgradeRunner {
         // don't have the setting (their mysql_native_password hashes are text), nor does MariaDB (text already).
         let version = (try? Self.query(bin + "mysql", Self.my(s) + ["-N", "-B", "-e", "SELECT VERSION()"]))?.lines.first ?? s.version
         let hex = s.engine == "mysql" && DBUpgrade.showsHashesAsHex(version) ? "SET SESSION print_identified_with_as_hex = ON; " : ""
-        var creates: [String] = [], grants: [String] = []
+        var creates: [String] = [], grants: [String] = [], defaultRoles: [String] = []
         for (u, h) in accounts {
             let who = Self.myString(u) + "@" + Self.myString(h)
             let out = try Self.query(bin + "mysql", Self.my(s) + ["-N", "-B", "-r", "-e", hex + "SHOW CREATE USER \(who); SHOW GRANTS FOR \(who)"]).lines
             guard let first = out.first else { continue }
-            creates.append(first.replacingOccurrences(of: "CREATE USER ", with: "CREATE USER IF NOT EXISTS ", options: .anchored) + ";")
+            // A default role may be made later in the file, and must be granted first: set once the grants are in.
+            let (create, roles) = Self.withoutDefaultRole(first)
+            creates.append(create.replacingOccurrences(of: "CREATE USER ", with: "CREATE USER IF NOT EXISTS ", options: .anchored) + ";")
             grants += out.dropFirst().map { $0 + ";" }
+            if let roles { defaultRoles.append("ALTER USER \(who) DEFAULT ROLE \(roles);") }
         }
+        grants += defaultRoles
         let file = folder + "/users.sql", grantFile = folder + "/grants.sql"
         try (creates + ["FLUSH PRIVILEGES;"]).joined(separator: "\n").write(toFile: file, atomically: true, encoding: .utf8)
         chmod(file, 0o600)
@@ -791,6 +806,13 @@ public struct LiveUpgradeRunner: UpgradeRunner {
         try (grants + ["FLUSH PRIVILEGES;"]).joined(separator: "\n").write(toFile: grantFile, atomically: true, encoding: .utf8)
         chmod(grantFile, 0o600)
         return DBUpgrade.Accounts(users: file, grants: grantFile)
+    }
+    /// SHOW CREATE USER's statement without its DEFAULT ROLE clause, and the roles it named (`r`@`%`,`s`@`%`).
+    static func withoutDefaultRole(_ create: String) -> (create: String, roles: String?) {
+        let id = "`(?:[^`]|``)*`@`(?:[^`]|``)*`"
+        guard let r = create.range(of: " DEFAULT ROLE (\(id)(?:, ?\(id))*)", options: .regularExpression) else { return (create, nil) }
+        let roles = String(create[r].dropFirst(" DEFAULT ROLE ".count))
+        return (create.replacingCharacters(in: r, with: ""), roles)
     }
     /// Accounts every MySQL or MariaDB server makes itself.
     static let systemAccounts: Set<String> = ["root", "mysql.sys", "mysql.session", "mysql.infoschema", "mariadb.sys", "PUBLIC", ""]
@@ -815,8 +837,24 @@ public struct LiveUpgradeRunner: UpgradeRunner {
     }
     public func restoreGrants(_ s: OwnServer, from file: String) throws {
         guard s.engine == "mysql" || s.engine == "mariadb" else { return }
-        let r = DBTools.exec(OwnServers.binaries(s) + "/bin/mysql", Self.my(s), stdin: file, timeout: 120)
+        var path = file
+        if s.engine == "mysql", let text = try? String(contentsOfFile: file, encoding: .utf8) {
+            let fixed = Self.grants(text, forMySQL: s.version)
+            if fixed != text {
+                path = file + "-for-" + s.version
+                try fixed.write(toFile: path, atomically: true, encoding: .utf8)
+                chmod(path, 0o600)
+            }
+        }
+        let r = DBTools.exec(OwnServers.binaries(s) + "/bin/mysql", Self.my(s), stdin: path, timeout: 120)
         guard r.ok else { throw DBTools.Failure("Grants: " + r.err) }
+    }
+    /// Grants as a newer MySQL takes them. 8.2 split SET_USER_ID into SET_ANY_DEFINER and ALLOW_NONEXISTENT_DEFINER
+    /// and 8.4 removed it, so a grant naming it (every account given ALL PRIVILEGES on 8.0) is a syntax error there;
+    /// MySQL's own upgrade swaps it the same way.
+    static func grants(_ text: String, forMySQL version: String) -> String {
+        guard version.compare("8.2", options: .numeric) != .orderedAscending else { return text }
+        return text.replacingOccurrences(of: #"(?<=[ ,])SET_USER_ID(?=[ ,])"#, with: "SET_ANY_DEFINER,ALLOW_NONEXISTENT_DEFINER", options: .regularExpression)
     }
     /// With owners as they were (the roles are restored first). PostgreSQL: the backup creates its database (with its
     /// owner, encoding and template flag), except `postgres`, which every new server has.
