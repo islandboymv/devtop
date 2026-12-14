@@ -4,6 +4,11 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+- **A friendlier first start.** Setup is six short steps with a progress bar: what Devtop does, your projects, the features to switch on (ticked from what Devtop found), local addresses with HTTPS and the mail catcher (off until you turn them on, with the two password prompts explained first), coding agents to connect (only with their Connect buttons), and what to try first. Return continues, Escape skips, and skipping keeps only what you confirmed on the steps you passed.
+- **Getting started on Overview.** After setup, a small card lists five first things to do (add a project, start it, give it a .test address, catch an email, connect a coding agent), each ticked off from what Devtop sees. It hides itself when all are done or when you close it.
+- **What's New after an update.** A sheet with the highlights of every version since the one you last ran, newest first, each with a button to the screen that shows it, a link to the full release notes and a quieter star link. It replaces the one-line note on Overview, and Help › What's New in Devtop opens it any time. A first install never sees it. A test fails when the version being built has no What's New entry.
+
 ### Changed
 - Request flow splits a saved project into its parts by the ports each part owns, so parts that run from the same folder tree (an identity server at the root, a portal in apps/) show as separate apps, and the address column widens to fit full domain names.
 - test_domain notes a redirect to another of Devtop's local domains (a sign-in page on auth.shop.test for signed-out visitors) as an OK line saying where it goes, without the query, instead of saying nothing. A redirect to localhost still fails.

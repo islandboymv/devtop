@@ -260,12 +260,14 @@ struct RootView: View {
         .sheet(isPresented: $model.diagnoseSheet) { DiagnoseSheet(model: model) }
         .sheet(item: $model.domainTarget) { DomainSheet(server: $0, model: model, store: model.domains) }
         .sheet(isPresented: $welcome) { WelcomeSheet(model: model, store: model.modules) }
+        .sheet(item: $model.whatsNew) { WhatsNewSheet(request: $0, model: model) }
         .sheet(item: $model.fixRequest) { FixSheet(request: $0) }
         .task { await TaskStore.shared.loop(model) } // scheduled tasks, whatever screen is open
         .task { DumpStore.shared.start(roots: model.stacks.stacks.map(\.root)) } // dumps keep arriving while Devtop is open
         .modifier(PortMoveHost(stacks: model.stacks))
         .onReceive(NotificationCenter.default.publisher(for: Tour.open)) { n in
-            if n.object as? String == "welcome" { welcome = true } else if n.object as? String == "close" { welcome = false }
+            if n.object as? String == "welcome" { welcome = true } else if n.object as? String == "close" { welcome = false; model.whatsNew = nil }
+            if n.object as? String == "whatsNew" { WhatsNew.show(model) }
             if (n.object as? String)?.hasPrefix("settings") == true { openSettings() }
             // Screenshots of the database browser: DEVTOP_SHOT_DB="<port> <database> <binaries folder> <type>" names a real server to read.
             if Demo.on, let o = n.object as? String, ["db-upgrade", "secrets-share", "secrets-import"].contains(o) { demoSheet = DemoSheet(name: o) }
@@ -276,6 +278,7 @@ struct RootView: View {
         }
         .onAppear {
             model.openMain = { openWindow(id: "main") }
+            WhatsNew.launch(model, welcoming: welcome)
             // A bare debug build (run from Xcode) gets a window macOS won't take full screen; the packaged app already allows it.
             DispatchQueue.main.async {
                 for w in NSApp.windows where w.identifier?.rawValue.hasPrefix("main") == true {
@@ -524,7 +527,7 @@ struct Overview: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Metrics.section) {
-                UpdatedNote()
+                GettingStartedCard(model: model, stacks: model.stacks, digests: model.digests, domains: model.localDomains, mail: model.mail, modules: model.modules)
                 ResumeBanner(model: model, stacks: model.stacks, live: model.live)
                 SystemStrip(model: model, live: model.live)
                 OverviewBody(model: model, store: model.digests, docker: model.docker, domains: model.domains, wide: width >= 1080, sideWidth: min(420, max(320, width * 0.28)))
@@ -579,7 +582,6 @@ struct OverviewMain: View {
     var body: some View {
         let d = store.digest
         VStack(alignment: .leading, spacing: Metrics.section) {
-            UpdatedNote()
             FlowMap(model: model, digest: d, domains: domains)
             Block(title: "Running servers", count: d.servers.count, link: "All servers", go: { model.show(.ports) }) {
                 if d.servers.isEmpty { Text("No project is listening on a port. Start a dev server and it will appear here.").foregroundStyle(.secondary).card() }
@@ -602,7 +604,6 @@ struct OverviewMain: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
-        .onAppear(perform: UpdatedNote.firstRun)
     }
 }
 

@@ -1,0 +1,487 @@
+import AppKit
+import Engine
+import SwiftUI
+
+/// Shown once, on first launch: six short steps. What Devtop is; the projects to keep (Herd's and Valet's sites
+/// included); the features to switch on, ticked from what Devtop found on this Mac; local addresses with HTTPS and the
+/// mail catcher; coding agents to connect; and what to try first. Skip is always there (Escape), Return continues, and
+/// everything can be changed later in Settings.
+///
+/// Nothing is changed until setup ends: then the features are switched on or off, the projects that were confirmed are
+/// added, and local domains are set up only if they were turned on (macOS asks for the password then). Skipping keeps
+/// what was confirmed on the steps already passed. Agents are connected only by their own Connect buttons.
+struct WelcomeSheet: View {
+    let model: Model
+    @ObservedObject var store: ModuleStore
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    enum Step: Int, CaseIterable {
+        case hello, projects, features, addresses, agents, done
+        var name: String {
+            switch self {
+            case .hello: "Welcome"
+            case .projects: "Your projects"
+            case .features: "Features"
+            case .addresses: "Addresses and mail"
+            case .agents: "Coding agents"
+            case .done: "Ready"
+            }
+        }
+    }
+    // Demo and DEVTOP_CHECK=1: -demoWelcomeStep 2 opens on that step, for stills.
+    @State private var step = Step(rawValue: Demo.on || ProcessInfo.processInfo.environment["DEVTOP_CHECK"] == "1" ? UserDefaults.standard.integer(forKey: "demoWelcomeStep") : 0) ?? .hello
+    /// The furthest step continued past: what Skip keeps.
+    @State private var reached = Step.hello
+    @State private var folder = WelcomeSheet.guessFolder()
+    @State private var found: [Stack]?           // nil while looking
+    @State private var picked: Set<String> = []  // project roots
+    @State private var domains = false           // opt-in: setting up asks for the password
+    @State private var used: [String: Int] = [:]
+    @State private var kinds: [LineupKind] = []
+    @State private var ticked: Set<String> = []
+    @State private var imported: [(root: String, from: String)] = []
+    /// The features to switch on when setup ends, starting from what is on now.
+    @State private var features: Set<Module> = Set(Module.allCases.filter(\.isOn))
+    @State private var oneByOne = false
+
+    /// The first usual projects folder that exists, or ~/dev.
+    static func guessFolder() -> String {
+        let home = NSHomeDirectory()
+        let names = ["dev", "Developer", "Projects", "projects", "code", "Code", "src", "Sites", "workspace", "repos", "GitHub"]
+        return names.map { home + "/" + $0 }.first { var d: ObjCBool = false; return FileManager.default.fileExists(atPath: $0, isDirectory: &d) && d.boolValue } ?? home + "/dev"
+    }
+    private var chosen: [Stack] { (found ?? []).filter { picked.contains($0.root) } }
+    /// The part a project's address points at: its web part, else the first with a port.
+    static func webPart(_ s: Stack) -> StackPart? {
+        s.parts.first { ["web", "frontend", "app", "site", "client"].contains($0.name.lowercased()) && $0.port != nil } ?? s.parts.first { $0.port != nil }
+    }
+
+    var body: some View {
+        StepFrame(steps: Step.allCases.map(\.name), current: step.rawValue, title: title, subtitle: subtitle) {
+            Group {
+                switch step {
+                case .hello: hello
+                case .projects: projects
+                case .features: featureList
+                case .addresses: addresses
+                case .agents: agents
+                case .done: done
+                }
+            }
+            .id(step)
+            .transition(.opacity)
+        } leading: {
+            if step != .done {
+                Button("Skip Setup") { finish() }
+                    .secondaryAction()
+                    .keyboardShortcut(.cancelAction)
+                    .help("Ends setup now. Projects and choices from the steps you continued past are kept; everything can be changed in Settings.")
+            }
+        } trailing: {
+            if step != .hello {
+                Button("Back") { go(Step(rawValue: step.rawValue - 1) ?? .hello) }
+                    .secondaryAction()
+                    .keyboardShortcut("[", modifiers: .command)
+            }
+            Button(continueTitle) { next() }
+                .primaryAction()
+                .keyboardShortcut(.defaultAction)
+        }
+        .frame(width: 700, height: 570)
+        .animation(reduceMotion ? nil : Motion.content, value: step)
+        .interactiveDismissDisabled()
+        .task(id: folder) { await look() }
+        .task { await readLineup() }
+    }
+
+    private var title: String {
+        switch step {
+        case .hello: "Welcome to Devtop"
+        case .projects: "Your projects"
+        case .features: "What do you work with?"
+        case .addresses: "Addresses and email"
+        case .agents: "Let coding agents run your projects"
+        case .done: "Devtop is ready"
+        }
+    }
+    private var subtitle: String? {
+        switch step {
+        case .hello: "Devtop shows everything running on your Mac while you code, and runs your projects for you."
+        case .projects: "Tick the projects to keep on Projects. Each gets its own free ports, so they can all run at once."
+        case .features: "Devtop ticked what it found on this Mac. Each card switches on the features that help with it."
+        case .addresses: "Both are optional and can be turned on later."
+        case .agents: "Coding agents such as Claude Code, Codex and Cursor can start and stop your projects through Devtop, read their logs and pick free ports."
+        case .done: chosen.isEmpty ? "Add projects any time from Projects."
+            : "\(chosen.count) \(chosen.count == 1 ? "project is" : "projects are") on Projects, each with its own ports\(domains ? " and a .test address" : "")."
+        }
+    }
+    private var continueTitle: String {
+        switch step {
+        case .hello: "Get Started"
+        case .projects: chosen.isEmpty ? "Continue" : "Add \(chosen.count) \(chosen.count == 1 ? "Project" : "Projects")"
+        case .done: "Start Using Devtop"
+        default: "Continue"
+        }
+    }
+
+    private func go(_ s: Step) { step = s }
+    private func next() {
+        if step == .done { return finish() }
+        if step.rawValue >= reached.rawValue { reached = Step(rawValue: step.rawValue + 1) ?? .done }
+        go(Step(rawValue: step.rawValue + 1) ?? .done)
+    }
+
+    // MARK: Step 1: welcome
+
+    private var hello: some View {
+        let benefits: [(String, NSColor, String, String)] = [
+            ("play.fill", Tone.good.color, "Run whole projects in one click",
+             "Every part of a project starts together, each on its own port, with its output kept in one log."),
+            ("lock.fill", Theme.cpu, "Real addresses with HTTPS",
+             "Open a project at https://bakery.test instead of localhost and a port, and read the email it sends."),
+            ("terminal.fill", Theme.network, "Coding agents that use your setup",
+             "Agents start, stop and check your projects the way you set them up here."),
+            ("gauge.with.dots.needle.67percent", Theme.memory, "See what your Mac is busy with",
+             "Servers, ports, containers and databases in one place, and why your Mac is slow when it is."),
+        ]
+        return VStack(alignment: .leading, spacing: 14) {
+            VStack(spacing: 0) {
+                ForEach(benefits.indices, id: \.self) { i in
+                    FeatureRow(symbol: benefits[i].0, tint: benefits[i].1, title: benefits[i].2, text: benefits[i].3).padding(.vertical, 11)
+                    if i < benefits.count - 1 { RowDivider() }
+                }
+            }
+            .padding(.horizontal, Metrics.cardPadding).padding(.vertical, 2).contentPanel(cornerRadius: Metrics.radius)
+            Spacer(minLength: 0)
+            Label("Setup takes about a minute. Every step can be skipped, and everything changed later in Settings.", systemImage: "clock")
+                .font(.callout).foregroundStyle(.secondary)
+        }
+    }
+
+    // MARK: Step 2: projects
+
+    private var projects: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "folder").foregroundStyle(.secondary).accessibilityHidden(true)
+                Text((folder as NSString).abbreviatingWithTildeInPath).font(.callout.monospaced()).lineLimit(1).truncationMode(.middle)
+                if !imported.isEmpty {
+                    Text("and \(imported.count) from \(Set(imported.map(\.from)).sorted().joined(separator: " and "))")
+                        .font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                        .help(imported.map { ($0.root as NSString).abbreviatingWithTildeInPath }.joined(separator: "\n"))
+                }
+                Spacer()
+                Button("Choose Folder…") { choose() }.secondaryAction().controlSize(.small)
+            }
+            Group {
+                if let found {
+                    if found.isEmpty {
+                        Empty(title: "No projects found here", icon: "folder.badge.questionmark",
+                              text: "Choose the folder you keep your projects in, or add them later from Projects › Add Project.")
+                            .frame(maxWidth: .infinity, maxHeight: .infinity).padding()
+                    } else {
+                        ScrollView {
+                            VStack(spacing: 0) {
+                                ForEach(found, id: \.root) { s in row(s); if s.root != found.last?.root { RowDivider() } }
+                            }
+                        }
+                    }
+                } else {
+                    Loading(text: "Looking for projects…")
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentPanel(cornerRadius: 10)
+            if let found, !found.isEmpty {
+                HStack {
+                    Button(picked.count == found.count ? "Untick All" : "Tick All") {
+                        picked = picked.count == found.count ? [] : Set(found.map(\.root))
+                    }.buttonStyle(.link)
+                    Spacer()
+                    Text("\(picked.count) of \(found.count) ticked").font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                }
+            }
+        }
+    }
+
+    private func row(_ s: Stack) -> some View {
+        Toggle(isOn: Binding(get: { picked.contains(s.root) }, set: { if $0 { picked.insert(s.root) } else { picked.remove(s.root) } })) {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(s.name).font(.body.weight(.medium))
+                    Text((s.root as NSString).abbreviatingWithTildeInPath).font(.caption).foregroundStyle(.tertiary).lineLimit(1).truncationMode(.middle)
+                }
+                Spacer(minLength: 8)
+                HStack(spacing: 4) {
+                    ForEach(Array(s.parts.prefix(3).enumerated()), id: \.offset) { _, p in
+                        if let port = p.port { PortTag(port: port, label: p.name) } else { Chip("", p.name, .neutral) }
+                    }
+                    if s.parts.count > 3 { Chip("", "+\(s.parts.count - 3)", .neutral, help: s.parts.dropFirst(3).map(\.name).joined(separator: ", ")) }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .toggleStyle(.checkbox)
+        .padding(.horizontal, 12).padding(.vertical, 8)
+    }
+
+    // MARK: Step 3: features
+
+    private var featureList: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                if kinds.isEmpty { Loading(text: "Looking at this Mac…").frame(height: 240) }
+                else {
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                        ForEach(kinds) { k in
+                            LineupCard(kind: k, on: Binding(get: { ticked.contains(k.id) }, set: { tick(k, $0) }))
+                        }
+                    }
+                }
+                if !Brew.installed && !kinds.isEmpty && !Demo.on {
+                    // Devtop needs nothing else, but Homebrew is how it installs servers and tools.
+                    Notice(symbol: "mug", tone: .info, title: "Homebrew isn't installed",
+                           text: "Devtop works without it. With it, Devtop can also set up database servers, Redis and Xdebug for you.") {
+                        Button("Install in Terminal") { Integrations.run(HomebrewSetup.command, in: Integrations.terminal, name: "install-homebrew") }
+                            .help("Runs Homebrew's own installer, from brew.sh, in a Terminal window: it asks for your password")
+                    }
+                    .padding(12).frame(maxWidth: .infinity, alignment: .leading).contentPanel(cornerRadius: 10)
+                }
+                DisclosureGroup(isExpanded: $oneByOne) {
+                    VStack(alignment: .leading, spacing: 14) {
+                        ForEach(Module.groups, id: \.0) { group in
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text(group.0).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                                ForEach(group.1) { m in moduleRow(m) }
+                            }
+                        }
+                    }
+                    .padding(.top, 10).padding(.leading, 2)
+                } label: {
+                    Text("Choose features one by one").font(.callout.weight(.medium))
+                        .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                        .onTapGesture { withAnimation(reduceMotion ? nil : Motion.reveal) { oneByOne.toggle() } }
+                }
+                .padding(.top, 2)
+            }
+            .padding(.trailing, 4)
+        }
+    }
+
+    private func moduleRow(_ m: Module) -> some View {
+        FeatureRow(symbol: m.symbol, tint: .controlAccentColor, title: m.title, text: m.unavailable ?? m.short, dimmed: m.unavailable != nil) {
+            Toggle(m.title, isOn: Binding(get: { features.contains(m) }, set: { if $0 { features.insert(m) } else { features.remove(m) } }))
+                .toggleStyle(.switch).labelsHidden().controlSize(.small)
+        }
+        .help(m.summary)
+    }
+
+    /// Ticking a card switches on what helps with it; unticking switches that off unless another ticked card needs it.
+    private func tick(_ k: LineupKind, _ on: Bool) {
+        if on { ticked.insert(k.id) } else { ticked.remove(k.id) }
+        let want = Set(kinds.filter { ticked.contains($0.id) }.flatMap(\.modules))
+        if on { features.formUnion(k.modules.filter { $0.unavailable == nil }) }
+        else { features.subtract(Set(k.modules).subtracting(want)) }
+    }
+
+    private func readLineup() async {
+        let folder = folder
+        used = Starters.used(roots: Starters.roots(model, folder: folder))
+        let counts = used
+        let (k, more) = await Task.detached { (Lineup.kinds(used: counts, folder: folder), Lineup.elsewhere()) }.value
+        kinds = k
+        ticked = Set(k.filter { $0.evidence != nil }.map(\.id))
+        imported = more.filter { r in !r.root.hasPrefix(folder + "/") && !model.stacks.stacks.contains { $0.root == r.root } }
+        // Features follow what was found: on for ticked cards, off for the rest (unless a ticked card needs them).
+        let want = Set(k.filter { ticked.contains($0.id) }.flatMap(\.modules)).filter { $0.unavailable == nil }
+        let unwanted = Set(k.filter { !ticked.contains($0.id) }.flatMap(\.modules)).subtracting(want)
+        features.formUnion(want); features.subtract(unwanted)
+    }
+
+    // MARK: Step 4: addresses and mail
+
+    /// Demo: -demoDomainsNotSetUp YES shows the step as on a Mac without local domains.
+    private var domainsReady: Bool { model.localDomains.running && !(Demo.on && UserDefaults.standard.bool(forKey: "demoDomainsNotSetUp")) }
+    private var addresses: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 12) {
+                    FeatureRow(symbol: "lock.fill", tint: Theme.cpu, title: "Local addresses with HTTPS",
+                               text: "Open projects at a name such as https://\(chosen.first.map { DomainName.suggestion($0.name) } ?? "bakery.test"), with certificates your browser trusts. Works beside Herd, Valet and Caddy.") {
+                        Toggle("Local addresses with HTTPS", isOn: $domains).toggleStyle(.switch).labelsHidden()
+                    }
+                    if !chosen.isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(chosen.prefix(4), id: \.root) { s in addressRow(s) }
+                            if chosen.count > 4 { Text("and \(chosen.count - 4) more").font(.caption).foregroundStyle(.secondary) }
+                        }
+                        .padding(.leading, 44)
+                    }
+                    if domainsReady {
+                        Label("Already set up on this Mac: no password needed.", systemImage: "checkmark.circle")
+                            .font(.callout).foregroundStyle(Color(nsColor: Tone.good.color)).padding(.leading, 44)
+                    } else {
+                        Notice(symbol: "key.fill", tone: .info, title: "macOS asks for your password twice",
+                               text: "Once to install Devtop's small network helper, and once to trust its certificates. Both can be removed later from Domains › Setup.")
+                            .padding(10).frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color(nsColor: Theme.border)))
+                            .padding(.leading, 44)
+                            .help("The helper adds a resolver file for each name and forwards ports 80 and 443 on Devtop's own address, 127.77.0.1, so nothing else on 127.0.0.1 is touched. The certificates come from a certificate authority made on this Mac, trusted for your user only.")
+                    }
+                }
+                .padding(Metrics.cardPadding).contentPanel(cornerRadius: Metrics.radius)
+
+                FeatureRow(symbol: "envelope.fill", tint: Theme.memory, title: "Catch the email your projects send",
+                           text: "Mail sent to 127.0.0.1, port 8135 shows up in Devtop's Mail screen and never reaches real inboxes.") {
+                    Toggle("Catch email", isOn: Binding(get: { features.contains(.mail) }, set: { if $0 { features.insert(.mail) } else { features.remove(.mail) } }))
+                        .toggleStyle(.switch).labelsHidden()
+                }
+                .help("No password needed. Mail shows ready-to-copy settings for Laravel, Node, Rails, Django and plain .env files.")
+                .padding(Metrics.cardPadding).contentPanel(cornerRadius: Metrics.radius)
+            }
+        }
+    }
+
+    private func addressRow(_ s: Stack) -> some View {
+        HStack(spacing: 8) {
+            Text("https://" + DomainName.suggestion(s.name)).font(.callout.monospaced()).foregroundStyle(domains ? Color.accentColor : Color.secondary).lineLimit(1)
+            Image(systemName: "arrow.right").font(.caption).foregroundStyle(.secondary).accessibilityLabel("goes to")
+            if let p = Self.webPart(s), let port = p.port { PortTag(port: port, label: p.name) }
+            else { Text("no port yet").font(.callout).foregroundStyle(.secondary) }
+        }
+    }
+
+    // MARK: Step 5: coding agents
+
+    private var agents: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 6) {
+                Label("Nothing is connected until you press Connect. Connected agents ask you before changing anything.", systemImage: "hand.raised")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Image(systemName: "info.circle").foregroundStyle(.tertiary).help(ConnectAgents.toolsHelp).accessibilityLabel("What connected agents can do")
+            }
+            ScrollView { ConnectAgents(embedded: true).padding(.bottom, 2) }
+        }
+    }
+
+    // MARK: Step 6: ready
+
+    private var done: some View {
+        let on = Module.allCases.filter { features.contains($0) || ($0 == .domains && domains) || ($0 == .stacks && !chosen.isEmpty) }
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                if !on.isEmpty {
+                    Text("Switched on").font(.headline)
+                    FlowChips { ForEach(on) { m in Chip(m.symbol, m.title, .good, help: m.summary) } }
+                        .accessibilityElement(children: .combine).accessibilityLabel("Switched on: " + on.map(\.title).joined(separator: ", "))
+                }
+                Text("What to try first").font(.headline).padding(.top, 4)
+                VStack(spacing: 0) {
+                    let items = tryFirst
+                    ForEach(items.indices, id: \.self) { i in
+                        let t = items[i]
+                        FeatureRow(symbol: t.symbol, tint: t.tint, title: t.title, text: t.text) {
+                            Button(t.button) { finish(then: t.go) }.secondaryAction().controlSize(.small)
+                        }
+                        .padding(.vertical, 9)
+                        if i < items.count - 1 { RowDivider() }
+                    }
+                }
+                .padding(.horizontal, Metrics.cardPadding).padding(.vertical, 2).contentPanel(cornerRadius: Metrics.radius)
+            }
+            .padding(.bottom, 2)
+        }
+    }
+
+    private struct Try { let symbol: String, tint: NSColor, title: String, text: String, button: String, go: () -> Void }
+    private var tryFirst: [Try] {
+        var out: [Try] = []
+        let model = model
+        if let first = chosen.first {
+            out.append(Try(symbol: "play.fill", tint: Tone.good.color, title: "Start \(first.name)", text: "Press Start on its card: every part comes up on its own port.",
+                           button: "Show Projects", go: { model.show(.projects) }))
+        } else {
+            out.append(Try(symbol: "plus", tint: Tone.good.color, title: "Add a project", text: "Projects › Add Project works out its parts and gives each a free port.",
+                           button: "Show Projects", go: { model.show(.projects) }))
+        }
+        if ticked.contains("db"), kinds.first(where: { $0.id == "db" })?.evidence == nil, Brew.installed || Demo.on {
+            out.append(Try(symbol: "cylinder.split.1x2.fill", tint: Theme.disk, title: "Make a database server",
+                           text: "Any version of PostgreSQL, MySQL, MariaDB or Redis, on its own port.",
+                           button: "New Server…", go: { model.section = .databases; model.newDBServer = true }))
+        }
+        if domains {
+            out.append(Try(symbol: "lock.fill", tint: Theme.cpu, title: "Open a project at its address", text: "Domains lists each name, its certificate and the requests it serves.",
+                           button: "Show Domains", go: { model.show(.domains) }))
+        }
+        if features.contains(.mail) {
+            out.append(Try(symbol: "envelope.fill", tint: Theme.memory, title: "Send yourself a test email", text: "Mail shows the settings to paste into your project's .env.",
+                           button: "Show Mail", go: { model.show(.mail) }))
+        }
+        out.append(Try(symbol: "command", tint: Theme.network, title: "Find anything with ⌘K", text: "Type a port, a project or a process to jump straight to it.",
+                       button: "Try It", go: { model.palette = true }))
+        return Array(out.prefix(4))
+    }
+
+    // MARK: Finding projects, finishing
+
+    private func look() async {
+        found = nil
+        if Demo.on { found = Demo.suggestions; picked = Set(Demo.suggestions.map(\.root)); return }
+        let saved = Set(model.stacks.stacks.map(\.root)), registry = model.registry, taken = model.takenPorts, folder = folder
+        let list = await Task.detached { () -> [Stack] in
+            let names = ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []).filter { !$0.hasPrefix(".") }
+                .sorted { $0.lowercased() < $1.lowercased() }
+            var used = taken
+            // Sites Herd and Valet serve from elsewhere come along too.
+            let more = Lineup.elsewhere().map(\.root).filter { !$0.hasPrefix(folder + "/") }
+            return (names.map { folder + "/" + $0 } + more).filter { !saved.contains($0) }.compactMap { root in
+                let p = StackSuggest.parts(root: root, registry: registry, taken: used)
+                used.formUnion(p.flatMap(\.ports))
+                return p.isEmpty ? nil : Stack(root: root, parts: p)
+            }
+        }.value
+        found = list; picked = Set(list.map(\.root))
+    }
+
+    private func choose() {
+        let p = NSOpenPanel(); p.canChooseDirectories = true; p.canChooseFiles = false; p.prompt = "Look Here"
+        p.directoryURL = URL(fileURLWithPath: folder)
+        if p.runModal() == .OK, let u = p.url { folder = u.path }
+    }
+
+    /// Ends setup, from the last step, Skip or a "try first" button: keeps what was confirmed, then runs `then`.
+    private func finish(then: (() -> Void)? = nil) {
+        let past = { (s: Step) in reached.rawValue > s.rawValue }
+        let add = past(.projects) ? chosen : []
+        let linkDomains = past(.addresses) && domains
+        dismiss()
+        guard !Demo.on else { then?(); return } // demo: the user's settings are left alone
+        UserDefaults.standard.set(true, forKey: "welcomed")
+        UserDefaults.standard.set(true, forKey: GettingStarted.key) // Overview's Getting started card
+        WhatsNew.recordLaunch()                                    // a first install never sees What's New
+        for m in Module.allCases where store.isOn(m) != features.contains(m) { store.set(m, features.contains(m)) }
+        // New Project offers the frameworks the developer's projects use first.
+        Starters.save(Set(ProjectTemplate.preferred(chosen: nil, used: used).map(\.id)))
+        if !add.isEmpty {
+            store.set(.stacks, true)
+            for s in add { model.stacks.save(s) }
+            model.section = .projects
+        }
+        if linkDomains {
+            store.set(.domains, true)
+            let local = model.localDomains
+            if !local.running { local.setUp() }
+            // Link each project's address once devtopd is up (the password prompts can take a while).
+            Task { @MainActor in
+                for _ in 0..<240 where !local.running { try? await Task.sleep(for: .milliseconds(500)) }
+                guard local.running else { return }
+                for s in add { if let p = Self.webPart(s), let port = p.port {
+                    local.link(project: s.root, part: p.name, port: port, domains: [DomainName.suggestion(s.name)], https: true)
+                } }
+            }
+        }
+        then?()
+    }
+}
