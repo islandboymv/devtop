@@ -151,8 +151,17 @@ public enum DBProbe {
 /// Which database a project's .env points at. Only connection keys are read; passwords and other values are skipped.
 public struct ProjectDB: Sendable, Hashable {
     public let project: String, engine: String, port: UInt16?, database: String?
-    public init(project: String, engine: String, port: UInt16?, database: String?) { self.project = project; self.engine = engine; self.port = port; self.database = database }
-    static let keys: Set<String> = ["DB_CONNECTION", "DB_PORT", "DB_DATABASE", "DATABASE_URL", "REDIS_PORT", "POSTGRES_PORT", "POSTGRES_DB", "MYSQL_PORT", "MYSQL_DATABASE"]
+    /// The host the .env names (DB_HOST, the URL's host); nil when it names none, which means this Mac.
+    public var host: String? = nil
+    public init(project: String, engine: String, port: UInt16?, database: String?, host: String? = nil) {
+        self.project = project; self.engine = engine; self.port = port; self.database = database; self.host = host
+    }
+    /// Two uses of the same database are the same whatever host they name it by.
+    public static func == (a: ProjectDB, b: ProjectDB) -> Bool { (a.project, a.engine, a.port, a.database) == (b.project, b.engine, b.port, b.database) }
+    public func hash(into h: inout Hasher) { h.combine(project); h.combine(engine); h.combine(port); h.combine(database) }
+    /// On this Mac: no host, localhost or a loopback address.
+    public var isLocal: Bool { host.map { ["", "localhost", "127.0.0.1", "::1", "[::1]", "0.0.0.0"].contains($0.lowercased()) } ?? true }
+    static let keys: Set<String> = ["DB_CONNECTION", "DB_HOST", "DB_PORT", "DB_DATABASE", "DATABASE_URL", "REDIS_HOST", "REDIS_PORT", "POSTGRES_HOST", "POSTGRES_PORT", "POSTGRES_DB", "MYSQL_HOST", "MYSQL_PORT", "MYSQL_DATABASE"]
 
     /// Every database the project's .env files name: the root's, and in a monorepo its parts' (portal-backend/, apps/api/…).
     public static func read(_ root: String) -> [ProjectDB] {
@@ -175,16 +184,16 @@ public struct ProjectDB: Sendable, Hashable {
         if let u = v["DATABASE_URL"], let c = URLComponents(string: u), let scheme = c.scheme {
             let e = scheme.hasPrefix("postgres") ? "postgresql" : scheme.hasPrefix("mysql") ? "mysql" : scheme
             out.append(.init(project: project, engine: e, port: c.port.map { UInt16($0) } ?? (e == "postgresql" ? 5432 : e == "mysql" ? 3306 : nil),
-                             database: c.path.split(separator: "/").first.map(String.init)))
+                             database: c.path.split(separator: "/").first.map(String.init), host: c.host))
         } else if let c = v["DB_CONNECTION"], c != "sqlite" {
             let e = c.hasPrefix("pg") || c.hasPrefix("postgres") ? "postgresql" : c == "mariadb" ? "mysql" : c
-            out.append(.init(project: project, engine: e, port: v["DB_PORT"].flatMap { UInt16($0) } ?? (e == "postgresql" ? 5432 : 3306), database: v["DB_DATABASE"]))
+            out.append(.init(project: project, engine: e, port: v["DB_PORT"].flatMap { UInt16($0) } ?? (e == "postgresql" ? 5432 : 3306), database: v["DB_DATABASE"], host: v["DB_HOST"]))
         } else if v["POSTGRES_DB"] != nil || v["POSTGRES_PORT"] != nil {
-            out.append(.init(project: project, engine: "postgresql", port: v["POSTGRES_PORT"].flatMap { UInt16($0) } ?? 5432, database: v["POSTGRES_DB"]))
+            out.append(.init(project: project, engine: "postgresql", port: v["POSTGRES_PORT"].flatMap { UInt16($0) } ?? 5432, database: v["POSTGRES_DB"], host: v["POSTGRES_HOST"]))
         } else if v["MYSQL_DATABASE"] != nil || v["MYSQL_PORT"] != nil {
-            out.append(.init(project: project, engine: "mysql", port: v["MYSQL_PORT"].flatMap { UInt16($0) } ?? 3306, database: v["MYSQL_DATABASE"]))
+            out.append(.init(project: project, engine: "mysql", port: v["MYSQL_PORT"].flatMap { UInt16($0) } ?? 3306, database: v["MYSQL_DATABASE"], host: v["MYSQL_HOST"]))
         }
-        if let r = v["REDIS_PORT"].flatMap({ UInt16($0) }) { out.append(.init(project: project, engine: "redis", port: r, database: nil)) }
+        if let r = v["REDIS_PORT"].flatMap({ UInt16($0) }) { out.append(.init(project: project, engine: "redis", port: r, database: nil, host: v["REDIS_HOST"])) }
         return out
     }
 

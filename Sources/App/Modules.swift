@@ -456,7 +456,7 @@ struct WelcomeSheet: View {
             let more = Lineup.elsewhere().map(\.root).filter { !$0.hasPrefix(folder + "/") }
             return (names.map { folder + "/" + $0 } + more).filter { !saved.contains($0) }.compactMap { root in
                 let p = StackSuggest.parts(root: root, registry: registry, taken: used)
-                used.formUnion(p.compactMap(\.port))
+                used.formUnion(p.flatMap(\.ports))
                 return p.isEmpty ? nil : Stack(root: root, parts: p)
             }
         }.value

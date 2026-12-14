@@ -420,8 +420,15 @@ final class Watchers: @unchecked Sendable {
         SystemLookup.connects(host: "127.0.0.1", port: port, timeout: 0.3) || SystemLookup.connects(host: "::1", port: port, timeout: 0.3)
     }
 
-    private func startParts(_ stack: Stack, parts: [StackPart]?, procs: [Proc], tries: Int = 0) {
+    /// Parts waiting for what they start after: "root|part" → "Waiting for logto…".
+    @Published var waiting: [String: String] = [:]
+
+    private func startParts(_ stack: Stack, parts: [StackPart]?, procs: [Proc], tries: Int = 0, ordered: Bool = false) {
         if Demo.on { for p in parts ?? stack.parts { problems[stack.root + "|" + p.name] = "Demo mode: nothing is started." }; return }
+        let chosen = parts ?? stack.parts
+        if !ordered, tries == 0, StartOrder.plan(chosen).count > 1 || chosen.contains(where: { !($0.waitFor ?? []).isEmpty }) {
+            startInOrder(stack, chosen, procs: procs); return
+        }
         var later: [StackPart] = []
         for part in parts ?? stack.parts {
             let k = stack.root + "|" + part.name
@@ -452,9 +459,38 @@ final class Watchers: @unchecked Sendable {
             catch { problems[k] = "It couldn't be started." }
         }
         if !later.isEmpty {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in self?.startParts(stack, parts: later, procs: [], tries: tries + 1) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in self?.startParts(stack, parts: later, procs: [], tries: tries + 1, ordered: true) }
         }
         objectWillChange.send()
+    }
+
+    /// Starts parts after the parts they name in `after` are ready (their port answers, or their health path), and
+    /// after their `waitFor` ports answer: each waits up to a minute, then starts anyway with a note in its log.
+    private func startInOrder(_ stack: Stack, _ chosen: [StackPart], procs: [Proc]) {
+        let steps = StartOrder.plan(chosen)
+        Task { @MainActor in
+            for step in steps {
+                let begun = Date()
+                for p in step.parts {
+                    let k = stack.root + "|" + p.name
+                    // A part that couldn't be started isn't waited for.
+                    let wanted = (step.waits[p.name] ?? []).compactMap { n in chosen.first { $0.name == n } }.filter { problems[stack.root + "|" + $0.name] == nil }
+                    let ports = p.waitFor ?? []
+                    var note: String?
+                    if !wanted.isEmpty || !ports.isEmpty {
+                        waiting[k] = "Waiting for " + (wanted.map(\.name) + ports.map { ":\($0)" }).joined(separator: ", ") + "…"
+                        let left = max(0, StartOrder.timeout - Date().timeIntervalSince(begun))
+                        let ready = await Task.detached { StartOrder.wait(timeout: left) { wanted.allSatisfy(StartOrder.isReady) && StartOrder.open(ports) } }.value
+                        // Stopped while it waited: it stays stopped.
+                        if waiting[k] == nil || (stoppedHere[k].map { $0 > begun } ?? false) { waiting[k] = nil; continue }
+                        waiting[k] = nil
+                        if !ready { note = StartOrder.waitedNote(p, wanted: wanted) }
+                    }
+                    startParts(stack, parts: [p], procs: Delegate.current?.model.live.snapshot?.procs ?? procs, ordered: true)
+                    if let note { StackRunner.note(note, root: stack.root, part: p.name) }
+                }
+            }
+        }
     }
 
     /// Stops what this app started; asks before stopping a part that something else started.
@@ -465,6 +501,7 @@ final class Watchers: @unchecked Sendable {
         for part in parts ?? stack.parts {
             stoppedHere[stack.root + "|" + part.name] = Date()
             restarting[stack.root + "|" + part.name] = nil
+            waiting[stack.root + "|" + part.name] = nil
             switch state(part, stack.root, procs: model.live.snapshot?.procs ?? []) {
             case .ours(let s):
                 runner.stop(s)

@@ -11,11 +11,18 @@ public struct StackPart: Codable, Hashable, Sendable, Identifiable {
     public var env: [String: String]?
     /// The path checked to see that it answers, such as "/up"; nil checks "/".
     public var health: String?
+    /// More ports the same process serves, such as an identity server's admin console beside its main port. They count
+    /// as this part's own when ports are handed out and checked; whether it is running is still told by `port`.
+    public var extraPorts: [UInt16]?
+    /// Parts of the same project that must be ready before this one starts, by name (an app after its identity server).
+    public var after: [String]?
+    /// Ports that must accept connections before this part starts, such as a database Devtop doesn't run.
+    public var waitFor: [UInt16]?
     public var id: String { name }
     public init(name: String, folder: String = "", command: String, port: UInt16? = nil, env: [String: String]? = nil) {
         self.name = name; self.folder = folder; self.command = command; self.port = port; self.env = env?.isEmpty == true ? nil : env
     }
-    private enum CodingKeys: String, CodingKey { case name, folder, command, port, env, health }
+    private enum CodingKeys: String, CodingKey { case name, folder, command, port, env, health, extraPorts, after, waitFor }
     /// A part written by hand or by an older Devtop may leave out its folder: that is the project's root.
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
@@ -25,7 +32,13 @@ public struct StackPart: Codable, Hashable, Sendable, Identifiable {
         port = try c.decodeIfPresent(UInt16.self, forKey: .port)
         env = try c.decodeIfPresent([String: String].self, forKey: .env)
         health = try c.decodeIfPresent(String.self, forKey: .health)
+        // Lists written by hand may be wrong without losing the part: what can't be read is left out.
+        extraPorts = (try? c.decodeIfPresent([UInt16].self, forKey: .extraPorts)).flatMap { $0.isEmpty ? nil : $0 }
+        after = (try? c.decodeIfPresent([String].self, forKey: .after)).flatMap { $0.isEmpty ? nil : $0 }
+        waitFor = (try? c.decodeIfPresent([UInt16].self, forKey: .waitFor)).flatMap { $0.isEmpty ? nil : $0 }
     }
+    /// Every port this part serves: its main port first, then its extra ones.
+    public var ports: [UInt16] { (port.map { [$0] } ?? []) + (extraPorts ?? []).filter { $0 != port } }
 }
 
 extension StackPart {
@@ -435,11 +448,8 @@ public final class StackRunner: @unchecked Sendable {
         posix_spawn_file_actions_adddup2(&fa, 1, 2)
         posix_spawn_file_actions_addchdir_np(&fa, dir)
         posix_spawnattr_setflags(&attr, Int16(POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT))
-        var env = ProcessInfo.processInfo.environment
-        env["FORCE_COLOR"] = "0"; env["NO_COLOR"] = "1"; env["TERM"] = "dumb"
-        for k in env.keys where k.hasPrefix("DEVTOP_") || k.hasPrefix("__CF") || k == "XPC_SERVICE_NAME" { env[k] = nil }
-        for (k, v) in php.env { env[k] = v }
-        for (k, v) in part.env ?? [:] { env[k] = v }
+        var env = Self.environment(for: part)
+        for (k, v) in php.env where part.env?[k] == nil { env[k] = v } // the part's own variables still win
         let envp = env.map { strdup("\($0.key)=\($0.value)") } + [nil]
         let argv = args.map { strdup($0) } + [nil]
         defer { envp.forEach { free($0) }; argv.forEach { free($0) } }
@@ -461,6 +471,16 @@ public final class StackRunner: @unchecked Sendable {
         lock.lock(); started.append(s); spawned.insert(pid); let all = started; lock.unlock()
         persist(all)
         return s
+    }
+
+    /// The environment a part starts with, before its login shell sets PATH: this process's own, without Devtop's
+    /// settings, with colours off and the part's own variables on top.
+    public static func environment(for part: StackPart, base: [String: String] = ProcessInfo.processInfo.environment) -> [String: String] {
+        var env = base
+        env["FORCE_COLOR"] = "0"; env["NO_COLOR"] = "1"; env["TERM"] = "dumb"
+        for k in env.keys where k.hasPrefix("DEVTOP_") || k.hasPrefix("__CF") || k == "XPC_SERVICE_NAME" { env[k] = nil }
+        for (k, v) in part.env ?? [:] { env[k] = v }
+        return env
     }
 
     /// Signals the part's whole process group (it was started as its own session), only if it is still the same process.
@@ -564,6 +584,15 @@ public final class StackRunner: @unchecked Sendable {
         return Array(text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty && !$0.hasPrefix("── ") }.suffix(n))
     }
 
+    /// Adds a line of Devtop's own to a part's log, such as why it started before what it waits for was ready.
+    public static func note(_ text: String, root: String, part: String) {
+        let fd = open(logPath(root, part), O_WRONLY | O_APPEND)
+        guard fd >= 0 else { return }
+        defer { close(fd) }
+        let line = Data("── \(text)\n".utf8)
+        _ = line.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
+    }
+
     public func forget(_ s: Started) { _ = running; lock.lock(); started.removeAll { $0 == s }; let all = started; lock.unlock(); persist(all) }
     private func persist(_ all: [Started]) {
         // Keep entries the other process (app or devtopd) added since this one last read the file.
@@ -586,11 +615,13 @@ public enum SavedPorts {
     }
     public static func clashes(_ stacks: [Stack]) -> [Clash] {
         var by: [UInt16: [Owner]] = [:]
-        for s in stacks { for p in s.parts { if let port = p.port { by[port, default: []].append(Owner(root: s.root, part: p.name)) } } }
+        for s in stacks { for p in s.parts { for port in Set(p.ports) { by[port, default: []].append(Owner(root: s.root, part: p.name)) } } }
         return by.filter { Set($0.value.map(\.root)).count > 1 }.map { Clash(port: $0.key, owners: $0.value) }.sorted { $0.port < $1.port }
     }
     /// Every port a saved project other than `root` starts on.
     public static func others(_ stacks: [Stack], besides root: String) -> Set<UInt16> {
-        Set(stacks.filter { $0.root != root }.flatMap { $0.parts.compactMap(\.port) })
+        Set(stacks.filter { $0.root != root }.flatMap { $0.parts.flatMap(\.ports) })
     }
+    /// Every port any saved project starts on, extra ports included.
+    public static func all(_ stacks: [Stack]) -> Set<UInt16> { Set(stacks.flatMap { $0.parts.flatMap(\.ports) }) }
 }

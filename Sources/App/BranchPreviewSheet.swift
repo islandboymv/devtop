@@ -140,7 +140,7 @@ struct BranchPreviewSheet: View {
 
         // Each server part moves to a free port, in the copied .env and scripts as well as the command.
         set("ports", .working)
-        var taken = model.takenPorts.union(stacks.stacks.flatMap { $0.parts.compactMap(\.port) })
+        var taken = model.takenPorts.union(SavedPorts.all(stacks.stacks))
         var parts: [StackPart] = []
         for var p in stack?.parts ?? [] {
             if let old = p.port {
