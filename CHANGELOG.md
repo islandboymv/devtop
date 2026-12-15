@@ -12,6 +12,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - **Slow memory growth is noticed.** When a project's dev server has grown to three times the size it settled at and past 4 GB (less on a Mac with little memory), however slowly, "Worth a look" and a notification say so, with a Restart button.
 
 ### Fixed
+- Browse in a database server's menu (Services) was a submenu of every database, which was easy to lose before picking one. It now opens the browser straight away, and the database is chosen there.
 - The domains of a project you stopped were marked "Not running" in orange, as if something was wrong, and requests from tabs left open counted as failed. They now say "Stopped" in grey, and only a crash or a part that runs without answering stands out.
 - Sheets (What's New, New Database Server, New Database, logs and every other one) drew macOS's grey sheet material, which clashed with the app's colours and the cards inside them. They now use the same backdrop as the main window.
 - Images in caught mail showed as empty boxes: the viewer only allowed images embedded in the message, and didn't resolve those either. Images from the web and from a project's own dev server (http://localhost, http://bakery.test) now load, images sent inside the message (cid:) show in place and are no longer listed as attachments, and scripts still never run.

@@ -15,6 +15,10 @@ struct DBBrowseRequest: Identifiable {
 struct DatabaseBrowser: View {
     let request: DBBrowseRequest
     @Environment(\.dismiss) private var dismiss
+    @State private var database: String
+    /// The server's other databases, to switch to from here.
+    @State private var databases: [String] = []
+    init(request: DBBrowseRequest) { self.request = request; _database = State(initialValue: request.database) }
     private enum Mode: Hashable { case rows, query }
     @State private var mode = Mode.rows
     @State private var tables: [DBBrowser.Table] = []
@@ -35,7 +39,7 @@ struct DatabaseBrowser: View {
     private var s: DBServer { request.server }
 
     var body: some View {
-        SheetFrame(title: request.database, symbol: "tablecells",
+        SheetFrame(title: database, symbol: "tablecells",
                    subtitle: [s.type, s.version].filter { !$0.isEmpty }.joined(separator: " ") + " on port \(s.port) · read only") {
             HStack(alignment: .top, spacing: 14) {
                 tableList.frame(width: 230)
@@ -59,6 +63,11 @@ struct DatabaseBrowser: View {
         }
         .frame(minWidth: 980, idealWidth: 1100, minHeight: 620, idealHeight: 700)
         .task { await loadTables() }
+        .task {
+            let s = self.s
+            let names = await Task.detached { DBProbe.info(s).databases.map(\.name) }.value.filter { !DBBrowser.isSystem($0, engine: s.engine) }
+            databases = names.contains(database) ? names.sorted { $0.localizedStandardCompare($1) == .orderedAscending } : []
+        }
         .onChange(of: mode) { _, m in
             sort = nil; generation += 1 // a sort or load from the other mode doesn't carry over
             if m == .rows { Task { await loadRows() } } else { result = nil; problem = nil; took = nil; loading = false }
@@ -70,6 +79,10 @@ struct DatabaseBrowser: View {
     private var tableList: some View {
         let shown = tableSearch.isEmpty ? tables : tables.filter { $0.id.localizedCaseInsensitiveContains(tableSearch) }
         return VStack(alignment: .leading, spacing: 8) {
+            if databases.count > 1 {
+                MenuPicker(options: databases, selection: Binding(get: { database }, set: { open($0) })) { $0 }
+                    .help("The database to look at").accessibilityLabel("Database")
+            }
             SearchInput("Tables", text: $tableSearch)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
@@ -81,11 +94,18 @@ struct DatabaseBrowser: View {
                         }
                         .help(t.rows.map { "\(t.id) · about \($0.formatted()) rows (the server's estimate)" } ?? t.id)
                     }
-                    if tables.isEmpty && !loading && problem == nil { Text("No tables in \(request.database).").foregroundStyle(.secondary).padding(Metrics.cardPadding) }
+                    if tables.isEmpty && !loading && problem == nil { Text("No tables in \(database).").foregroundStyle(.secondary).padding(Metrics.cardPadding) }
                 }
             }
             .contentPanel(cornerRadius: Metrics.radius)
         }
+    }
+
+    private func open(_ name: String) {
+        guard name != database else { return }
+        database = name; generation += 1 // whatever the last database was still loading is dropped
+        tables = []; tableSearch = ""; table = nil; result = nil; problem = nil; total = nil; took = nil; sort = nil; sql = ""; filter = ""; applied = ""; offset = 0
+        Task { await loadTables() }
     }
 
     private func pick(_ t: DBBrowser.Table) {
@@ -138,7 +158,7 @@ struct DatabaseBrowser: View {
                 }
                 .contentPanel(cornerRadius: Metrics.radius)
             } else if loading {
-                Loading(text: "Reading \(table?.name ?? request.database)…").frame(maxWidth: .infinity, maxHeight: .infinity)
+                Loading(text: "Reading \(table?.name ?? database)…").frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 Empty(title: mode == .rows ? (table == nil ? "Pick a table" : "No rows") : "Run a query", icon: "tablecells",
                       text: mode == .rows ? (table == nil ? "Its rows show here, 500 at a time." : applied.isEmpty ? "This table is empty." : "No rows match the filter.") : "Its result shows here.")
@@ -191,11 +211,13 @@ struct DatabaseBrowser: View {
 
     private func loadTables() async {
         loading = true; defer { loading = false }
-        let s = self.s, db = request.database
+        let s = self.s, db = database
         do {
-            tables = try await Task.detached { try DBBrowser.tables(s, db) }.value
+            let found = try await Task.detached { try DBBrowser.tables(s, db) }.value
+            guard db == database else { return } // another database was chosen meanwhile
+            tables = found
             if table == nil, let first = tables.first { pick(first) }
-        } catch { problem = error.localizedDescription }
+        } catch { if db == database { problem = error.localizedDescription } }
     }
 
     private func applyFilter() { applied = filter; offset = 0; total = nil; Task { await loadRows() } }
@@ -207,7 +229,7 @@ struct DatabaseBrowser: View {
         loading = true; problem = nil
         // Sorting is by the column's position in the last result, so two columns with one name stay apart.
         let column = sort.flatMap { s in result.flatMap { s.index < $0.columns.count ? $0.columns[s.index] : nil }.map { ($0, s.ascending) } }
-        let s = self.s, db = request.database, f = applied, offset = self.offset, start = Date(), wantTotal = total == nil
+        let s = self.s, db = database, f = applied, offset = self.offset, start = Date(), wantTotal = total == nil
         let outcome = await Task.detached { Result { try DBBrowser.rows(s, db, table: t, filter: f, sort: column, offset: offset) } }.value
         let count = wantTotal ? (try? await Task.detached { try DBBrowser.count(s, db, table: t, filter: f) }.value) : nil
         guard mine == generation else { return } // a newer table, page or sort is on its way
@@ -222,7 +244,7 @@ struct DatabaseBrowser: View {
         generation += 1
         let mine = generation
         loading = true; problem = nil; sort = nil
-        let s = self.s, db = request.database, q = sql, start = Date()
+        let s = self.s, db = database, q = sql, start = Date()
         let outcome = await Task.detached { Result { try DBBrowser.query(s, db, q) } }.value
         guard mine == generation else { return }
         loading = false

@@ -345,12 +345,9 @@ struct DatabaseCard: View {
                 if s.managed { ActionButton("Logs", symbol: "doc.text") { logs() } }
                 MoreMenu(help: "More actions") {
                     if ["postgresql", "mysql", "mariadb"].contains(s.engine) { Button("New Database…") { model.dbSetup = DBSetupRequest(server: s) } }
-                    if DBBrowser.supports(s), s.running, !dbs.isEmpty {
-                        Menu("Browse") {
-                            ForEach(dbs.filter { !DBBrowser.isSystem($0.name, engine: s.engine) }.map(\.name), id: \.self) { n in
-                                Button(n) { model.dbBrowse = DBBrowseRequest(server: s, database: n) }
-                            }
-                        }
+                    // One click; the database is chosen in the browser, where a server with dozens of them fits better than a submenu.
+                    if DBBrowser.supports(s), s.running, let first = dbs.first(where: { !DBBrowser.isSystem($0.name, engine: s.engine) }) {
+                        Button("Browse…") { model.dbBrowse = DBBrowseRequest(server: s, database: first.name) }
                     }
                     Button("Copy Connection URL") { Format.copy(connectionURL) }
                     Button("Copy Command-Line Client Command") { Format.copy(clientCommand) }
