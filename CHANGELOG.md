@@ -17,6 +17,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Help › Setup Guide opens the setup steps again. It starts from your current choices, ticks nothing for you, and changes only the steps you continue past.
 
 ### Fixed
+- Sheets and windows showed macOS's grey for a moment before taking Devtop's colours. They now open in them.
+- In lists with boxes to tick (setup, groups, secrets, moving a port), clicking anywhere on a row ticks it, not just the box.
 - A server that answers with several processes (`php artisan serve` with workers, a Node cluster) was listed once per process. It is now one server, with the memory and CPU of all of them, and Stop ends them together.
 - Opening a process from a server, project or agent left its filter (pid:812) in the search field on every screen afterwards. It now goes when you move to another screen, or click Processes again; a search you typed yourself stays.
 - The Jobs tab showed nothing of a Laravel app that sits in a folder beside its front end: no queue worker, scheduler, failed jobs or scheduled commands. It now has them for every Laravel app in the project, and the morning summary, the mail setup and Add Service find such apps too. An app whose jobs run as they're sent (QUEUE_CONNECTION=sync) is no longer told it lacks a worker.

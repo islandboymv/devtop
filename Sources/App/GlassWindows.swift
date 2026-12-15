@@ -30,6 +30,7 @@ import SwiftUI
         w.styleMask = mask
         w.titleVisibility = .hidden
         w.titlebarAppearsTransparent = true
+        w.backgroundColor = Theme.background
         w.isMovableByWindowBackground = true
         w.standardWindowButton(.miniaturizeButton)?.isHidden = true
         w.standardWindowButton(.zoomButton)?.isHidden = true

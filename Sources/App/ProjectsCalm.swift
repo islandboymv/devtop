@@ -239,7 +239,7 @@ struct PortMoveSheet: View {
                    subtitle: "Port \(String(move.part.port ?? 0)) is taken. These lines name it too, so the app and its links keep working.") {
             VStack(spacing: 0) {
                 ForEach(Array(move.changes.enumerated()), id: \.element.id) { i, c in
-                    HStack(alignment: .top, spacing: 10) {
+                    HoverRow(selected: !skipped.contains(c.id), last: i == move.changes.count - 1, action: { if skipped.remove(c.id) == nil { skipped.insert(c.id) } }) {
                         Toggle("", isOn: Binding(get: { !skipped.contains(c.id) }, set: { on in if on { skipped.remove(c.id) } else { skipped.insert(c.id) } }))
                             .toggleStyle(.checkbox).labelsHidden()
                         VStack(alignment: .leading, spacing: 3) {
@@ -250,8 +250,6 @@ struct PortMoveSheet: View {
                         .font(.system(.callout, design: .monospaced)).lineLimit(1).truncationMode(.middle)
                         Spacer(minLength: 0)
                     }
-                    .padding(10)
-                    if i < move.changes.count - 1 { RowDivider() }
                 }
             }
             .contentPanel(cornerRadius: 10)

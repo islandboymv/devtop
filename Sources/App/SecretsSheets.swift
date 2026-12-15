@@ -43,7 +43,7 @@ struct ShareSecretsSheet: View {
                         ScrollView {
                             LazyVStack(spacing: 0) {
                                 ForEach(Array(entries.enumerated()), id: \.element.id) { i, e in
-                                    HoverRow(last: i == entries.count - 1) {
+                                    HoverRow(selected: chosen.contains(e.id), last: i == entries.count - 1, action: { toggle(e.id) }) {
                                         Toggle("", isOn: Binding(get: { chosen.contains(e.id) }, set: { _ in toggle(e.id) })).toggleStyle(.checkbox).labelsHidden()
                                         Text(e.key).font(.callout.monospaced()).lineLimit(1)
                                         if !e.folder.isEmpty { Text(e.folder).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
@@ -237,7 +237,7 @@ struct ImportSecretsSheet: View {
             ScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(Array(plan.enumerated()), id: \.element.id) { i, c in
-                        HoverRow(last: i == plan.count - 1) {
+                        HoverRow(selected: chosen.contains(c.id), last: i == plan.count - 1, action: c.writable && !written ? { toggle(c.id) } : nil) {
                             Toggle("", isOn: Binding(get: { chosen.contains(c.id) }, set: { _ in toggle(c.id) })).toggleStyle(.checkbox).labelsHidden()
                                 .disabled(!c.writable || written)
                             Text(c.entry.key).font(.callout.monospaced()).lineLimit(1)

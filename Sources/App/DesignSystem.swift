@@ -271,8 +271,19 @@ extension View {
     /// The backdrop as the window's own background (macOS 15's window container background): it fills the whole
     /// window, title bar and toolbar area included, in a window and in full screen. macOS 14 draws it behind the content.
     @ViewBuilder func windowBackdrop() -> some View {
-        if #available(macOS 15, *) { containerBackground(for: .window) { BackdropFill() } } else { background { Backdrop() } }
+        Group { if #available(macOS 15, *) { containerBackground(for: .window) { BackdropFill() } } else { background { Backdrop() } } }
+            .background { WindowColour() }
     }
+}
+
+/// Gives the window the backdrop's colour as soon as its content is attached: macOS shows a new window in its own grey
+/// until the first frame of SwiftUI's background is ready.
+private struct WindowColour: NSViewRepresentable {
+    final class Probe: NSView {
+        override func viewWillMove(toWindow w: NSWindow?) { super.viewWillMove(toWindow: w); w?.backgroundColor = Theme.background }
+    }
+    func makeNSView(context: Context) -> Probe { Probe() }
+    func updateNSView(_ v: Probe, context: Context) {}
 }
 
 /// Sheets: macOS draws a grey material behind every sheet, which clashes with the app's backdrop and with the cards on
@@ -280,10 +291,13 @@ extension View {
 /// sheet looks like a piece of the main window.
 @MainActor enum SheetBackdrop {
     static func install() {
-        NotificationCenter.default.addObserver(forName: NSWindow.willBeginSheetNotification, object: nil, queue: .main) { n in
+        NotificationCenter.default.addObserver(forName: NSWindow.willBeginSheetNotification, object: nil, queue: nil) { n in
             MainActor.assumeIsolated {
                 guard let parent = n.object as? NSWindow else { return }
-                // The sheet is attached a moment after this is posted.
+                // `attachedSheet` isn't set yet, but the sheet is made and knows its parent: changed now, before it is
+                // drawn, it never shows macOS's grey.
+                for w in NSApp.windows where w.sheetParent === parent { apply(w) }
+                // Once more when it is attached, for material added late.
                 for delay in [0.0, 0.05] { DispatchQueue.main.asyncAfter(deadline: .now() + delay) { MainActor.assumeIsolated { if let s = parent.attachedSheet { apply(s) } } } }
             }
         }

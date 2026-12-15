@@ -246,7 +246,7 @@ struct WelcomeSheet: View {
                     } else {
                         ScrollView {
                             VStack(spacing: 0) {
-                                ForEach(Array(found.enumerated()), id: \.element.root) { i, s in row(s).arrives(i); if s.root != found.last?.root { RowDivider() } }
+                                ForEach(Array(found.enumerated()), id: \.element.root) { i, s in row(s, last: i == found.count - 1).arrives(i) }
                             }
                         }
                     }
@@ -268,25 +268,23 @@ struct WelcomeSheet: View {
         }
     }
 
-    private func row(_ s: Stack) -> some View {
-        Toggle(isOn: Binding(get: { picked.contains(s.root) }, set: { if $0 { picked.insert(s.root) } else { picked.remove(s.root) } })) {
-            HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(s.name).font(.body.weight(.medium))
-                    Text((s.root as NSString).abbreviatingWithTildeInPath).font(.caption).foregroundStyle(.tertiary).lineLimit(1).truncationMode(.middle)
-                }
-                Spacer(minLength: 8)
-                HStack(spacing: 4) {
-                    ForEach(Array(s.parts.prefix(3).enumerated()), id: \.offset) { _, p in
-                        if let port = p.port { PortTag(port: port, label: p.name) } else { Chip("", p.name, .neutral) }
-                    }
-                    if s.parts.count > 3 { Chip("", "+\(s.parts.count - 3)", .neutral, help: s.parts.dropFirst(3).map(\.name).joined(separator: ", ")) }
-                }
+    private func row(_ s: Stack, last: Bool) -> some View {
+        let on = picked.contains(s.root), flip = { if on { picked.remove(s.root) } else { picked.insert(s.root) } }
+        // The whole row ticks it, not just the box.
+        return HoverRow(selected: on, last: last, action: { flip() }) {
+            Toggle(s.name, isOn: Binding(get: { on }, set: { _ in flip() })).toggleStyle(.checkbox).labelsHidden()
+            VStack(alignment: .leading, spacing: 2) {
+                Text(s.name).font(.body.weight(.medium))
+                Text((s.root as NSString).abbreviatingWithTildeInPath).font(.caption).foregroundStyle(.tertiary).lineLimit(1).truncationMode(.middle)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            Spacer(minLength: 8)
+            HStack(spacing: 4) {
+                ForEach(Array(s.parts.prefix(3).enumerated()), id: \.offset) { _, p in
+                    if let port = p.port { PortTag(port: port, label: p.name) } else { Chip("", p.name, .neutral) }
+                }
+                if s.parts.count > 3 { Chip("", "+\(s.parts.count - 3)", .neutral, help: s.parts.dropFirst(3).map(\.name).joined(separator: ", ")) }
+            }
         }
-        .toggleStyle(.checkbox)
-        .padding(.horizontal, 12).padding(.vertical, 8)
     }
 
     // MARK: Step 3: features

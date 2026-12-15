@@ -97,14 +97,18 @@ struct GroupSheet: View {
             Text("Projects in a group start and stop together, from Projects or the menu bar.").foregroundStyle(.secondary)
             TextField("Name, such as Shop", text: $name).inputField()
             ScrollView {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(spacing: 0) {
                     ForEach(stacks.stacks) { s in
-                        Toggle(isOn: Binding(get: { roots.contains(s.root) }, set: { if $0 { roots.insert(s.root) } else { roots.remove(s.root) } })) {
-                            HStack { Text(s.name); Text(s.parts.map(\.name).joined(separator: ", ")).font(.caption).foregroundStyle(.secondary) }
-                        }.toggleStyle(.checkbox)
+                        let on = roots.contains(s.root), flip = { if on { roots.remove(s.root) } else { roots.insert(s.root) } }
+                        HoverRow(selected: on, last: s.root == stacks.stacks.last?.root, action: { flip() }) {
+                            Toggle(s.name, isOn: Binding(get: { on }, set: { _ in flip() })).toggleStyle(.checkbox).labelsHidden()
+                            Text(s.name)
+                            Text(s.parts.map(\.name).joined(separator: ", ")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            Spacer(minLength: 0)
+                        }
                     }
-                }.frame(maxWidth: .infinity, alignment: .leading)
-            }.frame(maxHeight: 260)
+                }
+            }.frame(maxHeight: 260).contentPanel(cornerRadius: 10)
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction).secondaryAction()
