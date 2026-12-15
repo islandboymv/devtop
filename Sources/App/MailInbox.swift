@@ -322,6 +322,7 @@ struct MailHTML: NSViewRepresentable {
         c.defaultWebpagePreferences.allowsContentJavaScript = false
         let v = WKWebView(frame: .zero, configuration: c)
         v.setValue(false, forKey: "drawsBackground")
+        v.navigationDelegate = context.coordinator
         return v
     }
     func updateNSView(_ v: WKWebView, context: Context) {
@@ -334,7 +335,17 @@ struct MailHTML: NSViewRepresentable {
         v.loadHTMLString(guardHead + html, baseURL: nil)
     }
     func makeCoordinator() -> Coord { Coord() }
-    final class Coord { var shown: String? }
+    /// The email itself is the only page this view shows: a clicked link opens in the browser, as in a mail app, and
+    /// anything else that would leave the email (a form, a meta refresh) is stopped.
+    final class Coord: NSObject, WKNavigationDelegate {
+        var shown: String?
+        func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
+            guard let url = action.request.url, url.absoluteString != "about:blank" else { return decisionHandler(.allow) }
+            if action.navigationType == .linkActivated, ["http", "https", "mailto"].contains(url.scheme?.lowercased() ?? "") { NSWorkspace.shared.open(url) }
+            // An in-page anchor (#section) stays put; it's not worth leaving the email for.
+            decisionHandler(.cancel)
+        }
+    }
 }
 
 /// Writes a project's mail settings so it sends here.
