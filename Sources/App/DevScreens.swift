@@ -999,7 +999,9 @@ struct ProjectPage: View {
     @State private var shareChoice: UInt16?
     @State private var snapshotting = false
     private var name: String { (root as NSString).lastPathComponent }
-    private var laravel: Bool { FileManager.default.fileExists(atPath: root + "/artisan") || (Demo.on && root == Demo.api) }
+    /// The project's Laravel apps, as folders in it ("" is the project itself), read when the page opens.
+    @State private var laravelApps: [String] = []
+    private var laravel: Bool { !laravelApps.isEmpty }
     /// PHP in the project or in one of its parts' folders.
     private var php: Bool {
         laravel || FileManager.default.fileExists(atPath: root + "/composer.json")
@@ -1077,7 +1079,7 @@ struct ProjectPage: View {
                     case .tests: TestsCard(root: root, model: model)
                     case .jobs:
                         VStack(alignment: .leading, spacing: Metrics.section) {
-                            if laravel { JobsCard(root: root, model: model, stacks: stacks) }
+                            ForEach(laravelApps, id: \.self) { JobsCard(root: root, folder: $0, model: model, stacks: stacks) }
                             TasksCard(root: root, model: model)
                         }
                     case .dumps: DumpsCard(root: root, model: model, stacks: stacks)
@@ -1101,7 +1103,10 @@ struct ProjectPage: View {
             tab = UserDefaults.standard.string(forKey: "demoProjectTab").flatMap(ProjectTab.init(rawValue:)) ?? (Demo.on ? .overview : ProjectTab.last[root] ?? .overview)
             databases = Demo.on ? Demo.projectDBs.filter { $0.project == (root as NSString).lastPathComponent } : await Task.detached { [root] in ProjectDB.read(root) }.value
         }
-        .task(id: "\(root)|\(current == .overview)") { if laravel { jobs = await JobsSummary.load(root, stack: stack, stacks: stacks, procs: procs) } }
+        .task(id: "\(root)|\(current == .overview)") {
+            let apps = Demo.on ? (root == Demo.api ? [""] : []) : await Task.detached { [root] in LaravelJobs.folders(root) }.value
+            if apps != laravelApps { laravelApps = apps }
+            if apps.isEmpty { jobs = nil } else { jobs = await JobsSummary.load(root, stack: stack, stacks: stacks, procs: procs) } }
         .sheet(isPresented: $previewing) { BranchPreviewSheet(model: model, stacks: stacks, root: root, stack: stack) }
         .sheet(isPresented: $addingService) { AddServiceSheet(model: model, root: root) }
         .sheet(item: $newDomain) { DomainEditor(route: $0, store: model.localDomains, stacks: stacks) }

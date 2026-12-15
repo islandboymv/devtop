@@ -15,7 +15,7 @@ struct AddServiceSheet: View {
     @State private var done: String?
     @State private var problem: String?
 
-    private var laravel: Bool { FileManager.default.fileExists(atPath: root + "/artisan") }
+    private var laravel: Bool { !LaravelJobs.folders(root).isEmpty }
     private var service: ProjectService { ProjectService.all.first { $0.id == chosen }! }
     private var bucket: String { ProjectService.bucket(for: root) }
 

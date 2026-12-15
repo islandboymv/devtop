@@ -403,8 +403,9 @@ struct ConnectMailSheet: View {
                 guard let r = root else { return }
                 let name = (r as NSString).lastPathComponent
                 if Demo.on { note = "Demo mode: nothing was written."; dismiss(); return }
-                if FileManager.default.fileExists(atPath: r + "/artisan") {
-                    do { try DBTools.applyEnv(root: r, lines: MailStore.envLines(laravel: true, folder: r)); note = "\(name) now sends its mail here." }
+                // The Laravel app itself, which may sit in a folder beside its front end.
+                if let app = LaravelJobs.folders(r).first.map({ LaravelJobs.path(r, $0) }) {
+                    do { try DBTools.applyEnv(root: r, lines: MailStore.envLines(laravel: true, folder: app), folder: app); note = "\(name) now sends its mail here." }
                     catch { note = "Couldn't write \(name)'s .env: \(error.localizedDescription)" }
                 } else { note = DevtopTools.sendAppMailToDevtop(root: r, folder: r, name: name).message }
                 dismiss()

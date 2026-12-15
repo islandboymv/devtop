@@ -396,10 +396,7 @@ extension DevtopTools {
 
     /// The project's Laravel apps, as folders relative to it ("" is the project itself).
     static func laravelFolders(_ root: String) -> [String] {
-        let fm = FileManager.default
-        var out = ProjectPart.read(root).map(\.folder).filter { fm.fileExists(atPath: ($0.isEmpty ? root : root + "/" + $0) + "/artisan") }
-        if out.isEmpty, fm.fileExists(atPath: root + "/artisan") { out = [""] }
-        return out
+        LaravelJobs.folders(root)
     }
 
     static func listJobs(_ a: [String: Any], _ env: Env) throws -> String {
@@ -411,8 +408,10 @@ extension DevtopTools {
         for dir in apps.isEmpty ? [] : try pickFolders(apps, root: root, a, env) {
             let path = dir.isEmpty ? root : root + "/" + dir
             out.append("── \(name(root, dir)) (Laravel)")
-            for (title, word, command) in [("Queue worker", "queue:", "php artisan queue:work --tries=3"), ("Scheduler", "schedule:work", "php artisan schedule:work")] {
-                if let p = st?.parts.first(where: { $0.command.contains(word) && ($0.folder == dir || dir.isEmpty) }) {
+            for (title, words, command) in [("Queue worker", LaravelJobs.workerWords, "php artisan queue:work --tries=3"), ("Scheduler", LaravelJobs.schedulerWords, "php artisan schedule:work")] {
+                if title == "Queue worker", LaravelJobs.runsAtOnce(path) {
+                    out.append("Queue worker: not needed, jobs run as they're sent (QUEUE_CONNECTION=sync)")
+                } else if let p = LaravelJobs.runner(words, folder: dir, in: st) {
                     let up = running.contains { $0.root == root && $0.part == p.name } || (p.port.map(open.contains) ?? false)
                     out.append("\(title): part \(p.name), \(up ? "running" : "not running (start it with start_project, part \(p.name))")")
                 } else {

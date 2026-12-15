@@ -294,7 +294,7 @@ final class StackRunnerExitTests: XCTestCase {
         XCTAssertTrue(until { self.records().contains { $0.pid == s.pid } }, "an exit record")
         let r = try XCTUnwrap(records().first { $0.pid == s.pid })
         XCTAssertEqual(r.code, 3); XCTAssertFalse(r.asked); XCTAssertEqual(r.start, s.start)
-        XCTAssertFalse(StackRunner.read(file).contains(s))
+        XCTAssertTrue(until { !StackRunner.read(self.file).contains(s) }, "gone from running.json, just after the record")
     }
 
     /// Stopping a part another process started: noted as asked before the signal, gone from running.json after.

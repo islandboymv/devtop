@@ -134,6 +134,30 @@ final class EnvDriftTests: XCTestCase {
 }
 
 final class LaravelJobsTests: XCTestCase {
+    /// A Laravel app beside its front end is found, and its own worker and scheduler are told from another app's.
+    func testFindsAppsBesideTheirFrontEnd() throws {
+        let root = NSTemporaryDirectory() + "devtop-jobs-\(UUID().uuidString)", fm = FileManager.default
+        defer { try? fm.removeItem(atPath: root) }
+        for d in ["bakery-backend", "bakery-frontend", "apps/orders", "vendor/kit"] { try fm.createDirectory(atPath: root + "/" + d, withIntermediateDirectories: true) }
+        for f in ["bakery-backend/artisan", "apps/orders/artisan", "vendor/kit/artisan", "bakery-frontend/package.json"] { try "".write(toFile: root + "/" + f, atomically: true, encoding: .utf8) }
+        XCTAssertEqual(LaravelJobs.folders(root), ["bakery-backend", "apps/orders"])
+        XCTAssertEqual(LaravelJobs.folders(root + "/bakery-backend"), [""])
+        XCTAssertEqual(LaravelJobs.folders(root + "/bakery-frontend"), [])
+
+        let st = Stack(root: root, parts: [StackPart(name: "api", folder: "bakery-backend", command: "php artisan serve"),
+                                           StackPart(name: "api-queue", folder: "bakery-backend", command: "php artisan queue:listen --tries=1"),
+                                           StackPart(name: "orders-clock", command: "cd apps/orders && php artisan schedule:work")])
+        XCTAssertEqual(LaravelJobs.runner(LaravelJobs.workerWords, folder: "bakery-backend", in: st)?.name, "api-queue")
+        XCTAssertNil(LaravelJobs.runner(LaravelJobs.schedulerWords, folder: "bakery-backend", in: st))
+        XCTAssertNil(LaravelJobs.runner(LaravelJobs.workerWords, folder: "apps/orders", in: st))
+        XCTAssertEqual(LaravelJobs.runner(LaravelJobs.schedulerWords, folder: "apps/orders", in: st)?.name, "orders-clock")
+
+        let env = root + "/bakery-backend/.env"
+        for (text, sync) in [("QUEUE_CONNECTION=sync\n", true), ("QUEUE_CONNECTION=\"sync\" # local\n", true), ("QUEUE_CONNECTION=redis\n", false), ("# QUEUE_CONNECTION=sync\n", false), ("QUEUE_CONNECTION=\n", false)] {
+            try text.write(toFile: env, atomically: true, encoding: .utf8)
+            XCTAssertEqual(LaravelJobs.runsAtOnce(root + "/bakery-backend"), sync, text)
+        }
+    }
     func testParsesArtisan() {
         let failed = """
 

@@ -27,19 +27,24 @@ enum ProjectTab: String, CaseIterable, Hashable {
 struct JobsSummary: Equatable {
     var failed: Int
     var worker: Bool
-    @MainActor private static var cache: [String: (at: Date, failed: Int)] = [:]
+    /// Every app here runs its jobs as they're sent, so no worker is missing.
+    var atOnce = false
+    @MainActor private static var cache: [String: (at: Date, failed: Int, atOnce: Bool)] = [:]
     /// Failed jobs come from `php artisan queue:failed`, so they're read at most once a minute per project.
     @MainActor static func load(_ root: String, stack: Stack?, stacks: StackStore, procs: [Proc]) async -> JobsSummary {
         let worker = stack?.parts.contains { p in
-            guard p.command.contains("queue:") else { return false }
+            guard LaravelJobs.workerWords.contains(where: { p.command.contains($0) }) else { return false }
             if case .stopped = stacks.state(p, root, procs: procs) { return false }
             return true
         } ?? false
         if Demo.on { return JobsSummary(failed: 2, worker: worker) }
-        if let c = cache[root], Date().timeIntervalSince(c.at) < 60 { return JobsSummary(failed: c.failed, worker: worker) }
-        let failed = await Task.detached { LaravelJobs.failed(root).count }.value
-        cache[root] = (Date(), failed)
-        return JobsSummary(failed: failed, worker: worker)
+        if let c = cache[root], Date().timeIntervalSince(c.at) < 60 { return JobsSummary(failed: c.failed, worker: worker, atOnce: c.atOnce) }
+        let (failed, atOnce) = await Task.detached {
+            let apps = LaravelJobs.folders(root).map { LaravelJobs.path(root, $0) }
+            return (apps.reduce(0) { $0 + LaravelJobs.failed($1).count }, !apps.isEmpty && apps.allSatisfy(LaravelJobs.runsAtOnce))
+        }.value
+        cache[root] = (Date(), failed, atOnce)
+        return JobsSummary(failed: failed, worker: worker, atOnce: atOnce)
     }
     /// After a retry or clear on the Jobs tab, so Overview reads them again.
     @MainActor static func forget(_ root: String) { cache[root] = nil }
@@ -202,7 +207,7 @@ struct ProjectGlance: View {
         if taskFailed { return "A task failed" }
         guard let jobs else { return list.isEmpty ? "No scheduled tasks" : list.count == 1 ? "1 scheduled task" : "\(list.count) scheduled tasks" }
         if jobs.failed > 0 { return jobs.failed == 1 ? "1 failed" : "\(jobs.failed) failed" }
-        return jobs.worker ? "Worker running" : "No worker running"
+        return jobs.worker ? "Worker running" : jobs.atOnce ? "None failed" : "No worker running"
     }
     private var snapshotText: String {
         guard databases.contains(where: { $0.database != nil }) else { return "No database" }

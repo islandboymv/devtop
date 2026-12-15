@@ -72,7 +72,7 @@ enum Morning {
         let behind = roots.sorted().compactMap { r in model.git.info[r].map { (root: r, branch: $0.branch, count: $0.behind) } }
         // Failed jobs need artisan, so only running Laravel projects are asked.
         var failed: [(root: String, count: Int)] = []
-        for r in Set(procs.compactMap(\.projectRoot)).sorted() where FileManager.default.fileExists(atPath: r + "/artisan") {
+        for r in Set(procs.compactMap(\.projectRoot)).sorted() where await Task.detached(operation: { !LaravelJobs.folders(r).isEmpty }).value {
             let s = await JobsSummary.load(r, stack: model.stacks.stacks.first { $0.root == r }, stacks: model.stacks, procs: procs)
             failed.append((r, s.failed))
         }

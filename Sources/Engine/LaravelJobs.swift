@@ -12,6 +12,28 @@ public enum LaravelJobs {
         public var id: String { cron + command }
     }
 
+    /// The project's Laravel apps, as folders relative to it: "" when the project is one itself, "shop-backend" when the
+    /// app sits beside its front end.
+    public static func folders(_ root: String) -> [String] {
+        let fm = FileManager.default
+        return ([""] + StackSuggest.subfolders(root)).filter { fm.fileExists(atPath: path(root, $0) + "/artisan") }
+    }
+    public static func path(_ root: String, _ folder: String) -> String { folder.isEmpty ? root : root + "/" + folder }
+
+    /// The app runs its jobs as they're sent (QUEUE_CONNECTION=sync), so a queue worker would have nothing to do.
+    public static func runsAtOnce(_ dir: String) -> Bool {
+        let text = (try? String(contentsOfFile: dir + "/.env", encoding: .utf8)) ?? ""
+        return text.split(whereSeparator: \.isNewline).last { $0.hasPrefix("QUEUE_CONNECTION=") }
+            .map { $0.dropFirst("QUEUE_CONNECTION=".count).split(separator: "#").first?.trimmingCharacters(in: CharacterSet(charactersIn: " \"'\t")) == "sync" } ?? false
+    }
+    /// The saved part that runs an app's queue worker or scheduler.
+    public static func runner(_ words: [String], folder: String, in stack: Stack?) -> StackPart? {
+        stack?.parts.first { p in p.folder == folder && words.contains { p.command.contains($0) } }
+            // Saved at the project's root with a cd into the app, or the other way round.
+            ?? stack?.parts.first { p in words.contains { p.command.contains($0) } && (folder.isEmpty || p.folder.isEmpty && p.command.contains(folder)) }
+    }
+    public static let workerWords = ["queue:work", "queue:listen", "artisan horizon"], schedulerWords = ["schedule:work"]
+
     /// `php artisan queue:failed`, in Laravel's current dotted layout or the older table.
     public static func parseFailed(_ out: String) -> [Failed] {
         var list: [Failed] = []
