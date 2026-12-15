@@ -22,6 +22,11 @@ struct CIView: View {
         .task(id: "\(s.id)|\(CIStore.branch(s) ?? "")|\(s.ahead)") {
             while !Task.isCancelled {
                 await store.load(s)
+                if let want = model.runRequest, let r = store.reports[s.id], let c = r.runs.first(where: { $0.id == want }) {
+                    model.runRequest = nil
+                    if c.branch != r.branch { everywhere = true }
+                    open = nil; show(c, r)
+                }
                 if let o = open, let run = store.report(s)?.runs.first(where: { $0.id == o }) { await store.loadJobs(s, run) }
                 // Often while something runs, now and then otherwise, and not at all while Devtop is in the background.
                 let busy = store.reports[s.id]?.runs.contains { $0.state.active } == true

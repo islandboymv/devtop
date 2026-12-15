@@ -252,6 +252,9 @@ struct Digest {
     @Published var repoRequest: String?
     /// Open the Git tab on CI/CD, from a notification.
     @Published var buildsRequest = false
+    /// The run to open there.
+    var runRequest: Int?
+    func showBuilds(_ project: String, repo: String, run: Int? = nil) { repoRequest = repo; runRequest = run; buildsRequest = true; openProject(project, tab: .git) }
     @Published var diagnosing = false
     @Published var diagnoseSheet = false
     /// Text the command palette types in when it opens (demo tour only).

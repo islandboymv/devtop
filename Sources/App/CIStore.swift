@@ -159,12 +159,15 @@ enum CILook {
         }
         let b = CIStore.branch(s) ?? s.branch ?? "main", shop = s.repo.root == Demo.shop
         var r = CIReport(branch: b)
-        r.runs = [run(48, "Tests", "Show the delivery time at checkout", shop ? .failed : .passed, 5200, 134, branch: b), run(47, "Build", "Show the delivery time at checkout", .passed, 5200, 71, branch: b),
+        if shop { r.runs = [CIRun(id: 49, workflow: "Preview", title: "Show the delivery time at checkout", branch: b, sha: "49f2a9c1", event: "push", actor: "robin", state: .running, number: 49, started: Date().addingTimeInterval(-62), url: URL(string: "https://example.com"))]
+            + [1, 2, 3].map { run(30 + $0, "Preview", "Release 2.\($0)", .passed, 200000 + Double($0) * 9000, 95 + Double($0), branch: "main") } }
+        r.runs += [run(48, "Tests", "Show the delivery time at checkout", shop ? .failed : .passed, 5200, 134, branch: b), run(47, "Build", "Show the delivery time at checkout", .passed, 5200, 71, branch: b),
                   run(46, "Deploy", "Release 2.3", .passed, 86000, 212, branch: "main"), run(45, "Tests", "Release 2.3", .passed, 86100, 141, branch: "main"), run(44, "Dependabot", "Update vite", .passed, 90000, 40, branch: "main", auto: true)]
         if shop { r.checks = [CICheck(name: "Vercel", state: .passed, detail: "Deployment has completed", url: URL(string: "https://example.com"))]; r.pull = CIPull(number: 128, title: "Delivery times", draft: false, url: URL(string: "https://example.com")) }
         return r
     }
     static func jobs(_ r: CIRun) -> [CIJob] {
+        r.state == .running ? [CIJob(id: r.id * 10, name: "preview", state: .running, steps: [.init(name: "Check out the code", state: .passed, took: 2), .init(name: "Install packages", state: .passed, took: 38), .init(name: "Build the site", state: .running), .init(name: "Publish the preview", state: .queued)], url: URL(string: "https://example.com"))] :
         [CIJob(id: r.id * 10, name: "Unit tests", state: r.state, steps: [.init(name: "Check out the code", state: .passed, took: 2), .init(name: "Install packages", state: .passed, took: 38), .init(name: "Run npm test", state: r.state, took: 64), .init(name: "Upload the report", state: r.state == .failed ? .skipped : .passed, took: 1)], took: 105, url: URL(string: "https://example.com")),
          CIJob(id: r.id * 10 + 1, name: "Lint", state: .passed, steps: [.init(name: "Run npm run lint", state: .passed, took: 19)], took: 29, url: URL(string: "https://example.com"))]
     }

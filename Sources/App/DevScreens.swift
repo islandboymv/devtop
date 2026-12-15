@@ -1084,6 +1084,7 @@ struct ProjectPage: View {
                     switch current {
                     case .overview:
                         VStack(alignment: .leading, spacing: Metrics.section) {
+                            if Module.git.isOn { ProjectCICard(root: root, model: model) }
                             ProjectCard(root: root, usage: usage, model: model, git: git, stacks: stacks, stack: stack, suggested: suggested, procs: procs,
                                         servers: servers, agents: agents, insights: insights, cores: cores, ram: ram, onPage: true, edit: edit)
                             BranchPreviewsRow(model: model, stacks: stacks, root: root)

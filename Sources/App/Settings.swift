@@ -56,6 +56,7 @@ struct SettingsView: View {
         @AppStorage("snapshotOnBranchSwitch") private var snapshotOnBranchSwitch = true
         @AppStorage("notifyMail") private var notifyMail = true
         @AppStorage("notifyBuilds") private var notifyBuilds = true
+        @AppStorage("ciOnPages") private var ciOnPages = true
         @AppStorage("cleanupReminder") private var cleanupReminder = true
         @AppStorage("notifyHealth") private var notifyHealth = true
         @AppStorage("hotKey") private var hotKey = true
@@ -78,6 +79,7 @@ struct SettingsView: View {
                     .onChange(of: appearance) { Appearance.apply() }
                     Toggle("Compact layout", isOn: $compact).help("Tighter cards and table rows, for more on screen. Also View › Compact (⌥⌘0).")
                     LabeledContent("Refresh every") { MenuPicker(options: [1.0, 2.0, 5.0], selection: $interval) { $0 == 1 ? "1 second" : "\(Int($0)) seconds" } }
+                    if Module.git.isOn { Toggle("Show CI/CD on a project's Overview", isOn: $ciOnPages).help("Asks GitHub about its runs while the page is open") }
                     Toggle("Show in menu bar", isOn: $menuBar)
                     Toggle("Open commands from anywhere with ⌃⌥Space", isOn: $hotKey)
                     Toggle("Open at login", isOn: Binding(get: { login }, set: { on in

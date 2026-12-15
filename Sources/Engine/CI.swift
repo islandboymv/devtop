@@ -51,6 +51,19 @@ public struct CIJob: Sendable, Equatable, Identifiable {
     public let id: Int, name: String, state: CIState, steps: [Step], took: TimeInterval?, url: URL?
     public init(id: Int, name: String, state: CIState, steps: [Step] = [], took: TimeInterval? = nil, url: URL? = nil) { self.id = id; self.name = name; self.state = state; self.steps = steps; self.took = took; self.url = url }
 }
+extension [CIJob] {
+    /// What a run is doing: "Unit tests › Run npm test", and how many of its known steps are done.
+    public var now: (text: String, done: Int, of: Int)? {
+        guard let j = first(where: { $0.state == .running }) else { return nil }
+        let step = j.steps.first { $0.state == .running } ?? j.steps.first { $0.state == .queued }
+        return (step.map { count > 1 ? "\(j.name) › \($0.name)" : $0.name } ?? j.name, j.steps.filter { ![.running, .queued].contains($0.state) }.count, j.steps.count)
+    }
+    /// Where it went wrong: "deploy › Run the deploy script".
+    public var stopped: String? {
+        guard let j = first(where: { $0.state == .failed }) else { return nil }
+        return j.steps.first { $0.state == .failed }.map { count > 1 ? "\(j.name) › \($0.name)" : $0.name } ?? j.name
+    }
+}
 public struct CIPull: Sendable, Equatable { public let number: Int, title: String, draft: Bool, url: URL?
     public init(number: Int, title: String, draft: Bool, url: URL?) { self.number = number; self.title = title; self.draft = draft; self.url = url } }
 
@@ -75,6 +88,21 @@ public struct CIReport: Sendable, Equatable {
         let all = current.map(\.state) + checks.map(\.state)
         for s in [CIState.failed, .running, .queued, .waiting, .passed, .cancelled] where all.contains(s) { return s == .queued ? .running : s }
         return nil
+    }
+    /// What a project's page shows: everything running now, then each workflow's newest run, on your branch when it has
+    /// one there. Failed ones come before the rest.
+    public var latest: [CIRun] {
+        let own = runs.filter { !$0.automatic }, active = own.filter { $0.state.active || $0.state == .waiting && $0.branch == branch }
+        var seen = Set(active.map(\.workflow))
+        let here = current.filter { seen.insert($0.workflow).inserted }
+        // Workflows for other branches or for releases show where they last ran.
+        let elsewhere = own.filter { seen.insert($0.workflow).inserted }
+        return active + here.filter { $0.state == .failed } + here.filter { $0.state != .failed } + elsewhere
+    }
+    /// How long a workflow usually takes: the middle of its last passes. Nil until it has passed twice.
+    public func usual(_ workflow: String) -> TimeInterval? {
+        let t = runs.filter { $0.workflow == workflow && $0.state == .passed }.prefix(9).map(\.took).sorted()
+        return t.count < 2 ? nil : t[t.count / 2]
     }
     public var failing: [String] { current.filter { $0.state == .failed }.map(\.workflow) + checks.filter { $0.state == .failed }.map(\.name) }
 }

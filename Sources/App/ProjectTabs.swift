@@ -176,6 +176,7 @@ struct ProjectGlance: View {
                 RowDivider()
                 GlanceRow(symbol: "arrow.triangle.branch", title: "Git", value: git?.summary ?? "Not a repository",
                           tone: git.map { $0.dirty ? .warning : .neutral }, action: tabs.contains(.git) ? { open(.git) } : nil)
+                if tabs.contains(.git) { CIGlance(root: root, model: model) }
                 RowDivider()
                 GlanceRow(symbol: "list.bullet", title: "Processes", value: "\(processes)",
                           action: { model.show(.processes, query: "project:\(name.replacingOccurrences(of: " ", with: ""))") })

@@ -73,7 +73,7 @@ Devtop makes network requests only:
 - to the local Docker socket,
 - while a tunnel (ngrok or cloudflared) is running, to that tunnel's own API on `127.0.0.1`, to read its public address. Nothing leaves your Mac,
 - to a repository's own remotes, when you press Fetch, Pull, Push or Publish,
-- to GitHub, through its `gh` command, while a project's CI/CD page is open, when you press Check CI/CD, and after a push made in Devtop until its runs have finished (at most an hour),
+- to GitHub, through its `gh` command, while a project's Overview or CI/CD page is open (Settings turns it off for Overview), when you press Check CI/CD, and after a push made in Devtop until its runs have finished (at most an hour),
 - for reverse DNS on the Network screen, to show host names,
 - while SSH is open, to each server in your SSH config on its SSH port, to see whether it answers (no login),
 - when you click **Share** on a part: Devtop runs Cloudflare's `cloudflared` quick tunnel, which connects to Cloudflare and gives that one server a temporary public address until you stop it or quit Devtop. Anyone with the address can reach the server meanwhile. Nothing is shared until you click,

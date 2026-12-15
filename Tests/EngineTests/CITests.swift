@@ -80,6 +80,15 @@ final class CITests: XCTestCase {
         CI.tool = .some(nil)
         XCTAssertThrowsError(try CI.read(repo, branch: nil)) { XCTAssertEqual(($0 as? CIProblem)?.kind, .noTool) }
     }
+    func testWhatAProjectsPageShows() {
+        func r(_ id: Int, _ w: String, _ st: CIState, _ b: String = "main", took: Double = 60, auto: Bool = false) -> CIRun { let d = Date(timeIntervalSince1970: 1000 - Double(id)); return CIRun(id: id, workflow: w, branch: b, state: st, started: d, updated: d.addingTimeInterval(took), automatic: auto) }
+        let rep = CIReport(branch: "main", runs: [r(1, "Dependabot", .running, auto: true), r(2, "Tests", .failed, "next"), r(3, "Build", .passed, took: 50), r(4, "Deploy", .running, "next"), r(5, "Tests", .failed), r(6, "Deploy", .passed, took: 100), r(7, "Release", .passed, "v1"), r(8, "Build", .passed, took: 70)])
+        XCTAssertEqual(rep.latest.map(\.id), [4, 5, 3, 7], "running anywhere, then failed here, the rest here, and what only runs elsewhere")
+        XCTAssertEqual(rep.usual("Build"), 70); XCTAssertNil(rep.usual("Deploy"), "once isn't usual")
+        let jobs = [CIJob(id: 1, name: "lint", state: .passed), CIJob(id: 2, name: "test", state: .running, steps: [.init(name: "Set up", state: .passed), .init(name: "Run tests", state: .running), .init(name: "Upload", state: .queued)])]
+        XCTAssertEqual(jobs.now?.text, "test › Run tests"); XCTAssertEqual(jobs.now?.done, 1); XCTAssertEqual(jobs.now?.of, 3); XCTAssertNil(jobs.stopped)
+        XCTAssertEqual([CIJob(id: 3, name: "deploy", state: .failed, steps: [.init(name: "Copy", state: .failed)])].stopped, "Copy")
+    }
     func testActionsGoToOneRun() throws {
         for (a, p) in [(CI.Action.rerun, "rerun"), (.rerunFailed, "rerun-failed-jobs"), (.cancel, "cancel")] { answer("actions/runs/7/\(p)", ""); try CI.act(repo, run: 7, a); XCTAssertTrue(asked.contains("-X POST repos/robin/orchard/actions/runs/7/\(p)")) }
     }

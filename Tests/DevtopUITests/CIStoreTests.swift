@@ -39,6 +39,13 @@ import XCTest
         store.watch(state, dir); await until { !store.isWatching(state.id) }
         XCTAssertNil(store.ended[state.id])
     }
+    /// A look costs up to seven questions; an hour of them has to stay well under GitHub's 5,000.
+    func testFollowingAProjectStaysUnderGitHubsLimit() {
+        for repos in [1, 3, 11, 40] { for busy in 0...min(repos, 11) {
+            let hour = 3600 * 7 * (Double(busy) / ProjectCICard.wait(busy: true, repos: max(1, busy)) + Double(repos - busy) / ProjectCICard.wait(busy: false, repos: repos))
+            XCTAssertLessThan(hour, 4000, "\(busy) of \(repos) building")
+        } }
+    }
     func testWhatIsKnownIsAboutTheBranchYouAreOn() async {
         let store = CIStore(); var s = state; runs([("Tests", "completed", "failure", "new1")])
         await store.load(s, brief: true); XCTAssertEqual(store.state(s), .failed)
