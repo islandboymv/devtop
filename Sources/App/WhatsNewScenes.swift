@@ -36,7 +36,7 @@ private extension View {
 }
 
 enum WhatsNewScene: String, CaseIterable {
-    case mcp, agents, crash, https, tests, database, mail, flow, widgets
+    case mcp, agents, crash, git, https, tests, database, mail, flow, widgets
     case run // only in the setup guide
     /// How long it plays before it rests on its last frame.
     static let length = 4.6
@@ -133,6 +133,7 @@ struct WhatsNewStage: View {
         case .mcp: mcp
         case .agents: agents
         case .crash: crash
+        case .git: git
         case .https: https
         case .tests: tests
         case .database: database
@@ -219,6 +220,55 @@ struct WhatsNewStage: View {
                     .enter(clock.ease(0.25 + Double(i) * 0.1))
                 }
             }
+        }
+    }
+
+    // MARK: A commit, a push, and its checks
+
+    private var git: some View {
+        let files = [("Cart.tsx", 24, 6), ("prices.ts", 8, 2), ("Cart.test.tsx", 31, 0)], pressed = clock.on(1.9), pushed = clock.on(2.5)
+        let checks: [(String, Double)] = [("Tests", 3.4), ("Build", 3.7), ("Deploy", 4.0)]
+        let tint = Color(nsColor: highlight.tint)
+        return HStack(spacing: 16) {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 7) {
+                    Image(systemName: "arrow.triangle.branch").foregroundStyle(tint)
+                    Text("feature/cart").font(.callout.weight(.semibold))
+                }.padding(.horizontal, 12).frame(height: 36)
+                RowDivider()
+                ForEach(files.indices, id: \.self) { i in
+                    let on = clock.on(0.6 + Double(i) * 0.28)
+                    HStack(spacing: 8) {
+                        Image(systemName: on ? "checkmark.square.fill" : "square").foregroundStyle(on ? Color.accentColor : .secondary)
+                        Text(files[i].0).font(.system(size: 11, design: .monospaced)).lineLimit(1)
+                        Spacer(minLength: 4)
+                        Text("+\(files[i].1)").foregroundStyle(Color(nsColor: Tone.good.color)).font(.caption2.monospacedDigit())
+                        Text("−\(files[i].2)").foregroundStyle(Color(nsColor: Tone.critical.color)).font(.caption2.monospacedDigit())
+                    }.padding(.horizontal, 12).frame(height: 28).opacity(pushed ? 0.4 : 1)
+                }
+                RowDivider()
+                Label(pushed ? "Pushed" : pressed ? "Pushing…" : "Commit and Push", systemImage: pushed ? "checkmark" : "arrow.up").font(.callout.weight(.semibold)).foregroundStyle(.white)
+                    .frame(maxWidth: .infinity).frame(height: 30)
+                    .background(pushed ? Color(nsColor: Tone.good.color) : Color.accentColor, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .scaleEffect(1 - 0.07 * max(0, 1 - abs(clock.t - 1.9) / 0.14)).padding(10)
+            }
+            .frame(width: 226).prop().enter(clock.ease(0))
+            Image(systemName: "arrow.right").font(.title3.weight(.bold)).foregroundStyle(tint).enter(clock.ease(2.3), x: -18)
+            VStack(alignment: .leading, spacing: 0) {
+                Text("CI/CD").font(.callout.weight(.semibold)).padding(.horizontal, 12).frame(height: 36)
+                ForEach(checks.indices, id: \.self) { i in
+                    let done = clock.on(checks[i].1)
+                    RowDivider()
+                    HStack(spacing: 8) {
+                        Image(systemName: done ? "checkmark.circle.fill" : "circle.dotted").foregroundStyle(Color(nsColor: (done ? Tone.good : .info).color))
+                            .rotationEffect(.degrees(done ? 0 : clock.t * 200)).scaleEffect(done ? 1 + 0.35 * (1 - clock.ease(checks[i].1, 0.4)) : 1)
+                        Text(checks[i].0).font(.callout)
+                        Spacer(minLength: 4)
+                        Text(done ? "Passed" : "Running").font(.caption).foregroundStyle(done ? Color(nsColor: Tone.good.color) : .secondary)
+                    }.padding(.horizontal, 12).frame(height: 34)
+                }
+            }
+            .frame(width: 160).prop().enter(clock.ease(2.6), x: 24)
         }
     }
 

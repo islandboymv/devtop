@@ -14,7 +14,7 @@ final class WhatsNewTests: XCTestCase {
         let v = bundleVersion
         XCTAssertFalse(v.isEmpty, "VERSION is missing or empty")
         let entry = try XCTUnwrap(WhatsNew.entry(v), "VERSION is \(v), but WhatsNew.entries in Sources/App/WhatsNew.swift has no entry for it. Add its highlights before releasing.")
-        XCTAssertTrue((1...9).contains(entry.highlights.count), "\(v) should have one to nine highlights")
+        XCTAssertTrue((1...10).contains(entry.highlights.count), "\(v) should have one to ten highlights")
     }
 
     func testEntriesAreWellFormed() {

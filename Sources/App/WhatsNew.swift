@@ -50,6 +50,9 @@ enum WhatsNew {
                               screen: .agents, scene: .agents),
             WhatsNewHighlight(symbol: "bell.badge.fill", tint: Tone.warning.color, title: "Agents hear when something breaks",
                               text: "When a part crashes or prints a new error, a waiting agent is told what happened and the likely cause. Fix with Agent hands a crash over with its log.", scene: .crash),
+            WhatsNewHighlight(symbol: "arrow.triangle.branch", tint: Theme.memory, title: "Git and CI/CD for every project",
+                              text: "Commit, pull, push and switch branches from a project's Git tab, also in monorepos and folders of several repositories. After a push, see how its GitHub Actions runs end, with the log of what failed.",
+                              screen: .git, scene: .git),
             WhatsNewHighlight(symbol: "lock.fill", tint: Theme.cpu, title: "Local addresses with HTTPS",
                               text: "Open any project at a name such as https://bakery.test, with certificates your browser trusts, served by Devtop beside Herd, Valet and Caddy.",
                               screen: .domains, scene: .https),
@@ -294,7 +297,7 @@ struct WhatsNewSheet: View {
                 Text(h.title).font(.callout.weight(on ? .semibold : .regular)).foregroundStyle(on ? .primary : .secondary)
                     .lineLimit(2).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.horizontal, 8).frame(height: 50)
+            .padding(.horizontal, 8).frame(height: 46)
             .background { if on { RoundedRectangle(cornerRadius: 10, style: .continuous).fill(tint.opacity(0.14)) } }
             .overlay(alignment: .bottomLeading) { // how far its scene is, while they play by themselves
                 if on, auto, !reduceMotion { Capsule().fill(tint).frame(height: 2).scaleEffect(x: progress, anchor: .leading).padding(.horizontal, 10) }
