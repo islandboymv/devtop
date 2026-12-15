@@ -282,6 +282,12 @@ import SwiftUI
             check(n == n.sorted { $0.localizedStandardCompare($1) == .orderedAscending }, "processes: sorts by name")
         }
         model.inspect(proc(web.processIdentifier)!.key)
+        model.section = .tree
+        let filtered = model.query; model.section = .overview
+        check(filtered.hasPrefix("pid:") && model.query.isEmpty, "inspector: its filter goes when leaving the screen", model.query)
+        model.query = "typed"; model.section = .processes
+        check(model.query == "typed", "search: one typed by hand stays"); model.query = ""
+        model.inspect(proc(web.processIdentifier)!.key)
         check(await until { self.model.details.proc?.pid == web.processIdentifier && self.model.details.detail != nil }, "inspector: shows the process")
         check(model.details.proc?.command.contains("http.server") == true, "inspector: full command")
         check(model.details.detail?.sockets.contains { $0.contains("8192") } == true, "inspector: sockets")

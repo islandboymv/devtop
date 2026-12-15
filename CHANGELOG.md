@@ -14,6 +14,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - A project's "At a glance" says which coding agent worked on it last and when, instead of "None", and names the agent that is working now.
 
 ### Fixed
+- Opening a process from a server, project or agent left its filter (pid:812) in the search field on every screen afterwards. It now goes when you move to another screen, or click Processes again; a search you typed yourself stays.
 - The Jobs tab showed nothing of a Laravel app that sits in a folder beside its front end: no queue worker, scheduler, failed jobs or scheduled commands. It now has them for every Laravel app in the project, and the morning summary, the mail setup and Add Service find such apps too. An app whose jobs run as they're sent (QUEUE_CONNECTION=sync) is no longer told it lacks a worker.
 - Browse in a database server's menu (Services) was a submenu of every database, which was easy to lose before picking one. It now opens the browser straight away, and the database is chosen there.
 - The domains of a project you stopped were marked "Not running" in orange, as if something was wrong, and requests from tabs left open counted as failed. They now say "Stopped" in grey, and only a crash or a part that runs without answering stands out.

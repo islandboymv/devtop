@@ -164,10 +164,16 @@ struct Digest {
 @MainActor final class Model: ObservableObject {
     @Published var section: Section = Section.saved(UserDefaults.standard.string(forKey: "section")) ?? .overview { didSet {
         if let m = section.mergedInto { section = m; return } // an old screen name opens the screen it is part of now
+        // A filter a link put in the search field goes when you move on; one you typed, or changed, stays.
+        // Between the list and the tree of Processes it stays: same screen, seen another way.
+        let sameScreen = section != oldValue && section.isTable && oldValue.isTable
+        if let q = linkQuery, !sameScreen { linkQuery = nil; if query == q { query = "" } }
         if [.overview, .agents].contains(section) { tick(full: true) }
         if section == .ports, Module.docker.isOn { docker.refresh(every: 0, force: true) }
     } }
     @Published var query = ""
+    /// The search a link filled in ("pid:812" from a server's row), until you leave the screen it opened.
+    private var linkQuery: String?
     @Published var paused = false
     /// Whether the Processes inspector opens for a selected process; remembered between launches.
     @Published var inspector = UserDefaults.standard.object(forKey: "inspector") as? Bool ?? true {
@@ -528,7 +534,10 @@ struct Digest {
         }
     }
 
-    func show(_ s: Section, query q: String = "") { query = q; section = s }
+    func show(_ s: Section, query q: String = "") {
+        section = s // first: changing the screen clears the last link's filter
+        query = q; linkQuery = q.isEmpty ? nil : q
+    }
     /// Servers on its Map tab: the full request map.
     func showMap() { UserDefaults.standard.set("Map", forKey: "serversTab"); show(.ports) }
 
