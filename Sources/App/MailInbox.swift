@@ -277,11 +277,20 @@ struct MailScreen: View {
                 Group {
                     switch m.html != nil || showing != .html ? showing : .text {
                     case .html:
-                        MailHTML(html: MailHTML.resolvingInline(m.html ?? "", m.inline), dark: dark)
-                            .background(dark ? Color(white: 0.12) : Color.white).clipShape(RoundedRectangle(cornerRadius: phone ? 22 : 6))
-                            .overlay(RoundedRectangle(cornerRadius: phone ? 22 : 6).strokeBorder(Color(nsColor: Theme.controlBorder), lineWidth: phone ? 6 : 0))
-                            .frame(maxWidth: phone ? 390 : .infinity)
-                            .frame(maxWidth: .infinity)
+                        let page = MailHTML(html: MailHTML.resolvingInline(m.html ?? "", m.inline), dark: dark, phone: phone)
+                            .background(dark ? Color(white: 0.12) : Color.white)
+                        if phone {
+                            // A phone's screen (390 points wide, at most an iPhone's height) in a plain bezel, centred.
+                            page.clipShape(RoundedRectangle(cornerRadius: 34, style: .continuous))
+                                .padding(9)
+                                .background(Color.black, in: RoundedRectangle(cornerRadius: 43, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 43, style: .continuous).strokeBorder(Color(nsColor: Theme.controlBorder), lineWidth: 1))
+                                .frame(width: 390 + 18).frame(maxHeight: 844 + 18)
+                                .padding(.vertical, 8)
+                                .frame(maxWidth: .infinity)
+                        } else {
+                            page.clipShape(RoundedRectangle(cornerRadius: 6)).frame(maxWidth: .infinity)
+                        }
                     case .text: monospace(m.text ?? "This email has no plain-text part.", mono: false)
                     case .headers: MailHeaders(mail: m)
                     case .source: CodeBlock(styled: MailSource.styled(m.raw), scrolls: true)
@@ -317,6 +326,8 @@ struct MailHTML: NSViewRepresentable {
     }
     let html: String
     var dark = false
+    /// Shown as a phone's mail app does: at the phone's width, with an email wider than the screen shrunk to fit.
+    var phone = false
     func makeNSView(context: Context) -> WKWebView {
         let c = WKWebViewConfiguration()
         c.defaultWebpagePreferences.allowsContentJavaScript = false
@@ -327,11 +338,15 @@ struct MailHTML: NSViewRepresentable {
     }
     func updateNSView(_ v: WKWebView, context: Context) {
         v.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-        guard context.coordinator.shown != html + "\(dark)" else { return }
-        context.coordinator.shown = html + "\(dark)"
+        guard context.coordinator.shown != html + "\(dark)\(phone)" else { return }
+        context.coordinator.shown = html + "\(dark)\(phone)"
+        context.coordinator.phone = phone
+        v.pageZoom = 1
         // Mail apps in dark mode invert light designs that don't bring their own dark colours; this is a close match.
         let darkCSS = dark ? "<meta name=\"color-scheme\" content=\"light dark\"><style>html{background:#1e1e1e}body{filter:invert(.9) hue-rotate(180deg)}img{filter:invert(1) hue-rotate(180deg)}</style>" : ""
-        let guardHead = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src data: http: https:; style-src 'unsafe-inline'\">" + darkCSS
+        // A phone lays the email out at the device's width.
+        let phoneHead = phone ? "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">" : ""
+        let guardHead = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src data: http: https:; style-src 'unsafe-inline'\">" + phoneHead + darkCSS
         v.loadHTMLString(guardHead + html, baseURL: nil)
     }
     func makeCoordinator() -> Coord { Coord() }
@@ -339,6 +354,17 @@ struct MailHTML: NSViewRepresentable {
     /// anything else that would leave the email (a form, a meta refresh) is stopped.
     final class Coord: NSObject, WKNavigationDelegate {
         var shown: String?
+        var phone = false
+        /// Phone mail apps shrink an email laid out wider than the screen (a fixed 600-pixel table) to fit, rather than
+        /// cutting it off. The page's own scripts stay off; this measuring runs in Devtop's own script world.
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            guard phone else { return }
+            Task { @MainActor in
+                guard let wide = try? await webView.callAsyncJavaScript("return document.documentElement.scrollWidth", contentWorld: .defaultClient) as? Double,
+                      wide > webView.bounds.width + 1, webView.bounds.width > 0 else { return }
+                webView.pageZoom = webView.bounds.width / wide
+            }
+        }
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
             guard let url = action.request.url, url.absoluteString != "about:blank" else { return decisionHandler(.allow) }
             if action.navigationType == .linkActivated, ["http", "https", "mailto"].contains(url.scheme?.lowercased() ?? "") { NSWorkspace.shared.open(url) }
