@@ -921,7 +921,8 @@ struct LogRequest: Identifiable {
 // MARK: Health
 
 /// Checks every running part of a saved project on its own, with nothing to set up: does it answer, how fast,
-/// and an alert once when it stops answering. Results also go into History's response times.
+/// and an alert once when it stops answering. Every 15 seconds it only connects to the port, which costs the app
+/// nothing; a real request goes out when `Health.wantsRequest` says so. Those results also go into History.
 @MainActor final class HealthStore: ObservableObject {
     @Published private(set) var results: [String: Health] = [:] // "root|part"
     /// Parts Devtop started that never opened their port.
@@ -929,6 +930,8 @@ struct LogRequest: Identifiable {
     weak var model: Model?
     private var timer: Timer?
     private var running = false
+    /// Each part's last real request, the process it went to and how many in a row found something wrong.
+    private var asked: [String: (process: UInt64, at: Date, tries: Int)] = [:]
     private var watching: [String: String] = [:] // login-started parts seen running, by key
     static var alerts: Bool { UserDefaults.standard.object(forKey: "notifyHealth") as? Bool ?? true }
 
@@ -941,11 +944,19 @@ struct LogRequest: Identifiable {
         DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in self?.run() }
     }
     func health(_ root: String, _ part: String) -> Health? { results[root + "|" + part] }
+    /// The project's page was opened: ask its parts again, unless that was done in the last minute.
+    func look(_ root: String) {
+        guard !Demo.on else { return }
+        let old = asked.filter { $0.key.hasPrefix(root + "|") && -$0.value.at.timeIntervalSinceNow > 60 }.keys
+        guard !old.isEmpty else { return }
+        for k in old { asked[k] = nil }
+        run()
+    }
 
     func run() {
         guard !running, let model, let procs = model.live.snapshot?.procs else { return }
         let listening = Set(procs.flatMap { $0.listeners.map(\.port) })
-        var targets: [(key: String, stack: Stack, part: StackPart, port: UInt16)] = []
+        var targets: [(key: String, stack: Stack, part: StackPart, port: UInt16, process: UInt64)] = []
         var quiet = Set<String>()
         for stack in model.stacks.stacks {
             for part in stack.parts {
@@ -953,11 +964,11 @@ struct LogRequest: Identifiable {
                 let k = stack.root + "|" + part.name
                 switch model.stacks.state(part, stack.root, procs: procs) {
                 case .ours(let s):
-                    if listening.contains(port) { targets.append((k, stack, part, port)) }
+                    if listening.contains(port) { targets.append((k, stack, part, port, UInt64(s.start))) }
                     // Started over a minute ago and still not listening: probably on another port or stuck.
                     else if Date().timeIntervalSince1970 - Double(s.start) / 1e6 > 60 { quiet.insert(k) }
                 case .elsewhere(let p):
-                    targets.append((k, stack, part, port))
+                    targets.append((k, stack, part, port, UInt64(p.key.start)))
                     if stack.autoStart == true { watching[k] = p.label }
                 case .stopped:
                     // A part started at login that was running and is now gone, and nobody stopped it from Devtop.
@@ -972,16 +983,37 @@ struct LogRequest: Identifiable {
         // Forget parts that stopped, so a later start begins fresh.
         let live = Set(targets.map(\.key))
         for k in results.keys where !live.contains(k) { results[k] = nil }
+        for k in asked.keys where !live.contains(k) { asked[k] = nil }
         guard !targets.isEmpty else { return }
         running = true
         let history = model.history
         Task {
-            await withTaskGroup(of: (String, Stack, StackPart, UInt16, (status: Int, ms: Double?, answered: Bool)).self) { g in
-                for t in targets { g.addTask { (t.key, t.stack, t.part, t.port, await Health.check(port: t.port, path: t.part.health, connectOnly: SSHConfig.tunnel(in: t.part.command) != nil)) } }
-                for await (k, stack, part, port, r) in g {
+            await withTaskGroup(of: (Int, (status: Int, ms: Double?, answered: Bool), Bool).self) { g in
+                for (i, t) in targets.enumerated() {
+                    let tunnel = SSHConfig.tunnel(in: t.part.command) != nil
+                    let before = asked[t.key].flatMap { $0.process == t.process ? $0 : nil }
+                    let path = t.part.health?.trimmingCharacters(in: .whitespaces) ?? ""
+                    let due = !tunnel && Health.wantsRequest(last: before?.at, state: results[t.key]?.state, tries: before?.tries ?? 0, ownPath: !path.isEmpty && path != "/")
+                    g.addTask {
+                        let port = await Health.check(port: t.port, connectOnly: true)
+                        guard due, port.answered else { return (i, port, false) }
+                        return (i, await Health.check(port: t.port, path: path.isEmpty ? nil : path), true)
+                    }
+                }
+                for await (i, r, requested) in g {
+                    let (k, stack, part, port, process) = targets[i]
+                    if requested {
+                        let before = asked[k].flatMap { $0.process == process ? $0.tries : nil } ?? 0
+                        let fine = r.answered && r.status < 500 && (r.ms ?? 0) <= Health.slowAfter
+                        asked[k] = (process, Date(), fine ? 0 : before + 1)
+                    } else if !r.answered {
+                        asked[k] = nil // ask properly as soon as the port is back
+                    } else if SSHConfig.tunnel(in: part.command) == nil {
+                        continue // still there; the last real answer stands
+                    }
                     let h = Health.next(results[k], status: r.status, ms: r.ms, answered: r.answered)
                     results[k] = h
-                    history?.addCheck("port:\(port)", ms: r.ms, status: r.status)
+                    if requested || !r.answered { history?.addCheck("port:\(port)", ms: r.ms, status: r.status) }
                     if h.shouldAlert, Self.alerts { Notifier.unhealthy(project: stack.name, part: part.name, root: stack.root, port: port, what: h.label) }
                 }
             }

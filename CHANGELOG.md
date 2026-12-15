@@ -16,6 +16,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - The Phone preview of a caught email cut off anything wider than the screen. It now shrinks a wide email to fit, as phone mail apps do, inside a phone-sized frame.
 - A project's Pages table (Traffic tab) mixed its domains together: "/" on shop.test and on admin.shop.test was one row with one average. Each domain's pages are now counted apart, with a Domain column and a filter when the project has more than one, and the summary on the project's page names the domain of a slow page.
 - A Laravel, Symfony, Rails or Django app that builds its assets with Vite or React was called "Vite" or "React" in Parts and other lists; it's now named by its framework.
+- Health checks asked every running part for "/" every 15 seconds. Next.js in development keeps about a megabyte for each page it renders, so a dev server left on for a day could reach 12 GB. Devtop now only connects to the port every 15 seconds, and asks for a page when the part starts, when you open its project and every 10 minutes (once a minute for a health path you set), with a few quick repeats to confirm a problem.
 
 ### Changed
 - Request flow splits a saved project into its parts by the ports each part owns, so parts that run from the same folder tree (an identity server at the root, a portal in apps/) show as separate apps, and the address column widens to fit full domain names.

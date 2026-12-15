@@ -66,7 +66,7 @@ struct StackEditor: View {
                         TextInput("none", text: Binding(get: { after[stack.parts[i].name] ?? "" }, set: { after[stack.parts[i].name] = $0 }))
                             .frame(width: 90).help("Parts of this stack that must be ready first, separated by commas. When the stack starts, this part waits until they answer (up to a minute).")
                         TextInput("/", text: Binding(get: { stack.parts[i].health ?? "" }, set: { stack.parts[i].health = $0.isEmpty ? nil : $0 }), monospaced: true)
-                            .frame(width: 90).help("Checked every 15 seconds while it runs. Leave empty to check \"/\"; any answer below 500 counts as working.")
+                            .frame(width: 90).help("Asked once a minute while it runs; any answer below 500 counts as working. Left empty, \"/\" is asked when it starts and every 10 minutes, since each page costs a dev server memory. Its port is watched every 15 seconds either way.")
                         IconButton("minus.circle", "Remove part") { stack.parts.remove(at: i) }
                     }
                 }
@@ -1097,6 +1097,7 @@ struct ProjectPage: View {
             .background { tabShortcuts }
         }
         .task(id: root) {
+            model.health.look(root)
             tab = UserDefaults.standard.string(forKey: "demoProjectTab").flatMap(ProjectTab.init(rawValue:)) ?? (Demo.on ? .overview : ProjectTab.last[root] ?? .overview)
             databases = Demo.on ? Demo.projectDBs.filter { $0.project == (root as NSString).lastPathComponent } : await Task.detached { [root] in ProjectDB.read(root) }.value
         }
@@ -1446,7 +1447,7 @@ struct HealthTag: View {
             .fixedSize().layoutPriority(1).help(help)
     }
     private var help: String {
-        let when = "Checked \(health.at.formatted(date: .omitted, time: .standard))."
+        let when = "Page checked \(health.at.formatted(date: .omitted, time: .standard)); its port is watched every 15 seconds."
         switch health.state {
         case .ok: return "Answering. \(when)"
         case .slow: return "Answering, but slowly: over \(Int(Health.slowAfter / 1000 * 10) / 10) seconds. \(when)"

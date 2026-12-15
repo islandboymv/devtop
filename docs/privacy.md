@@ -60,7 +60,7 @@ A backup file holds your stacks (with their commands and any environment variabl
 devtopd listens only on 127.0.0.1 (and Devtop's own loopback address): your domains are not reachable from your network. It passes on DNS questions for names it doesn't own to the DNS servers macOS already uses, and connects to the targets you set for your domains.
 
 Devtop makes network requests only:
-- to a **local** server (127.0.0.1) when you click Check, choose to watch its response time, or every 15 seconds while a project Devtop started is running (its health check),
+- to a **local** server (127.0.0.1) when you click Check, choose to watch its response time, or while a saved project is running (its health check: a connection to the port every 15 seconds, and a page when it starts, when you open the project, and every 10 minutes, or every minute for a health path you set; more often for a short while when something looks wrong),
 - to the local Docker socket,
 - while a tunnel (ngrok or cloudflared) is running, to that tunnel's own API on `127.0.0.1`, to read its public address. Nothing leaves your Mac,
 - for reverse DNS on the Network screen, to show host names,

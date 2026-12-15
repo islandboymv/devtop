@@ -166,6 +166,27 @@ final class DevToolsTests: XCTestCase {
         XCTAssertFalse(stuck.answered)
     }
 
+    /// Page requests cost a dev server memory, so a healthy part is asked rarely and a problem is confirmed quickly.
+    func testHealthAsksForPagesSparingly() {
+        let now = Date()
+        func due(_ ago: Double?, _ s: Health.State?, tries: Int = 0, own: Bool = false) -> Bool {
+            Health.wantsRequest(last: ago.map { now.addingTimeInterval(-$0) }, state: s, tries: tries, ownPath: own, now: now)
+        }
+        XCTAssertTrue(due(nil, nil)) // just started
+        XCTAssertFalse(due(15, .ok)); XCTAssertFalse(due(590, .ok)); XCTAssertTrue(due(600, .ok))
+        XCTAssertFalse(due(45, .ok, own: true)); XCTAssertTrue(due(60, .ok, own: true))
+        XCTAssertTrue(due(15, .failing(500), tries: 1)) // confirms it on the next round
+        XCTAssertFalse(due(15, .failing(500), tries: 3)); XCTAssertTrue(due(120, .failing(500), tries: 3))
+        XCTAssertTrue(due(15, .slow, tries: 1)); XCTAssertFalse(due(120, .slow, tries: 3))
+        // A day of a healthy part: 144 pages, not 5,760.
+        var last: Date?, asked = 0
+        for i in 0..<5760 {
+            let t = now.addingTimeInterval(Double(i) * 15)
+            if Health.wantsRequest(last: last, state: last == nil ? nil : .ok, tries: 0, ownPath: false, now: t) { asked += 1; last = t }
+        }
+        XCTAssertEqual(asked, 144)
+    }
+
     func testDatabaseChores() {
         XCTAssertEqual(DBTools.suggestedName(project: "shop-api"), "shop_api")
         XCTAssertEqual(DBTools.suggestedName(project: "2024 Site!"), "db_2024_site")

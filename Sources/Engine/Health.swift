@@ -40,6 +40,20 @@ public struct Health: Sendable, Equatable {
         }
     }
 
+    /// Whether a part whose port accepts connections is due a real request. A request makes the app render a page, and a
+    /// dev server pays for each one (Next.js in development keeps about a megabyte), so they are rare: when it starts or
+    /// comes back (`last` nil), a few quick ones to confirm a problem, then seldom. A path the developer gave is asked
+    /// once a minute. `tries` counts the requests in a row that found something wrong.
+    public static func wantsRequest(last: Date?, state: State?, tries: Int, ownPath: Bool, now: Date = Date()) -> Bool {
+        guard let last, let state else { return true }
+        let wait: Double = switch state {
+        case .ok: ownPath ? 60 : 600
+        case .slow: tries < 3 ? 10 : ownPath ? 60 : 600   // the first load of a dev server compiles, so look again
+        case .failing, .down: tries < 3 ? 10 : ownPath ? 60 : 120
+        }
+        return now.timeIntervalSince(last) >= wait
+    }
+
     /// Checks a local port: an HTTP request first; a server that isn't HTTP still counts as answering if it accepts a connection.
     /// `connectOnly` skips the request: for ports that lead elsewhere, such as an SSH tunnel to a server's database.
     public static func check(port: UInt16, path: String? = nil, timeout: Double = 5, connectOnly: Bool = false) async -> (status: Int, ms: Double?, answered: Bool) {
