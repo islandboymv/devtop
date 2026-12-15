@@ -72,6 +72,12 @@ struct RootView: View {
     @StateObject var sidebar = SidebarTracker()
     @FocusState var sidebarFocused: Bool
     @State private var demoSheet: DemoSheet?
+    @State private var windowWidth: CGFloat = 0
+    /// Too narrow for the sidebar, a usable screen and the side panel next to each other: the panel lies over the
+    /// screen's right edge instead of pushing the sidebar out of the window.
+    private var narrow: Bool { windowWidth > 0 && windowWidth < 1140 }
+    private var panelShown: Bool { model.section.isTable ? model.inspector && model.selection != nil : model.peek != nil }
+    private func setPanel(_ on: Bool) { if model.section.isTable { model.inspector = on } else if !on { model.closePeek() } }
     @State private var welcome = !UserDefaults.standard.bool(forKey: "welcomed") && ProcessInfo.processInfo.environment["DEVTOP_E2E"] == nil && ProcessInfo.processInfo.environment["DEVTOP_SNAPSHOT"] == nil && !Demo.on || Demo.on && UserDefaults.standard.bool(forKey: "demoWelcome")
     @Environment(\.openWindow) private var openWindow
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -169,6 +175,9 @@ struct RootView: View {
                     // Changing screens crossfades briefly instead of cutting: each screen is its own view, so the
                     // old one fades out as the new one fades in.
                     .id("\(model.section)|\(compact)")
+                    // With the details panel open, the screen lays itself out for the room that's left.
+                    .narrowed(by: model.peek == nil || narrow ? 0 : 300)
+                    .environment(\.peeked, model.peek)
                     .transition(.opacity)
                 }
                 .animation(Motion.screen, value: model.section)
@@ -181,6 +190,15 @@ struct RootView: View {
             // The header band: a solid strip of the window colour behind the title and toolbar, with a fine line under
             // it, so scrolled content stops at the header instead of running under the title.
             .overlay(alignment: .top) { HeaderBand().allowsHitTesting(false) }
+            .overlay(alignment: .trailing) {
+                if narrow, panelShown {
+                    sidePanel.frame(width: 300).frame(maxHeight: .infinity).background { WindowAlignedBackdrop() }
+                        .overlay(alignment: .leading) { Rectangle().fill(Color(nsColor: Theme.controlBorder)).frame(width: 1) }
+                        .shadow(color: .black.opacity(0.35), radius: 18, x: -4)
+                        .transition(.move(edge: .trailing))
+                }
+            }
+            .animation(reduceMotion ? nil : Motion.reveal, value: panelShown)
             .toolbarInFullScreen()
             .navigationTitle(model.section.sidebarItem.rawValue)
             .screenTitle(ComponentGallery.on ? "Components" : model.section.sidebarItem.rawValue)
@@ -213,13 +231,20 @@ struct RootView: View {
         // at its edge (title and actions over the content; the inspector button and search over the inspector) and stays
         // clear glass. Attached to the detail column instead, macOS draws a solid band across the toolbar while it's open.
         // Only once a process is selected: an empty inspector would just take width from the table.
-        .inspector(isPresented: Binding(get: { model.inspector && model.section.isTable && model.selection != nil }, set: { model.inspector = $0 })) {
-            Inspector(model: model, store: model.details)
+        // On every other screen it is the details panel of a clicked server, agent or process (see SidePanel).
+        .inspector(isPresented: Binding(get: { panelShown && !narrow }, set: { if !narrow { setPanel($0) } })) {
+            sidePanel
             .inspectorColumnWidth(min: 260, ideal: 300, max: 420)
             // The button belongs to the inspector's own toolbar: macOS puts it after search while the inspector is closed and
             // over the inspector while it is open, splitting the toolbar at its edge, and animates the move both ways.
             // (Moving it between two toolbars ourselves made search jump when the inspector closed.)
-            .toolbar { if model.section.isTable { toolbarGap(.flexible); ToolbarItem(placement: .primaryAction) { inspectorButton }.plainToolbarItem() } }
+            .toolbar {
+                if model.section.isTable { toolbarGap(.flexible); ToolbarItem(placement: .primaryAction) { inspectorButton }.plainToolbarItem() }
+                else if model.peek != nil {
+                    toolbarGap(.flexible)
+                    ToolbarItem(placement: .primaryAction) { SquareIconButton("xmark", "Close (esc)") { model.closePeek() }.controlSize(.small) }.plainToolbarItem()
+                }
+            }
             // Like the sidebar: its piece of the one window backdrop, so the inspector continues the window instead of
             // reading as a separate grey panel.
             .background { WindowAlignedBackdrop() }
@@ -228,6 +253,7 @@ struct RootView: View {
             Group {
                 Button("") { model.palette.toggle() }.keyboardShortcut("k", modifiers: .command)
                 Button("") { searching = true }.keyboardShortcut("f", modifiers: .command)
+                if model.peek != nil, !model.palette, !searching { Button("") { model.closePeek() }.keyboardShortcut(.cancelAction) }
                 // ⌘1–⌘9 for the first nine sidebar items.
                 ForEach(Array(Section.sidebar.prefix(9).enumerated()), id: \.element) { i, s in
                     Button("") { model.section = s }.keyboardShortcut(KeyEquivalent(Character(String(i + 1))), modifiers: .command)
@@ -244,6 +270,7 @@ struct RootView: View {
         }
         .frame(minWidth: 860, minHeight: 520)
         .onOpenURL { model.open($0) } // links from the widgets
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { windowWidth = $0 }
         .measuresWindow()
         .windowBackdrop() // behind the whole window, title bar and full screen included
         .sheet(item: $model.logs) { LogViewer(request: $0) }
@@ -303,6 +330,11 @@ extension RootView {
                     if open { set.remove(g.rawValue) } else { set.insert(g.rawValue) }
                     withAnimation(reduceMotion ? nil : Motion.reveal) { folded = set.sorted().joined(separator: ",") } // rows slide, not snap (unless Reduce Motion)
                 })
+    }
+
+    @ViewBuilder var sidePanel: some View {
+        if let peek = model.peek { SidePanel(model: model, peek: peek, store: model.details, digests: model.digests, docker: model.docker, domains: model.domains, local: model.localDomains) }
+        else { Inspector(model: model, store: model.details) }
     }
 
     var inspectorButton: some View {
@@ -369,7 +401,7 @@ struct SidebarRow: View {
             // Sized like a system sidebar row: a 15-point symbol in a fixed column, then the title.
             HStack(spacing: 8) {
                 Image(systemName: section.icon).font(.system(size: 15)).foregroundStyle(Color.accentColor).frame(width: 22)
-                Text(section.rawValue).font(.body).fontWeight(selected ? .medium : .regular)
+                Text(section.rawValue).lineLimit(1).fixedSize().font(.body).fontWeight(selected ? .medium : .regular)
                     .foregroundStyle(selected ? Color.primary : Color.primary.opacity(0.85))
             }
             Spacer(minLength: 4)
@@ -928,68 +960,19 @@ struct Inspector: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     InspectorHeader(icon: Icons.icon(p), title: p.label, subtitle: "\(p.project ?? p.name) · PID \(p.pid)")
-                    if p.zombie { Notice(symbol: "exclamationmark.triangle", tone: .warning, title: "Exited", text: "Its parent has not collected it yet.") }
-                    else if p.cpu == nil && p.memory == nil { Notice(symbol: "lock", tone: .neutral, title: "Limited details", text: "Usage for other users' processes needs administrator access.") }
+                    ProcessNotices(proc: p)
                     if p.cwd.count > 1 { FolderButtons(folder: p.projectRoot ?? p.cwd) }
                     HStack {
                         Button("Stop…") { model.stop([p], what: p.label, force: false) }.destructiveAction()
                         Button("Stop with Children…") { model.stopTree(p) }.destructiveAction()
                         Button("Logs") { model.showLogs(p.label, proc: p, root: p.projectRoot) }
                     }.controlSize(.small).secondaryAction()
-                    if let d = store.detail, d.memoryHistory.count > 1 {
-                        graph("CPU", Format.cpu(p.cpu), d.cpuHistory, Color(nsColor: Theme.cpu))
-                        graph("Memory", Format.memory(p.memory), d.memoryHistory, Color(nsColor: Theme.memory))
-                    }
-                    Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
-                        field("Uptime", Format.uptime(p.key))
-                        field("User", Format.user(p.uid))
-                        if let x = p.diskRead, let w = p.diskWrite { field("Disk", "\(Format.rate(x)) read, \(Format.rate(w)) written") }
-                        if let t = store.detail?.threads { field("Threads", "\(t)") }
-                        if !p.listeners.isEmpty { field("Listening", p.listeners.map { "\($0.address):\($0.port)" }.joined(separator: "\n")) }
-                        if p.cwd.count > 1 { field("Folder", p.cwd) }
-                    }
-                    block("Command", p.command.isEmpty ? [] : [p.command], copy: p.command)
-                    block("Started by", store.ancestors.map { "\($0.label) (\($0.pid))" })
-                    if let d = store.detail {
-                        list("Sockets", d.sockets)
-                        list("Open files", d.files)
-                    }
+                    UsageGraphs(proc: p, detail: store.detail)
+                    ProcessFacts(proc: p, store: store)
                 }.padding(Metrics.page).frame(maxWidth: .infinity, alignment: .leading)
             }
         } else {
             Empty(title: "No process selected", icon: "cursorarrow.click", text: "Select a row to see its command, folder, sockets and history.")
-        }
-    }
-    private func graph(_ t: String, _ v: String, _ h: [Float], _ c: Color) -> some View {
-        VStack(spacing: 4) {
-            HStack { Text(t).foregroundStyle(.secondary); Spacer(); Text(v).monospacedDigit() }.font(.caption)
-            Sparkline(values: h, color: c).frame(height: 40)
-        }
-    }
-    private func field(_ k: String, _ v: String) -> some View {
-        GridRow(alignment: .top) {
-            Text(k).foregroundStyle(.secondary)
-            Text(v).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-        }.font(.callout)
-    }
-    @ViewBuilder private func block(_ t: String, _ lines: [String], copy: String? = nil) -> some View {
-        if !lines.isEmpty {
-            InspectorSection(title: t) {
-                HStack(alignment: .top) {
-                    Text(lines.joined(separator: "\n")).font(.system(.caption, design: .monospaced)).textSelection(.enabled).lineLimit(12)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    if let copy { IconButton("doc.on.doc", "Copy \(t.lowercased())") { Format.copy(copy) } }
-                }
-                .padding(10).well()
-            }
-        }
-    }
-    @ViewBuilder private func list(_ t: String, _ rows: [String]) -> some View {
-        if !rows.isEmpty {
-            DisclosureGroup {
-                Text(rows.prefix(200).joined(separator: "\n")).font(.system(.caption2, design: .monospaced)).textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            } label: { Text("\(t)  \(rows.count)").font(.subheadline.weight(.semibold)) }
         }
     }
 }

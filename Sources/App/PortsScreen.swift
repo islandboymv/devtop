@@ -164,9 +164,9 @@ struct AppPortsRow: View {
             }.font(.caption).frame(width: 84, alignment: .leading)
             Text("up \(Format.uptime(p.key))").font(.caption).monospacedDigit().foregroundStyle(.secondary).frame(width: 74, alignment: .trailing)
             Text("PID \(String(p.pid))").font(.caption).monospacedDigit().foregroundStyle(.secondary).frame(width: 74, alignment: .trailing)
-            IconButton("info.circle", "Inspect \(p.label)") { model.inspect(p.key) }
+            IconButton("info.circle", "Show details of \(p.label)") { model.inspect(p.key) }
         }
-        .padding(.vertical, 8)
+        .padding(.vertical, 8).contentShape(Rectangle()).onTapGesture { model.inspect(p.key) }
         .help(p.command.isEmpty ? p.path : p.command)
     }
 }
@@ -397,7 +397,7 @@ struct RegistryBlock: View {
             if let p {
                 IconButton(checks.isWatched(e.port) ? "waveform.path.ecg.rectangle.fill" : "waveform.path.ecg.rectangle",
                            checks.isWatched(e.port) ? "Stop timing responses" : "Time a response every 30 seconds (see History)", tint: checks.isWatched(e.port) ? Theme.network : nil) { checks.toggle(e.port) }
-                IconButton("info.circle", "Inspect") { model.inspect(p.key) }
+                IconButton("info.circle", "Show details") { model.inspect(p.key) }
             }
         }.font(.callout)
     }

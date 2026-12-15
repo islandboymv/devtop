@@ -51,7 +51,7 @@ struct AMPApp: App {
         // Demo only: `-demoSnap /path/shot.png` draws the main window (or its open sheet) into a file after a few seconds, wherever the window is.
         // Demo only: `-demoWindow 1600x1000` sizes the main window; `-demoOpen settings-general` opens a window or sheet
         // the way the tour does, and `-demoSnapSmallest YES` draws the smallest window (Settings) instead of the main one.
-        if Demo.on, let size = UserDefaults.standard.string(forKey: "demoWindow")?.split(separator: "x").compactMap({ Double($0) }), size.count == 2 {
+        if Demo.on || ProcessInfo.processInfo.environment["DEVTOP_CHECK"] == "1", let size = UserDefaults.standard.string(forKey: "demoWindow")?.split(separator: "x").compactMap({ Double($0) }), size.count == 2 {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
                 if let w = NSApp.windows.filter({ $0.isVisible && $0.frame.width > 600 }).max(by: { $0.frame.width < $1.frame.width }), let v = (w.screen ?? NSScreen.main)?.visibleFrame {
                     w.setFrame(NSRect(x: v.minX + 20, y: v.maxY - size[1] - 20, width: size[0], height: size[1]), display: true)
@@ -94,6 +94,13 @@ struct AMPApp: App {
         Walkthrough.run(model)
         if check, let p = UserDefaults.standard.string(forKey: "demoProject") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [model] in model.openProject(p.hasPrefix("/") ? p : Demo.dev + "/" + p) }
+        }
+        // `-demoPeek 4000` opens the details panel of the server on a port; `-demoPeek agent` of the first agent.
+        if check, let p = UserDefaults.standard.string(forKey: "demoPeek") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [model] in
+                if let s = model.digests.digest.servers.first(where: { String($0.port) == p }) { model.inspect(s.proc.key, port: s.port) }
+                else if p == "agent", let a = model.digests.digest.agents.first { model.inspect(a.proc.key) }
+            }
         }
         if Demo.on, let p = UserDefaults.standard.string(forKey: "demoLogs") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [model] in model.showProjectLogs(Demo.dev + "/" + p) }

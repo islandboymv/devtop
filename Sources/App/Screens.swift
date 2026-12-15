@@ -92,7 +92,7 @@ struct LeftoversView: View {
                         }
                         HStack {
                             SquareIconButton("stop.fill", "Stop it and its children…", tone: .critical) { model.stopTree(l.proc) }
-                            SquareIconButton("info.circle", "Inspect") { model.inspect(l.proc.key) }
+                            SquareIconButton("info.circle", "Show details") { model.inspect(l.proc.key) }
                         }.controlSize(.small)
                     }
                     .padding(.horizontal, Metrics.cardPadding).padding(.vertical, Metrics.rowPadding)
@@ -338,7 +338,7 @@ struct AgentCard: View {
             Spacer(minLength: 0)
             HStack(spacing: 6) {
                 SquareIconButton("stop.fill", "Stop this agent and what it started…", tone: .critical) { model.stopTree(session.proc) }
-                SquareIconButton("info.circle", "Inspect") { model.inspect(session.proc.key) }
+                SquareIconButton("info.circle", "Show details") { model.inspect(session.proc.key) }
                 if let e = Integrations.editor { SquareIconButton("chevron.left.forwardslash.chevron.right", "Open in \(e.name)") { Integrations.open(folder, in: e) } }
                 Spacer()
                 MoreMenu(help: "More actions") {

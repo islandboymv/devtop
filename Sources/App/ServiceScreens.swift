@@ -545,7 +545,7 @@ struct NetRow: View {
                         }
                         if peers.count > 12 { Text("and \(peers.count - 12) more").font(.caption).foregroundStyle(.secondary) }
                     } else { ProgressView().controlSize(.small) }
-                    if let proc { Button("Inspect Process") { model.inspect(proc.key) }.controlSize(.small).secondaryAction().padding(.top, 4) }
+                    if let proc { Button("Show Details") { model.inspect(proc.key) }.controlSize(.small).secondaryAction().padding(.top, 4) }
                 }
                 .padding(.leading, 40)
                 .task(id: r.pid) {
@@ -619,7 +619,7 @@ struct ServiceDetail: View {
             HStack(spacing: 8) {
                 let logs = ServiceRow.logSources(s)
                 if !logs.isEmpty { ActionButton("Logs", symbol: "doc.text") { model.showLogs(s.name, extra: logs) } }
-                if let root { ActionButton("Inspect", symbol: "info.circle") { model.inspect(root.key) } }
+                if let root { ActionButton("Details", symbol: "info.circle") { model.inspect(root.key) } }
                 Spacer(minLength: 0)
                 if s.running {
                     ActionButton("Restart", symbol: "arrow.clockwise") { act(.restart) }

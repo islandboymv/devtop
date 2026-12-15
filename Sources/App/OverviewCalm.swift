@@ -136,6 +136,9 @@ struct ServerTableRow: View {
     @State private var shareRequest = false
     @State private var phone = false
     @Environment(\.windowSize) private var windowSize
+    @Environment(\.peeked) private var peeked
+    /// Its details are in the panel beside the list.
+    private var shown: Bool { peeked?.key == server.proc.key && peeked?.port == server.port }
     /// A Docker port whose container Docker can't name right now (paused, or its API unreachable).
     private var unknownContainer: Bool { container == nil && DevServer.isContainerHost(server.proc) }
     private var paused: Bool { unknownContainer && dockerPaused }
@@ -155,7 +158,7 @@ struct ServerTableRow: View {
         return container.map { "\(Format.cpu($0.cpu)) · \(Format.memory($0.memory))" } ?? "\(Format.cpu(server.proc.cpu)) · \(Format.memory(server.proc.memory))"
     }
     var body: some View {
-        HoverRow(last: last, action: { model.inspect(server.proc.key) }) {
+        HoverRow(selected: shown, last: last, action: { model.inspect(server.proc.key, port: server.port) }) {
             HStack(spacing: 10) {
                 Image(nsImage: Icons.icon(server.proc, side: 26, container: container)).resizable().interpolation(.high).frame(width: 26, height: 26)
                 VStack(alignment: .leading, spacing: 1) {
@@ -207,7 +210,7 @@ struct ServerTableRow: View {
         if tunnel == nil && web { Button("Share on a Public Link…") { shareRequest = true } }
         if web { Button("Open on Your Phone…") { phone = true } }
         if server.exposed, let ip = Integrations.lanAddress() { Button("Copy Network Address") { Format.copy("http://\(ip):\(server.port)") } }
-        Button("Inspect") { model.inspect(server.proc.key) }
+        Button(shown ? "Hide Details" : "Show Details") { model.inspect(server.proc.key, port: server.port) }
         if container != nil || !DevServer.isContainerHost(server.proc) {
             Divider()
             Button("Stop Server", role: .destructive) { model.stopServer(server) }
@@ -273,10 +276,10 @@ struct AttentionList: View {
                 SquareIconButton("stop.fill", "Stop it…", tone: .critical) { if let p = model.live.snapshot?.procs.first(where: { $0.key == i.key }) { model.stopTree(p) } }
                     .controlSize(.small)
             } else {
-                SquareIconButton("info.circle", "Inspect") { model.inspect(i.key) }.controlSize(.small)
+                SquareIconButton("info.circle", "Show details") { model.inspect(i.key) }.controlSize(.small)
             }
             MoreMenu {
-                Button("Inspect") { model.inspect(i.key) }
+                Button("Show Details") { model.inspect(i.key) }
                 Button("Dismiss") { dismissed = (dismissed.split(separator: "\n").suffix(60).map(String.init) + [i.id]).joined(separator: "\n") }
             }.controlSize(.small)
         }
@@ -287,6 +290,7 @@ struct AttentionList: View {
 struct AgentsList: View {
     let model: Model
     @ObservedObject var store: DigestStore
+    @Environment(\.peeked) private var peeked
     var body: some View {
         let agents = store.digest.agents
         if !agents.isEmpty {
@@ -294,7 +298,7 @@ struct AgentsList: View {
                 VStack(spacing: 0) {
                     let shown = Array(agents.prefix(5))
                     ForEach(shown) { a in
-                        HoverRow(last: a.id == shown.last?.id, action: { model.inspect(a.proc.key) }) {
+                        HoverRow(selected: peeked?.key == a.proc.key, last: a.id == shown.last?.id, action: { model.inspect(a.proc.key) }) {
                             Image(nsImage: Icons.icon(a.proc, side: 20)).resizable().interpolation(.high).frame(width: 20, height: 20)
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(a.project ?? a.tool).lineLimit(1)

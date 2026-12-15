@@ -167,11 +167,14 @@ struct Digest {
         // A filter a link put in the search field goes when you move on; one you typed, or changed, stays.
         // Between the list and the tree of Processes it stays: same screen, seen another way.
         let sameScreen = section != oldValue && section.isTable && oldValue.isTable
+        if section != oldValue { if section.isTable { peek = nil } else { closePeek() } } // the panel belongs to the screen it was opened on
         if let q = linkQuery, !sameScreen { linkQuery = nil; if query == q { query = "" } }
         if [.overview, .agents].contains(section) { tick(full: true) }
         if section == .ports, Module.docker.isOn { docker.refresh(every: 0, force: true) }
     } }
     @Published var query = ""
+    /// The details panel open beside the current screen (see `inspect`).
+    @Published var peek: Peek?
     /// The search a link filled in ("pid:812" from a server's row), until you leave the screen it opened.
     private var linkQuery: String?
     @Published var paused = false
@@ -210,6 +213,7 @@ struct Digest {
     @Published var fixRequest: FixRequest?
     func openProject(_ root: String, tab: ProjectTab? = nil) {
         if let tab { ProjectTab.last[root] = tab; tabRequest = tab }
+        closePeek() // also when already on Projects
         show(.projects); pageRequest = root
     }
     /// A tab for the project page to switch to, also when it is already open.
@@ -398,7 +402,7 @@ struct Digest {
         // The digest feeds Overview, Projects, Servers, Agents and the menu panel, and refreshes every other tick.
         tickCount += 1
         stacks.reloadIfChanged() // one stat of stacks.json; reads it only when someone else saved
-        let wantDigest = full || menuOpen || ([.overview, .projects, .ports, .agents, .services, .processes, .tree].contains(section) && (tickCount % 2 == 0 || tickCount < 4))
+        let wantDigest = full || menuOpen || peek != nil && tickCount % 2 == 0 || ([.overview, .projects, .ports, .agents, .services, .processes, .tree].contains(section) && (tickCount % 2 == 0 || tickCount < 4))
         queue.async { [sampler, watchers, history] in
             let snap = sampler.sample()
             let detail = key.flatMap { sampler.detail($0) }
@@ -416,6 +420,7 @@ struct Digest {
         record(s.system)
         updates.send(s)
         if key == selection { setDetail(s, d) }
+        followPeek()
         WidgetFeed.update(s, digest: digests.digest, git: git.info)
         sideTasks(s, digest)
     }
@@ -540,9 +545,6 @@ struct Digest {
     }
     /// Servers on its Map tab: the full request map.
     func showMap() { UserDefaults.standard.set("Map", forKey: "serversTab"); show(.ports) }
-
-    /// Shows one process in the process list with the inspector open.
-    func inspect(_ key: ProcKey) { show(.processes, query: "pid:\(key.pid)"); inspector = true; select(key) }
 
     // MARK: Stopping
 

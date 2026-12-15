@@ -188,7 +188,7 @@ struct FlowMap: View {
         // The app's own server, not the Vite asset server a Laravel or Rails app runs beside it.
         let lead = a.servers.first { Frameworks.of($0.proc)?.name != "Vite" } ?? a.servers.first
         let tone: Tone = a.servers.contains(where: \.exposed) ? .warning : .good
-        return node(accent: Color(nsColor: tone.color), action: { if let p = lead?.proc { model.inspect(p.key) } }) {
+        return node(accent: Color(nsColor: tone.color), action: { if let s = lead { model.inspect(s.proc.key, port: s.port) } }) {
             HStack(spacing: 10) {
                 if let p = lead?.proc { Image(nsImage: Icons.icon(p, side: 24)).resizable().interpolation(.high).frame(width: 24, height: 24) }
                 VStack(alignment: .leading, spacing: 2) {

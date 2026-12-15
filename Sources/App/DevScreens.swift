@@ -696,7 +696,7 @@ struct ProjectCard: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Heaviest processes").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                 ForEach(Array(top), id: \.key) { p in
-                    Button { model.show(.processes, query: "pid:\(p.pid)") } label: {
+                    Button { model.inspect(p.key) } label: {
                         HStack(spacing: 8) {
                             Text(p.label).font(.caption).lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading)
                             Capsule().fill(Color(nsColor: Theme.memory)).frame(width: 60 * Double(p.memory ?? 0) / total, height: 4)
@@ -866,15 +866,15 @@ struct ProjectCard: View {
                             SquareIconButton("safari", "Open \(url)") { URL(string: url).map { _ = NSWorkspace.shared.open($0) } }
                         }
                         SquareIconButton("stop.fill", "Stop \(part.name)", tone: .critical) { stacks.stop(stack, parts: [part], model: model) }
-                    case .blocked(let p): SquareIconButton("info.circle", "Inspect what holds the port") { model.inspect(p.key) }
+                    case .blocked(let p): SquareIconButton("info.circle", "Show what holds the port") { model.inspect(p.key) }
                     }
                     MoreMenu {
                         Button("Show Logs") { logs(stack, part, state) }
                         if let port = part.port, model.shares.shares[port] == nil, isUp(state) {
                             Button("Share on a Public Link…") { shareRequest = part.name }
                         }
-                        if case .ours(let st) = state { Button("Inspect Process") { if let p = procs.first(where: { $0.pid == st.pid }) { model.inspect(p.key) } } }
-                        if case .elsewhere(let p) = state { Button("Inspect Process") { model.inspect(p.key) } }
+                        if case .ours(let st) = state { Button("Show Details") { if let p = procs.first(where: { $0.pid == st.pid }) { model.inspect(p.key) } } }
+                        if case .elsewhere(let p) = state { Button("Show Details") { model.inspect(p.key) } }
                         Button("Copy Command") { Format.copy(part.command) }
                         if PHPDev.runsPHP(part.command), !suggested {
                             Divider()

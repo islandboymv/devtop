@@ -63,6 +63,7 @@ A process is identified by `ProcKey`, its PID **plus start time**, so a recycled
 | `Modules.swift` | The module list, switches, and the welcome sheet. See [modules.md](modules.md). |
 | `DesignSystem.swift` | Shared components. See below. |
 | `Views.swift` | Window shell, sidebar, Overview, inspector, menu bar panel. |
+| `SidePanel.swift` | The details panel beside every screen: servers, containers, agents, processes. |
 | `Table.swift` | The AppKit outline table for Processes, in its List and Tree views. |
 | `DevScreens.swift` | Projects (with stacks), the log viewer, Diagnose. |
 | `PortsScreen.swift`, `DomainScreens.swift` | Servers: ports, containers, Herd sites, the port registry, local domains. |

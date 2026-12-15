@@ -294,6 +294,23 @@ import SwiftUI
         check(model.details.ancestors.contains { $0.pid == getpid() }, "inspector: shows what started it")
         check(model.details.detail?.threads ?? 0 > 0, "inspector: threads")
 
+        // --- the details panel: a clicked server opens beside the screen it is on
+        model.section = .ports; let key = proc(web.processIdentifier)!.key
+        model.inspect(key, port: 8192); await wait(1)
+        check(model.section == .ports && model.query.isEmpty && model.details.proc?.key == key, "panel: opens beside Servers, nothing filtered")
+        let window = NSApp.windows.first { $0.identifier?.rawValue.hasPrefix("main") == true }
+        if let esc = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window?.windowNumber ?? 0, context: nil,
+                                      characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53) { _ = window?.performKeyEquivalent(with: esc) }
+        await wait(0.5)
+        check(model.peek == nil && model.selection == nil, "panel: Esc closes it")
+        model.inspect(key, port: 8192); model.inspect(key, port: 8192)
+        check(model.peek == nil, "panel: a second click closes it")
+        model.inspect(key, port: 8192); model.section = .overview
+        check(model.peek == nil, "panel: another screen closes it")
+        model.inspect(key); check(model.peek?.port == 8192, "panel: a process that serves a port opens as its server")
+        model.showInProcesses(key)
+        check(model.section == .processes && model.peek == nil && model.selection == key, "panel: Show in Processes finds it in the list", "\(model.query)")
+
         // --- tree
         model.section = .tree; model.query = "pid:\(web.processIdentifier)"; await wait(1)
         check(rows.count >= 3 && rows.last?.contains { $0.contains("http.server") } == true, "tree: filtered path from launchd down", "\(rows.map { $0[0] })")
@@ -312,8 +329,13 @@ import SwiftUI
         answer = true; alerts = []
         model.section = .ports
         _ = await until { self.portRows.contains { $0.port == 8192 } }
+        model.section = .ports; model.inspect(proc(web.processIdentifier)!.key, port: 8192)
         model.stop([proc(web.processIdentifier)!], what: "web", force: false)
         check(await until(4) { !web.isRunning }, "stop: confirmed stop ends it")
+        check(await until(8) { self.model.details.proc == nil } && model.peek != nil, "panel: says so when its server stops")
+        let again = spawn(py, ["-m", "http.server", "8192", "--bind", "127.0.0.1"], cwd: proj)
+        check(await until(15) { self.model.details.proc?.pid == again.processIdentifier }, "panel: follows its server to the new process")
+        again.terminate(); model.closePeek(); await wait(1)
         check(await until(10) { !self.portRows.contains { $0.port == 8192 } }, "stop: its card disappears")
         await wait(5.5); check(alerts.count == 1, "stop: no force prompt after a clean exit", "\(alerts)")
 
