@@ -39,12 +39,13 @@ public enum DevtopTools {
     public static let instructions = """
     Devtop runs the developer's local projects on this Mac. Reach for these tools whenever the work involves running \
     an app locally: starting, stopping or restarting it, a port, a local domain (*.test), why it crashed or won't \
-    start, its logs, emails it sent, dump() output, its .env, its database, its queue jobs or its tests. Each saved project has parts (a web server, an API, a queue \
+    start, its logs, emails it sent, dump() output, its .env, its database, its queue jobs, its tests, its repositories or its CI/CD. Each saved project has parts (a web server, an API, a queue \
     worker…), each with a fixed port from the developer's port registry, and often a local domain such as shop.test. \
     list_projects shows them.
     Use these tools instead of starting servers yourself: start_project and stop_project keep logs, ports and domains \
     the way the developer set them up. Before picking a port, call free_port. When something fails, read_logs and \
-    find_problems say why. After starting a project or changing its code or config, call wait_for_problem to hear at \
+    find_problems say why. After adding a schedule or a queue, review_projects says which part is missing; after a push, \
+    ci_status follows it and read_ci_log says why it failed. After starting a project or changing its code or config, call wait_for_problem to hear at \
     once if a part crashes or logs an error, instead of checking the logs over and over. start_project, stop_project \
     and restart_project end with a cursor taken before they acted: pass it to wait_for_problem as `since` so a crash \
     during the start isn't missed, and pass the cursor each wait_for_problem returns to the next call. Never stop a \
@@ -97,7 +98,10 @@ public enum DevtopTools {
             },
             MCPTool("start_project", "Start a saved project, or one part of it, the way the developer set it up (their ports, env and log files). Waits up to 30 seconds for its ports to open and says what happened. Ends with a cursor from before the start: pass it to wait_for_problem as `since` to hear about anything that went wrong while it started.",
                     changes: true, properties: ["project": project, "folder": folder, "part": part]) { a in
-                try withCursor(env) { try control("start", a, env) }
+                let reply = try withCursor(env) { try control("start", a, env) }
+                // Before the cursor, which the answer ends with.
+                guard a.string("part") == nil, let note = (try? stack(a, env)).flatMap({ missingNote($0, env) }) else { return reply }
+                return note + "\n\n" + reply
             },
             MCPTool("stop_project", "Stop a saved project, or one part of it, that Devtop is running. Ends with a cursor for wait_for_problem's `since`.",
                     changes: true, properties: ["project": project, "folder": folder, "part": part]) { a in
@@ -174,7 +178,7 @@ public enum DevtopTools {
                                                 "message": ["type": "string", "description": "What the checkpoint is for."]]) { a in
                 try checkpoint(a, env)
             },
-        ] + projectSetupTools(env) + setupTools(env) + devTools(env) + smokeTools(env)
+        ] + projectSetupTools(env) + setupTools(env) + devTools(env) + smokeTools(env) + codeTools(env)
     }
 
     // MARK: - Projects
@@ -225,6 +229,7 @@ public enum DevtopTools {
                 if !users.isEmpty { line += " · " + users.joined(separator: ", ") + " \(users.count == 1 ? "starts" : "start") after it" }
                 out.append(line)
             }
+            for m in missing(st, env) { out.append("  • \(m.part.name) isn't set up: \(m.why). add_missing_parts adds it") }
             for o in env.running().filter({ r in r.root == st.root && !st.parts.contains { $0.name == r.part } }) {
                 out.append("  • \(o.part) running, but no longer one of its parts: stop_project with part \(o.part) stops it")
             }

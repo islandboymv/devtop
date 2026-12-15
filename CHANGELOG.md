@@ -22,6 +22,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - **The setup guide and What's New explain connecting agents with MCP**: what it is, what Devtop's tools do, and the three steps from Connect to a first question you can copy. How It Works on Agents opens the same page. They no longer say agents always ask first: that is up to each agent's own settings.
 - **The setup guide shows what you choose.** Beside every step a picture plays what it is about; ticked projects and features appear in it as you tick them, and the address and agent scenes use your own project's name. Setup and What's New are larger windows.
 - Help › Setup Guide opens the setup steps again. It starts from your current choices, ticks nothing for you, and changes only the steps you continue past.
+- **Saved projects are compared with their code.** When a Laravel app has come to need a scheduler, a queue worker or Reverb since you saved it, its Health tab says so and names what the scheduler would run, with Add Part and Not Needed. Nothing is added on its own.
+- **More for coding agents.** They can compare your projects with their code and add a missing part (review_projects, add_missing_parts), see what isn't committed or pushed (git_status), follow GitHub Actions after a push (ci_status) and read why a run failed (read_ci_log).
+- **Connected agents keep up by themselves.** After Devtop is updated, each agent's connection moves to the new version within seconds and tells the agent about new tools, without waiting for it to ask and without reconnecting.
 
 ### Fixed
 - Stopped projects, their domains and suggested stacks show the framework or language of each part (Laravel, Next.js), read from its folder, instead of a plain icon until they ran. An app in a folder of its own is named by that folder, so a FastAPI server no longer says Python.

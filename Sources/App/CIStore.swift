@@ -26,8 +26,7 @@ import SwiftUI
     static func repo(_ s: GitState) -> CIRepo? { CIRepo(s.web) }
     /// The branch's name on the remote.
     static func branch(_ s: GitState) -> String? {
-        guard let u = s.upstream, !s.gone else { return nil }
-        return s.remotes.first { u.hasPrefix($0 + "/") }.map { String(u.dropFirst($0.count + 1)) } ?? u
+        s.remoteBranch
     }
     /// What was said about the branch you're on; nothing after switching to another, until that is asked about.
     func report(_ s: GitState) -> CIReport? { reports[s.id].flatMap { $0.branch == Self.branch(s) ? $0 : nil } }

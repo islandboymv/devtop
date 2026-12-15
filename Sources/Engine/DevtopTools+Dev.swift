@@ -256,6 +256,10 @@ extension DevtopTools {
         }
         // Each saved part's program, found the way Devtop starts it.
         checks += commandChecks(env.stacks().first { $0.root == root }?.parts ?? [], root: root, env: env.partEnv()).map { ($0, "") }
+        // Background parts its code needs.
+        if let s = env.stacks().first(where: { $0.root == root }) {
+            checks += missing(s, env).map { m in (Check(id: "part-" + m.part.name, title: "No " + m.part.name, detail: m.why + "; add_missing_parts adds it", ok: false), "") }
+        }
         // The database servers its .env files name accept connections on their ports (passwords are never read out).
         let reached = databaseChecks(ProjectDB.read(root), connects: env.connects)
         checks += reached.map { ($0, "") }

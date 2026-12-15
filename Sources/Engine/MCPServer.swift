@@ -100,6 +100,9 @@ public struct MCPServer: Sendable {
         /// Versions of the program (MCPStaleCheck.Identity) this server tried to switch to, so it tries each once.
         var reloadTried = Set<String>()
         var reloadFailed = false
+        /// The replacement noticed between messages, and how often each version didn't run when tried.
+        var seen: (version: String, at: Date)?
+        var probes: [String: Int] = [:]
         /// From the server this one replaced: input it had read but not handled.
         var pending = Data()
         var resumed = false
@@ -123,7 +126,10 @@ public struct MCPServer: Sendable {
         setvbuf(stdout, nil, _IOLBF, 0)
         state.lock.lock(); let reader = MCPLineReader(fd: input, buffered: state.pending); state.pending = Data()
         var resumed = state.resumed; state.lock.unlock()
-        while let data = reader.next() {
+        while true {
+            // Between messages: an update is taken at once, so the app hears of new tools without calling one first.
+            while reload != nil, !resumed, !reader.ready(within: 3) { _ = reloadWhileIdle() }
+            guard let data = reader.next() else { break }
             let line = String(decoding: data, as: UTF8.self)
             if line.trimmingCharacters(in: .whitespaces).isEmpty { continue }
             if resumed {
@@ -211,10 +217,22 @@ public struct MCPServer: Sendable {
                           pending: pending, version: version, extras: reload?.extras() ?? [:])
     }
 
+    /// The same between messages, with nothing to hand over but the connection itself. A file still being copied in
+    /// can't run yet, so it is tried a few times before giving up on it.
+    func reloadWhileIdle() -> Bool {
+        guard let now = reload?.check.replacement() else { return false }
+        state.lock.lock()
+        let first = state.seen?.version != now.text
+        if first { state.seen = (now.text, Date()) }
+        let settled = -state.seen!.at.timeIntervalSinceNow >= reload!.settle
+        state.lock.unlock()
+        return settled && reloadIfReplaced(line: nil, rest: Data())
+    }
+
     /// When the program was replaced on disk and no tool call is running, hands everything over to the new program
     /// and runs it in this process. Returns only if that didn't happen (false), or, from tests' `exec`, true when it
     /// would have.
-    func reloadIfReplaced(line: Data, rest: Data) -> Bool {
+    func reloadIfReplaced(line: Data?, rest: Data) -> Bool {
         guard let reload, let now = reload.check.replacement() else { return false }
         state.lock.lock()
         let busy = !state.inFlight.isEmpty, tried = state.reloadTried.contains(now.text)
@@ -223,12 +241,20 @@ public struct MCPServer: Sendable {
         if !busy && !tried && settled { state.reloadTried.insert(now.text) }
         state.lock.unlock()
         guard !busy, !tried, settled else { return false }
-        var pending = line; pending.append(0x0A); pending.append(rest)
+        var pending = Data()
+        if let line { pending = line; pending.append(0x0A); pending.append(rest) }
         // Too much to hand over in the environment: stay, and say to reconnect.
         guard pending.count <= MCPHandoff.maxPending else { state.lock.lock(); state.reloadFailed = true; state.lock.unlock(); return false }
         // A program that can't run (half copied, or overwritten in place, which macOS kills for its signature) would
         // end the connection: stay, and say to reconnect.
-        guard reload.probe(reload.check.path) else { state.lock.lock(); state.reloadFailed = true; state.lock.unlock(); return false }
+        guard reload.probe(reload.check.path) else {
+            state.lock.lock()
+            state.probes[now.text, default: 0] += 1
+            if state.probes[now.text]! < 5 { state.reloadTried.remove(now.text) }
+            state.reloadFailed = true
+            state.lock.unlock()
+            return false
+        }
         let h = handoff(pending: pending, version: now.text)
         // Held through the switch, so no other thread is halfway through writing a message when this process becomes
         // the new program (it goes with the old one).
@@ -470,6 +496,13 @@ final class MCPLineReader {
     init(fd: Int32, buffered: Data = Data()) { self.fd = fd; buffer = buffered }
     /// Read but not yet returned.
     var buffered: Data { buffer }
+    /// Whether there is something to read (or the end of input) within this many seconds.
+    func ready(within seconds: Double) -> Bool {
+        if !buffer.isEmpty { return true }
+        var p = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+        let n = poll(&p, 1, Int32(seconds * 1000))
+        return n > 0 || n < 0 && errno != EINTR
+    }
     /// The next line without its newline (and a carriage return before it), or nil at the end of input.
     func next() -> Data? {
         while true {

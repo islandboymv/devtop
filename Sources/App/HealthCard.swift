@@ -19,7 +19,7 @@ struct HealthCard: View {
         var folder: String = ""
         var id: String { folder.isEmpty ? check.id : folder + "/" + check.id }
     }
-    enum Action { case file(ProjectHealth.Fix), createDatabase(DBServer, String), movePort(Stack, StackPart), addDomains([String], port: UInt16, https: Bool) }
+    enum Action { case file(ProjectHealth.Fix), createDatabase(DBServer, String), movePort(Stack, StackPart), addDomains([String], port: UInt16, https: Bool), addPart(StackReview.Missing) }
     @State private var settingUp = false
     @State private var showingPackages = false
     @State private var expanded = true // the checks are listed; Show Less folds them to one line
@@ -109,6 +109,9 @@ struct HealthCard: View {
                 Button("Packages…") { showingPackages = true }.secondaryAction().controlSize(.small).help("Each outdated package, with its newest version and an Update button")
             }
             if !c.ok, let a = item.action {
+                if case .addPart(let m) = a, working != c.id {
+                    Button("Not Needed") { StackReview.apply([m], to: root, notNeeded: true); stacks.reloadIfChanged(); Task { await load() } }.secondaryAction().controlSize(.small).disabled(working != nil).help("Devtop stops mentioning it for this project")
+                }
                 if working == c.id { ProgressView().controlSize(.small) }
                 else { Button(label(a)) { run(item, a) }.secondaryAction().controlSize(.small).disabled(working != nil).help(help(a)) }
             }
@@ -127,6 +130,7 @@ struct HealthCard: View {
         case .createDatabase: "Create Database"
         case .movePort: "Use Another Port"
         case .addDomains: "Add"
+        case .addPart: "Add Part"
         }
     }
     private func help(_ a: Action) -> String {
@@ -139,6 +143,7 @@ struct HealthCard: View {
         case .createDatabase(let s, let n): "Create \(n) on \(s.type) :\(s.port)"
         case .movePort: "Move it to a free port, updating .env and scripts after you confirm"
         case .addDomains(let d, let port, _): "Add \(d.joined(separator: ", ")) for port \(port), as .devtop.yaml asks"
+        case .addPart(let m): "Adds \(m.part.name) to the project: \(m.part.command). It starts with the project from then on"
         }
     }
 
@@ -209,8 +214,10 @@ struct HealthCard: View {
                 case .file(.importSecrets): return nil
                 case .createDatabase(let s, let n): return DBTools.create(s, n)
                 case .movePort, .addDomains: return nil
+                case .addPart(let m): StackReview.apply([m], to: project); return nil
                 }
             }.value
+            if case .addPart = a { stacks.reloadIfChanged() }
             if case .movePort(let st, let p) = a { stacks.useAnotherPort(st, p, taken: model.takenPorts, registry: model.registry) }
             return problem
     }
@@ -313,6 +320,13 @@ struct HealthCard: View {
                 items.append(Item(check: .init(id: "port-" + p.name, title: "Port \(String(port))", detail: "\(p.name) needs it; \(holder.label) has it", ok: false), action: .movePort(stack!, p)))
             }
         }
+        // Background parts its code needs that it was saved without.
+        if let s = stack, Module.stacks.isOn {
+            let registry = model.registry, taken = model.takenPorts
+            items += await Task.detached { StackReview.missing(s, registry: registry, taken: taken) }.value.map { m in
+                Item(check: .init(id: "part-" + m.part.name, title: "No " + m.part.name, detail: m.why, ok: false), action: .addPart(m))
+            }
+        }
         // Its packages: audited in the background, at most every few hours per project.
         if let a = audits[r], Date().timeIntervalSince(a.at) < 6 * 3600 {
             if let audit = a.audit { items.append(packageItem(audit)) }
@@ -360,6 +374,7 @@ extension HealthCard.Action {
     /// Moving a port shows the changes first, so "Set Up Everything" leaves it for the user; so is reading 1Password.
     var needsConfirming: Bool {
         switch self {
+        case .addPart: true // what a scheduler runs can change data
         case .movePort, .file(.importSecrets): true // the import needs a passphrase and a choice
         case .file(.fillSecrets): true // the repository chooses what is read from 1Password: always shown and confirmed first
         default: false

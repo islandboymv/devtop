@@ -395,6 +395,30 @@ final class MCPReloadTests: XCTestCase {
         XCTAssertEqual(execs.calls.count, 1)
     }
 
+    func testSwitchesWhileNothingIsAsked() throws {
+        let execs = Execs(), s = server(execs)
+        _ = s.handle(#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#)
+        _ = s.handle(#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#)
+        XCTAssertFalse(s.reloadWhileIdle(), "nothing changed yet")
+        replace()
+        XCTAssertTrue(s.reloadWhileIdle())
+        XCTAssertEqual(execs.calls[0].2.pending, Data(), "only the connection is handed over")
+        // The new program says so at once, without being asked anything.
+        let next = server(Execs()), out = Flags(); next.output { out.add($0) }
+        next.resume(execs.calls[0].2)
+        XCTAssertEqual(out.all, [#"{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}"#])
+    }
+
+    func testAProgramStillBeingCopiedIsTriedAgain() throws {
+        let execs = Execs(), tries = Flags()
+        var s = server(execs)
+        s.reload?.probe = { _ in tries.add("try"); return tries.all.count > 2 }
+        replace()
+        XCTAssertFalse(s.reloadWhileIdle()); XCTAssertFalse(s.reloadWhileIdle())
+        XCTAssertTrue(s.reloadWhileIdle(), "whole by now")
+        XCTAssertEqual(execs.calls.count, 1)
+    }
+
     func testWhenSwitchingFailsTheNoteComesBack() throws {
         let execs = Execs(); execs.succeed = false
         let s = server(execs)
