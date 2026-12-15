@@ -165,6 +165,8 @@ public struct TestReport: Codable, Sendable, Equatable {
     /// The identities of the tests that passed, where the runner names them; nil when it only gives counts. Kept only
     /// for a run of earlier failures, to tell which of them pass now.
     public var passedTests: [String]?
+    /// Every test by class or file, as the output told them; nil for a runner that only prints dots, or says nothing.
+    public var suites: [TestSuiteRun]?
     public init(passed: Int = 0, failed: Int = 0, skipped: Int = 0, failures: [TestFailure] = [], passedTests: [String]? = nil) {
         self.passed = passed; self.failed = failed; self.skipped = skipped; self.failures = failures; self.passedTests = passedTests
     }
@@ -273,6 +275,7 @@ public struct TestResult: Codable, Sendable, Equatable {
         m.failed = max(0, full.failed - fixed) + newly.count
         m.passed = max(0, full.passed + fixed - newly.count)
         m.passedTests = nil
+        m.suites = TestReport.overlay(full.suites, now.suites)
         r.report = m; r.note = nil
         return r
     }
@@ -399,8 +402,9 @@ public final class TestJob: @unchecked Sendable {
     private var pid: pid_t = 0
     private var stopped = false
     private var lines: [String] = []
+    private var live: TestLive
 
-    public init(plan: TestPlan, root: String, only: [TestFailure] = []) { self.plan = plan; self.root = root; self.only = only }
+    public init(plan: TestPlan, root: String, only: [TestFailure] = []) { self.plan = plan; self.root = root; self.only = only; live = TestLive(tool: plan.tool) }
 
     /// The folder it runs in.
     public var dir: String { plan.folder.isEmpty ? root : root + "/" + plan.folder }
@@ -451,7 +455,7 @@ public final class TestJob: @unchecked Sendable {
         func emit(_ d: Data) {
             let s = LogText.clean(String(decoding: d, as: UTF8.self))
             lock.lock(); if lines.count < 200_000 { lines.append(s) }; lock.unlock()
-            if let shown = TestParse.display(s, tool: plan.tool) { output(shown) }
+            if let shown = TestParse.display(s, tool: plan.tool) { live.read(shown); output(shown) }
         }
         while true {
             let n = read(fds[0], &buf, buf.count)
@@ -487,6 +491,8 @@ public final class TestJob: @unchecked Sendable {
         // Only a run of earlier failures needs the passing tests' names, to merge with the run before.
         let filtered = plan.filters(only)
         if !filtered { report?.passedTests = nil }
+        // Only when it agrees with the report: a layout that was misread isn't shown as fact.
+        if let r = report, live.done == r.total, live.failed == r.failed, !live.suites.isEmpty { report?.suites = live.suites }
         return TestResult(root: root, folder: plan.folder, command: command, started: started, seconds: Date().timeIntervalSince(started),
                           status: stop ? nil : status, cancelled: stop, report: report, onlyFailed: filtered)
     }

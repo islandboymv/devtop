@@ -127,6 +127,8 @@ struct ProjectGlance: View {
     var ports: [UInt16] = []
     let open: (ProjectTab) -> Void
     @State private var snapshots: (count: Int, latest: Date?)?
+    /// The agents that worked here before, latest first.
+    @State private var used: [AgentUse.Last] = []
     @ObservedObject private var tasks = TaskStore.shared
     @ObservedObject private var tests = TestStore.shared
     private var name: String { (root as NSString).lastPathComponent }
@@ -166,8 +168,10 @@ struct ProjectGlance: View {
                 RowDivider()
                 PublicLinksRow(shares: model.shares, ports: ports, open: { model.show(.ports) })
                 RowDivider()
-                GlanceRow(symbol: "sparkles", title: "Agents", value: agents.isEmpty ? "None" : agents.contains(where: \.working) ? "Working" : "Idle",
+                GlanceRow(symbol: "sparkles", title: "Agents", value: agentsText,
                           tone: agents.isEmpty ? nil : agents.contains(where: \.working) ? .good : .neutral, action: { model.show(.agents) })
+                    .help(used.isEmpty ? "No coding agent has worked here yet, as far as Devtop can tell"
+                          : used.map { "\($0.tool): \($0.at.formatted(date: .abbreviated, time: .shortened))" }.joined(separator: "\n"))
                 RowDivider()
                 GlanceRow(symbol: "arrow.triangle.branch", title: "Git", value: git?.summary ?? "Not a repository",
                           action: git?.remote.map { r in { NSWorkspace.shared.open(r) } })
@@ -181,6 +185,11 @@ struct ProjectGlance: View {
         }
         // The full check, as the Health tab runs it, so this line never says "Ready" while the tab finds a problem.
         .task(id: root) { _ = await HealthCard.gather(root, model: model, stacks: model.stacks) }
+        .task(id: "\(root)|\(agents.count)") {
+            if !agents.isEmpty { try? await Task.sleep(for: .seconds(1)) } // the live state comes first
+            used = Demo.on ? [.init(tool: "Claude Code", at: Date().addingTimeInterval(-7200)), .init(tool: "Codex", at: Date().addingTimeInterval(-3 * 86400))]
+                : await Task.detached { [root] in AgentUse.last(root) }.value
+        }
         .task(id: databases.compactMap(\.database).joined(separator: ",")) {
             let dbs = databases.compactMap { d in d.database.map { (d.port, $0) } }
             snapshots = Demo.on ? (4, Date().addingTimeInterval(-7200))
@@ -189,6 +198,16 @@ struct ProjectGlance: View {
                     return (acc.count + s.count, [acc.latest, s.latest].compactMap { $0 }.max())
                 } }.value
         }
+    }
+    /// "Claude Code working", else who was here last and when: "Claude Code · 2 hours ago", "Codex +1 · yesterday".
+    private var agentsText: String {
+        if !agents.isEmpty {
+            let working = agents.filter(\.working), list = working.isEmpty ? agents : working
+            let tools = Set(list.map(\.tool)).sorted()
+            return (tools.count == 1 ? tools[0] : "\(list.count) agents") + (working.isEmpty ? " idle" : " working")
+        }
+        guard let last = used.first else { return "None yet" }
+        return last.tool + (used.count > 1 ? " +\(used.count - 1)" : "") + " · " + last.at.formatted(.relative(presentation: .named))
     }
     /// The last runs of the project's tests: running, failures, all passed, or not run.
     private var testsGlance: (text: String, tone: Tone?) {

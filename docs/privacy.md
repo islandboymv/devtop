@@ -22,6 +22,7 @@ All under `~/Library/Application Support/Devtop` and `~/Library/Logs/Devtop`, re
 
 - `history.sqlite`: one row a minute for each project (CPU and memory), build durations and response times. Kept 30 days (builds 180 days). Clear it in Settings › Data.
 - `agents.json`: coding-agent session timelines (process names and ports, never conversations). Kept 7 days.
+- `agents-used.json`: for each project, which coding agents worked on it and when each last did. For work from before Devtop was installed, the project page also looks at the dates of the files in `~/.claude/projects`, never at what they say.
 - `stacks.json`, `running.json`: your saved stacks and what Devtop started.
 - Logs of stack parts you start.
 - `Domains/`: your local domains (`routes.json`), their settings, and Devtop's certificate authority and certificates (`Certificates/`, private keys readable only by you). devtopd's log is `~/Library/Logs/Devtop/devtopd.log`. Requests through your domains are kept in memory only (the last 1,000), for Domains › Activity.

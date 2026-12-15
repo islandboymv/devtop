@@ -44,7 +44,10 @@ public struct Leftover: Identifiable, Sendable, Equatable {
 
 public final class AgentTracker: @unchecked Sendable {
     public private(set) var records: [AgentRecord] = []
+    /// Each project's agents and when they last worked, for longer than the timelines are kept (see `AgentUse`).
+    public private(set) var uses: AgentUse.Log = [:]
     private let file: String?
+    private var usesFile: String? { file.map { ($0 as NSString).deletingLastPathComponent + "/agents-used.json" } }
     private var owner: [ProcKey: String] = [:]   // child → record id
     private var active: [ProcKey: Date] = [:]    // leftover → when it last did any work (or was first seen)
     /// How long a leftover must do nothing before it is called quiet.
@@ -54,6 +57,8 @@ public final class AgentTracker: @unchecked Sendable {
     public init(file: String? = nil) {
         self.file = file
         if let file, let d = FileManager.default.contents(atPath: file), let r = try? JSONDecoder().decode([AgentRecord].self, from: d) {
+            uses = AgentUse.read(usesFile!)
+            for rec in r { AgentUse.note(rec, &uses) }
             let cutoff = Date().addingTimeInterval(-7 * 86400)
             records = r.filter { ($0.ended ?? Date()) > cutoff }
             for rec in records { for c in rec.children { owner[ProcKey(pid: c.pid, start: c.start)] = rec.id } }
@@ -67,6 +72,7 @@ public final class AgentTracker: @unchecked Sendable {
         let live = Dictionary(sessions.map { ("\($0.proc.pid):\($0.proc.key.start)", $0) }, uniquingKeysWith: { a, _ in a })
         for s in sessions {
             let id = "\(s.proc.pid):\(s.proc.key.start)"
+            if let root = s.projectRoot, s.working || uses[root]?[s.tool] == nil { AgentUse.note(s.tool, in: root, at: now, &uses) }
             var i = records.firstIndex { $0.id == id }
             if i == nil {
                 records.append(AgentRecord(pid: s.proc.pid, start: s.proc.key.start, tool: s.tool, folder: s.proc.cwd, project: s.project))
@@ -139,6 +145,7 @@ public final class AgentTracker: @unchecked Sendable {
         guard let file, let d = try? JSONEncoder().encode(records) else { return }
         try? FileManager.default.createDirectory(atPath: (file as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
         FileManager.default.createFile(atPath: file, contents: d, attributes: [.posixPermissions: 0o600])
+        if let u = try? JSONEncoder().encode(uses) { FileManager.default.createFile(atPath: usesFile!, contents: u, attributes: [.posixPermissions: 0o600]) }
     }
 
     static func span(_ seconds: TimeInterval) -> String {

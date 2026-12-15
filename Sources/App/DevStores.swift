@@ -10,6 +10,7 @@ final class Watchers: @unchecked Sendable {
     let agents = AgentTracker(file: ProcessInfo.processInfo.environment["DEVTOP_HISTORY"] == nil ? supportFolder + "/agents.json" : nil)
     let trends = Trends(), builds = BuildTracker()
     private var lastSave = Date()
+    private var running = 0
     private var sentRecords = false
     init() {
         // "pid:start" → bytes, so growth is still measured from the right size after Devtop restarts.
@@ -33,6 +34,9 @@ final class Watchers: @unchecked Sendable {
             // history never reached the screen.
             if agents.update(r.sessions) || !sentRecords { r.records = agents.records; sentRecords = true }
             r.leftovers = agents.leftovers(procs)
+            // A session that ended is on file straight away, for the project's "last used".
+            if r.sessions.count < running { lastSave = .distantPast }
+            running = r.sessions.count
         }
         if Module.alerts.isOn { r.insights = trends.update(procs) }
         for l in r.leftovers where !l.proc.listeners.isEmpty {

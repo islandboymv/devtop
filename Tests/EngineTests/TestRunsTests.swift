@@ -568,4 +568,69 @@ final class TestRunnerQuirksTests: XCTestCase {
         XCTAssertEqual(TestDetect.plans(dir).first?.command, ".venv/bin/pytest")
         XCTAssertEqual(TestDetect.plans(dir).first?.tool, .pytest)
     }
+
+    // MARK: Following a run
+
+    private func follow(_ tool: TestTool, _ text: String) -> TestLive {
+        var l = TestLive(tool: tool)
+        for line in text.components(separatedBy: "\n") { l.read(line) }
+        return l
+    }
+    private func counts(_ l: TestLive) -> [Int] { [l.passed, l.failed, l.skipped] }
+
+    func testFollowsLaravelAndPest() {
+        let l = follow(.artisan, """
+        $ php artisan test
+
+           PASS  Tests\\Unit\\LoafTest
+          ✓ rises for 2 hours                                                    0.07s
+          ✓ is weighed ........................................................... 1.20s
+
+           FAIL  Tests\\Feature\\OrderTest
+          ⨯ an order is priced in 3 s                                            0.01s
+          - paid by card → needs a key
+          ! warns about old flour                                                0.02s
+          ✓ empty
+          ────────────────────────────────────────────────────────────────────
+           FAILED  Tests\\Feature\\OrderTest > an order is priced
+          ✓ quoted in the failure
+
+          Tests:    1 failed, 1 skipped, 4 passed (9 assertions)
+        """)
+        XCTAssertEqual(counts(l), [4, 1, 1])
+        XCTAssertEqual(l.suites.map(\.name), ["Tests\\Unit\\LoafTest", "Tests\\Feature\\OrderTest"])
+        XCTAssertEqual(l.suites[0].tests.map(\.name), ["rises for 2 hours", "is weighed"])
+        XCTAssertEqual(l.suites[0].seconds ?? 0, 1.27, accuracy: 0.001)
+        XCTAssertEqual(l.failures.map(\.name), ["an order is priced in 3 s"])
+    }
+
+    func testFollowsTheOtherRunners() {
+        let dots = follow(.phpunit, "PHPUnit 11.0\n\n..F.S..........  15 / 40 ( 37%)\n.......")
+        XCTAssertEqual(counts(dots), [20, 1, 1]); XCTAssertEqual(dots.total, 40)
+        let v = follow(.vitest, " ✓ src/oven.test.ts (3 tests) 12ms\n ❯ |web| src/till.test.ts (4 tests | 1 failed | 1 skipped) 1.5s\n   × adds tax 4ms\n\n⎯⎯ Failed Tests 1 ⎯⎯\n ✓ again.test.ts (9 tests) 1ms")
+        XCTAssertEqual(counts(v), [5, 1, 1]); XCTAssertEqual(v.suites[1].name, "src/till.test.ts"); XCTAssertEqual(v.suites[1].seconds, 1.5); XCTAssertEqual(v.failures.map(\.name), ["adds tax"])
+        let j = follow(.jest, "PASS src/oven.test.js (1.2 s)\n  oven\n    ✓ heats up (5 ms)\n    ○ skipped cools down\nFAIL src/till.test.js\n  ✕ adds tax (2 ms)\n  ● till › adds tax\n    - Expected\n    ✓ not a test\nTest Suites: 1 failed")
+        XCTAssertEqual(counts(j), [1, 1, 1]); XCTAssertEqual(j.suites[0].tests.map(\.name), ["heats up", "cools down"])
+        let p = follow(.pytest, "collected 9 items\n\ntests/test_oven.py ..F.s  [ 55%]\ntests/test_till.py ....  [100%]\n\n=== FAILURES ===\n....")
+        XCTAssertEqual(counts(p), [7, 1, 1]); XCTAssertEqual(p.total, 9)
+        XCTAssertEqual(counts(follow(.pytest, "tests/test_oven.py::test_heat[a b] PASSED [ 50%]\ntests/test_oven.py::test_cool FAILED [100%]")), [1, 1, 0])
+        let g = follow(.go, "=== RUN   TestHeat\n--- PASS: TestHeat (0.02s)\n--- FAIL: TestCool (0.00s)\nFAIL\nFAIL\texample.com/oven\t0.31s\n--- SKIP: TestTill (0.00s)\nok  \texample.com/till\t(cached)")
+        XCTAssertEqual(counts(g), [1, 1, 1]); XCTAssertEqual(g.suites.map(\.name), ["example.com/oven", "example.com/till"]); XCTAssertEqual(g.suites[0].seconds, 0.31)
+        let c = follow(.cargo, "running 3 tests\ntest oven::tests::heats ... ok\ntest oven::tests::cools ... FAILED\ntest smoke ... ignored")
+        XCTAssertEqual(counts(c), [1, 1, 1]); XCTAssertEqual(c.total, 3); XCTAssertEqual(c.suites.map(\.name), ["oven::tests", "tests"])
+        let s = follow(.swift, "Test Case '-[OvenTests.HeatTests testHeats]' passed (0.003 seconds).\nTest Case 'HeatTests.testCools' failed (0.1 seconds)\n✔ Test \"Till adds up\" passed after 0.001 seconds.\n✔ Test run with 1 test passed after 0.001 seconds.")
+        XCTAssertEqual(counts(s), [2, 1, 0])
+        // Other output is left alone.
+        XCTAssertEqual(follow(.other, "Building…\nDone in 3s").done, 0)
+        XCTAssertEqual(follow(.artisan, "Deprecated: thing\n  - not a test").done, 0)
+    }
+
+    /// A re-run of the failures is written over the full run, file by file.
+    func testARerunUpdatesTheFiles() {
+        var full = TestReport(passed: 1, failed: 1, failures: [TestFailure(name: "b", suite: "S", message: "", key: "b")])
+        full.suites = [TestSuiteRun(name: "S", tests: [.init(name: "a", state: .passed, seconds: 1), .init(name: "b", state: .failed)])]
+        var now = TestReport(passed: 1, passedTests: ["S|b"]); now.suites = [TestSuiteRun(name: "S", tests: [.init(name: "b", state: .passed, seconds: 2)])]
+        let m = TestResult(root: "/r", folder: "", command: "t", started: Date(), seconds: 1, status: 0, report: now, onlyFailed: true).merged(after: full)
+        XCTAssertEqual(m.report?.suites?.first?.passed, 2); XCTAssertEqual(m.report?.suites?.first?.failed, 0); XCTAssertEqual(m.report?.suites?.first?.seconds, 3)
+    }
 }

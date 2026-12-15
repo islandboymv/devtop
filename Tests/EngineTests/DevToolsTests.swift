@@ -329,6 +329,25 @@ final class DevToolsTests: XCTestCase {
         XCTAssertFalse(AgentTracker.scratch("/Users/x/dev/app"))
     }
 
+    func testRemembersWhichAgentsWorkedOnAProject() throws {
+        let dir = NSTemporaryDirectory() + "agents-\(UUID().uuidString)", root = "/dev/kiln.app/my_shop", now = Date()
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let t = AgentTracker(file: dir + "/agents.json")
+        func session(_ tool: String, cpu: Double) -> AgentSession { AgentSession(proc: proc(7, tool, cwd: root, root: root, cpu: cpu, start: 5), tool: tool, children: []) }
+        t.update([session("Codex", cpu: 20)], now: now.addingTimeInterval(-9 * 86400))
+        t.update([session("Codex", cpu: 0)], now: now.addingTimeInterval(-9 * 86400 + 500)) // idle isn't work
+        t.update([]); t.save()
+        let claude = dir + "/claude", sessions = claude + "/-dev-kiln-app-my-shop"
+        try FileManager.default.createDirectory(atPath: sessions, withIntermediateDirectories: true)
+        XCTAssertEqual(AgentUse.last(root, log: AgentUse.read(dir + "/agents-used.json"), claude: claude).map(\.tool), ["Codex"])
+        FileManager.default.createFile(atPath: sessions + "/a.jsonl", contents: Data())
+        // A new tracker (Devtop restarted) keeps it.
+        let used = AgentUse.last(root, log: AgentTracker(file: dir + "/agents.json").uses, claude: claude)
+        XCTAssertEqual(used.map(\.tool), ["Claude Code", "Codex"])
+        XCTAssertEqual(used[1].at.timeIntervalSince(now), -9 * 86400, accuracy: 1)
+        XCTAssertEqual(AgentUse.last("/dev/kiln.app/other", log: t.uses, claude: claude), [])
+    }
+
     func testLeftoverGoesQuietAfterTenIdleMinutes() {
         let t = AgentTracker(), now = Date()
         let idle = { (cpu: Double?) in self.proc(300, "node", command: "node server.js", cwd: "/private/tmp/codex-501/x/scratchpad/app", cpu: cpu, ports: [4020], start: 9) }
