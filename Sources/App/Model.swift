@@ -248,6 +248,8 @@ struct Digest {
     @Published var tabRequest: ProjectTab?
     /// The repository for the Git tab to show, for a project that has several.
     @Published var repoRequest: String?
+    /// Open the Git tab on CI/CD, from a notification.
+    @Published var buildsRequest = false
     @Published var diagnosing = false
     @Published var diagnoseSheet = false
     /// Text the command palette types in when it opens (demo tour only).

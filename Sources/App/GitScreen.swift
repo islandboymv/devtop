@@ -7,6 +7,7 @@ struct GitScreen: View {
     @ObservedObject var model: Model
     @ObservedObject var stacks: StackStore
     @ObservedObject private var store = GitWorkStore.shared
+    @ObservedObject private var ci = CIStore.shared
     @State private var projects: [String] = []
     @State private var loaded = false
     @State private var allQuiet = false
@@ -26,7 +27,9 @@ struct GitScreen: View {
         // A folder of repositories is one line that opens; it's work to finish when any of them is.
         let groups = Dictionary(grouping: hits, by: \.project).map { k, v in Family(project: k, entries: v, of: all.filter { $0.project == k }.count) }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-        let busy = groups.filter { $0.entries.contains(where: \.state.needsAttention) }, quiet = groups.filter { !$0.entries.contains(where: \.state.needsAttention) }
+        let todo = { (g: Family) in g.entries.contains { $0.state.needsAttention || ci.state($0.state) == .failed } }
+        let red = { (g: Family) in g.entries.contains { ci.state($0.state) == .failed } }
+        let busy = groups.filter(red) + groups.filter { todo($0) && !red($0) }, quiet = groups.filter { !todo($0) }
         Group {
             if !loaded && all.isEmpty { Loading(text: "Reading your repositories…") }
             else if all.isEmpty { Empty(title: "No repositories yet", icon: "arrow.triangle.branch", text: "Projects kept in git show here: saved ones, running ones, and those in \((folder as NSString).abbreviatingWithTildeInPath).") }
@@ -37,6 +40,12 @@ struct GitScreen: View {
                         HStack(alignment: .top) {
                             Notice(symbol: n.tone == .good ? "checkmark.circle.fill" : "info.circle.fill", tone: n.tone, title: n.title, text: n.text)
                             IconButton("xmark", "Close") { store.sweepNote = nil }
+                        }.padding(Metrics.cardPadding).contentPanel(cornerRadius: Metrics.radius)
+                    }
+                    if let n = ci.sweepNote {
+                        HStack(alignment: .top) {
+                            Notice(symbol: n.tone == .good ? "checkmark.circle.fill" : "exclamationmark.triangle.fill", tone: n.tone, title: n.title, text: n.text)
+                            IconButton("xmark", "Close") { ci.sweepNote = nil }
                         }.padding(Metrics.cardPadding).contentPanel(cornerRadius: Metrics.radius)
                     }
                     SectionCard(title: "Work to finish", detail: "\(busy.count)") { actions(all) } content: {
@@ -60,7 +69,9 @@ struct GitScreen: View {
                 let saved = stacks.stacks.map(\.root), running = model.digests.digest.projects.map(\.root), folder = folder
                 let list = Demo.on ? Demo.git.keys.sorted() + [Demo.dev + "/docs"] : await GitWorkStore.away { Self.projects(saved: saved, running: running, folder: folder) }
                 if list != projects { projects = list }
-                await store.refresh(all: list); loaded = true
+                await store.refresh(all: list)
+                if !loaded, UserDefaults.standard.bool(forKey: "demoCheckCI") { ci.check(entries.map(\.state)) }
+                loaded = true
                 repeat { try? await Task.sleep(for: .seconds(30)) } while !NSApp.isActive && !Task.isCancelled
             }
         }
@@ -104,6 +115,8 @@ struct GitScreen: View {
         return HStack(spacing: 8) {
             if let w = store.sweep { ProgressView().controlSize(.small); Text("\(w.done) of \(w.of)").font(.caption).monospacedDigit().foregroundStyle(.secondary) }
             if pull > 0 { Button("Pull \(pull)") { store.pullAll(all.map { ($0.project, $0.state) }) }.secondaryAction().help("Brings in the remote's commits for the repositories with nothing changed here. The others are left for you.") }
+            if let w = ci.sweep { ProgressView().controlSize(.small); Text("\(w.done) of \(w.of)").font(.caption).monospacedDigit().foregroundStyle(.secondary) }
+            Button("Check CI/CD") { ci.check(all.map(\.state)) }.secondaryAction().disabled(ci.sweep != nil).help("Asks GitHub how the latest runs went for the branch each repository is on")
             Button("Fetch All") { store.fetchAll(all.map { ($0.project, $0.state) }) }.secondaryAction().help("Asks every remote what's new. Your files aren't changed.")
         }.controlSize(.small).disabled(store.sweep != nil)
     }
@@ -123,7 +136,9 @@ struct GitScreen: View {
                         Spacer(minLength: 8)
                         let l = g.entries.map(\.state), files = l.reduce(0) { $0 + $1.files.count }, push = l.reduce(0) { $0 + $1.toPush }, pull = l.reduce(0) { $0 + $1.behind }
                         if l.contains(where: { store.busy[$0.id] != nil }) { ProgressView().controlSize(.mini) }
+                        let red = l.filter { ci.state($0) == .failed }.count
                         HStack(spacing: 6) {
+                            if red > 0 { StatusTag("CI failed in \(red)", .critical) }
                             if files > 0 { StatusTag("\(files) changed", .warning) }
                             if push > 0 { StatusTag("\(push) to push", .info) }
                             if pull > 0 { StatusTag("\(pull) to pull", .info) }

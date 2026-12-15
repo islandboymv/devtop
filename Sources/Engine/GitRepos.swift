@@ -35,15 +35,18 @@ enum GitCLI {
     }
 
     static func run(_ root: String, _ args: [String], input: String? = nil, timeout: Double = 30, reading: Bool = true, cancel: GitCancel? = nil) -> Output {
+        launch(binary, ["-C", root, "-c", "core.quotePath=false"] + (reading ? ["-c", "core.fsmonitor=false"] : []) + args, environment: environment(reading: reading), input: input, timeout: timeout, cancel: cancel)
+    }
+    static func launch(_ tool: String, _ args: [String], environment: [String: String], input: String? = nil, timeout: Double, cancel: GitCancel? = nil) -> Output {
         let p = Process(), out = Pipe(), err = Pipe()
-        p.executableURL = URL(fileURLWithPath: binary)
-        p.arguments = ["-C", root, "-c", "core.quotePath=false"] + (reading ? ["-c", "core.fsmonitor=false"] : []) + args
-        p.environment = environment(reading: reading)
+        p.executableURL = URL(fileURLWithPath: tool)
+        p.arguments = args
+        p.environment = environment
         p.standardOutput = out; p.standardError = err
         let stdin = input.map { _ in Pipe() }
         p.standardInput = stdin ?? FileHandle.nullDevice
         let ended = p.signalsEnd()
-        guard cancel?.cancelled != true, (try? p.run()) != nil else { return Output(status: -1, data: Data(), err: "git couldn't be started.") }
+        guard cancel?.cancelled != true, (try? p.run()) != nil else { return Output(status: -1, data: Data(), err: "\((tool as NSString).lastPathComponent) couldn't be started.") }
         cancel?.attach(p)
         let o = Box(), e = Box(), group = DispatchGroup()
         for (pipe, box) in [(out, o), (err, e)] { DispatchQueue.global().async(group: group) { box.set(pipe.fileHandleForReading.readDataToEndOfFile()) } }

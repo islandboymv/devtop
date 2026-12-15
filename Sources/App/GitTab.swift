@@ -9,6 +9,7 @@ struct GitTab: View {
     let model: Model
     @ObservedObject var stacks: StackStore
     @ObservedObject private var store = GitWorkStore.shared
+    @ObservedObject private var ci = CIStore.shared
     @State private var chosen: String?
     @State private var view = Part.changes
     @State private var loaded = false
@@ -16,7 +17,7 @@ struct GitTab: View {
     @State private var startProblem: String?
     /// The app of a monorepo everything below keeps to; nil for the whole repository.
     @State private var app: String?
-    enum Part: String, CaseIterable { case changes = "Changes", history = "History", branches = "Branches", saved = "Set Aside" }
+    enum Part: String, CaseIterable { case changes = "Changes", history = "History", branches = "Branches", builds = "CI/CD", saved = "Set Aside" }
 
     var body: some View {
         let states = store.states[project] ?? []
@@ -34,7 +35,6 @@ struct GitTab: View {
                 }
                 if let s = current(states) {
                     RepoHeader(s: s, project: project, model: model, stacks: stacks, several: states.count > 1)
-                    if !s.apps.isEmpty { AppsCard(s: s, app: $app) }
                     if let n = store.notes[s.id] { NoteCard(s: s, project: project, note: n, model: model) { view = $0 } }
                     if store.after[s.id] != nil { AfterCard(s: s, project: project, model: model, stacks: stacks) }
                     if let o = s.operation { OperationCard(s: s, project: project, operation: o, model: model) }
@@ -43,14 +43,17 @@ struct GitTab: View {
                         HStack(spacing: 5) {
                             Text(p.rawValue).font(.callout.weight(on ? .semibold : .regular)).foregroundStyle(on ? Color.primary : .secondary)
                             let n = p == .changes ? s.apps.first { $0.folder == app }?.changed ?? s.files.count : p == .saved ? s.stashes : 0
+                            if p == .builds, let c = ci.state(s), c != .passed { Circle().fill(Color(nsColor: CILook.tone(c).color)).frame(width: 6, height: 6) }
                             if n > 0 { Text("\(n)").font(.caption2.weight(.semibold)).monospacedDigit().foregroundStyle(.secondary) }
                         }
                     }
+                    if !s.apps.isEmpty, view == .changes || view == .history { AppsCard(s: s, app: $app) }
                     Group {
                         switch view {
                         case .changes: ChangesView(s: s, project: project, model: model, app: s.apps.contains { $0.folder == app } ? app : nil)
                         case .history: HistoryView(s: s, project: project, app: app ?? "")
                         case .branches: BranchesView(s: s, project: project, model: model)
+                        case .builds: CIView(s: s, project: project, model: model)
                         case .saved: SetAsideView(s: s, project: project, model: model)
                         }
                     }
@@ -63,6 +66,7 @@ struct GitTab: View {
         .task(id: project) {
             if let p = UserDefaults.standard.string(forKey: "demoGitPart").flatMap(Part.init(rawValue:)) { view = p }
             chosen = model.repoRequest; model.repoRequest = nil
+            if model.buildsRequest { view = .builds; model.buildsRequest = false }
             await store.refresh(project); loaded = true
             // While the tab is open: files change in an editor, branches in a terminal.
             var took = 0.0
@@ -73,6 +77,7 @@ struct GitTab: View {
                 let at = Date(); await store.refresh(project); took = -at.timeIntervalSinceNow
             }
         }
+        .onReceive(model.$buildsRequest) { b in if b, loaded { view = .builds; DispatchQueue.main.async { model.buildsRequest = false } } }
         .onReceive(model.$repoRequest) { r in if let r, loaded { chosen = r; DispatchQueue.main.async { model.repoRequest = nil } } }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in Task { await store.refresh(project) } }
     }
@@ -151,6 +156,7 @@ struct GitTab: View {
 /// What a repository has waiting, as tags: changed files, commits to push and to pull, or "In sync".
 struct RepoTags: View {
     let s: GitState
+    @ObservedObject private var ci = CIStore.shared
     /// How it compares with its remote, and when that was last asked: "Same as origin/main · checked 5 minutes ago".
     static func standing(_ s: GitState) -> String {
         var p: [String] = []
@@ -166,6 +172,7 @@ struct RepoTags: View {
     var body: some View {
         HStack(spacing: 6) {
             if let o = s.operation { StatusTag(o == .merge ? "Merging" : o.rawValue.capitalized, .critical) }
+            if let c = ci.state(s), c != .cancelled { StatusTag(c == .failed ? "CI failed" : c == .passed ? "CI passed" : c == .waiting ? "CI waiting" : "CI running", CILook.tone(c)).help(ci.report(s)?.failing.joined(separator: ", ") ?? "") }
             if !s.files.isEmpty { StatusTag("\(s.files.count) changed", .warning) }
             if s.toPush > 0 { StatusTag(s.unpublishedBranch ? "\(s.toPush) not published" : "\(s.toPush) to push", .info) }
             if s.behind > 0 { StatusTag("\(s.behind) to pull", .info) }

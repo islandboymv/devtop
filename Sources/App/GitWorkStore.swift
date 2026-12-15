@@ -142,10 +142,13 @@ import SwiftUI
     }
     func push(_ s: GitState, _ project: String, remote: String? = nil) {
         let repo = s.repo
-        Task { _ = await act(s, project, "Pushing…") { c in
-            let t = try GitWork.push(repo, remote: remote, cancel: c)
-            return ((t.existing ? "Pushed to \(t.remote)/\(t.branch)" : "Published \(t.branch) to \(t.remote)", ""), nil)
-        } }
+        Task {
+            let ok = await act(s, project, "Pushing…") { c in
+                let t = try GitWork.push(repo, remote: remote, cancel: c)
+                return ((t.existing ? "Pushed to \(t.remote)/\(t.branch)" : "Published \(t.branch) to \(t.remote)", ""), nil)
+            }
+            if ok, let now = state(s.id) { CIStore.shared.watch(now, project) }
+        }
     }
     func move(_ s: GitState, _ project: String, label: String, _ body: @escaping @Sendable () throws -> GitWork.Pulled) async -> Bool {
         after[s.id] = nil
@@ -229,6 +232,7 @@ import SwiftUI
             if let p { l.failed.append(Self.name(x.project, x.state) + ": " + p.title.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))) }
             let before = x.state
             await swept(x.project, repo.root)
+            if p == nil, verb == "Pushed", let now = state(repo.root) { CIStore.shared.watch(now, x.project) }
             synced[repo.root] = p.map { Synced(text: Self.short($0), tone: .warning) }
                 ?? (verb == "Fetched" ? Self.news(state(repo.root)) : verb == "Pulled" ? Synced(text: "Pulled \(plural(before.behind, "commit"))", tone: .good) : Synced(text: "Pushed \(plural(before.ahead, "commit"))", tone: .good))
         }

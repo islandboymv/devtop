@@ -55,6 +55,7 @@ struct SettingsView: View {
         @AppStorage("backupBeforeMigrate") private var backupBeforeMigrate = true
         @AppStorage("snapshotOnBranchSwitch") private var snapshotOnBranchSwitch = true
         @AppStorage("notifyMail") private var notifyMail = true
+        @AppStorage("notifyBuilds") private var notifyBuilds = true
         @AppStorage("cleanupReminder") private var cleanupReminder = true
         @AppStorage("notifyHealth") private var notifyHealth = true
         @AppStorage("hotKey") private var hotKey = true
@@ -93,6 +94,9 @@ struct SettingsView: View {
                     Toggle("A coding agent finishes its work", isOn: Binding(get: { notifyAgents }, set: { on in
                         notifyAgents = on; if on { Notifier.enable { _ in } }
                     }))
+                    if Module.git.isOn {
+                        Toggle("CI/CD finishes after you push", isOn: Binding(get: { notifyBuilds }, set: { on in notifyBuilds = on; if on { Notifier.enable { _ in } } }))
+                    }
                     if Module.mail.isOn {
                         Toggle("A project sends an email", isOn: Binding(get: { notifyMail }, set: { on in notifyMail = on; if on { Notifier.enable { _ in } } }))
                     }

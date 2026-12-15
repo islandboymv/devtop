@@ -234,7 +234,7 @@ struct ServerEvent: Identifiable {
 /// Problem alerts are off unless the user turns them on in Settings; crash alerts for stacks are on unless turned off.
 @MainActor enum Notifier {
     private static var sent: Set<String> = []
-    static var available: Bool { Bundle.main.bundleIdentifier != nil && !Demo.on }
+    static var available: Bool { Bundle.main.bundleIdentifier != nil && Bundle.main.bundlePath.hasSuffix(".app") && !Demo.on }
 
     /// Sets up the Restart and Show Logs buttons on crash alerts, and what clicking them does. Called once at launch.
     static func setUp() {
@@ -270,6 +270,21 @@ struct ServerEvent: Identifiable {
         let c = UNMutableNotificationContent()
         c.title = title; c.body = body; c.userInfo = ["kind": kind]
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "\(kind)|\(UUID().uuidString)", content: c, trigger: nil))
+    }
+    static var buildAlerts: Bool { UserDefaults.standard.object(forKey: "notifyBuilds") as? Bool ?? true }
+    /// Asks the first time a push is followed, so its result can be shown.
+    static func askOnceForBuilds() {
+        guard available, buildAlerts, !UserDefaults.standard.bool(forKey: "askedNotify") else { return }
+        UserDefaults.standard.set(true, forKey: "askedNotify")
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+    }
+    /// How the runs of a push made in Devtop ended. Clicking it opens them.
+    static func build(project: String, repo: String, title: String, body: String) {
+        guard available, buildAlerts else { return }
+        let c = UNMutableNotificationContent()
+        c.title = title; c.body = body; c.sound = .default
+        c.userInfo = ["kind": "build", "root": project, "repo": repo]
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "build|\(repo)", content: c, trigger: nil))
     }
     static func mailCaught(_ m: CaughtMail) {
         guard available, UserDefaults.standard.object(forKey: "notifyMail") as? Bool ?? true else { return }
@@ -377,6 +392,11 @@ struct ServerEvent: Identifiable {
                 } else {
                     await MainActor.run { Delegate.current?.model.openProject(root, tab: .jobs); NSApp.activate() }
                 }
+                return
+            }
+            if info["kind"] as? String == "build", let root = info["root"] as? String {
+                let repo = info["repo"] as? String
+                await MainActor.run { if let m = Delegate.current?.model { m.repoRequest = repo; m.buildsRequest = true; m.openProject(root, tab: .git) }; NSApp.activate() }
                 return
             }
             if info["kind"] as? String == "storage" {

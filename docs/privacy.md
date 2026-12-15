@@ -44,6 +44,10 @@ Only when you click **Connect** on Agents, Devtop adds a `devtop` entry to that 
 
 Reading never contacts a remote. Devtop fetches, pulls or pushes only when you press that button, to the remotes the repository already has, with the sign-in git already has on this Mac; it never asks for or stores a password. Commits carry the name and email from your git settings, and run the project's own hooks. Copies saved before discarding stay in the repository under `refs/devtop/` and are never pushed.
 
+### CI/CD
+
+Devtop runs `gh` with the account it is signed in to, and never sees its token. It reads runs, jobs, logs, commit checks and the branch's pull request, and keeps them in memory only. Running something again or cancelling it happens on GitHub for everyone, so Devtop asks first. A log goes to a coding agent only when you press Fix with Agent and start it.
+
 ### Fix with Agent
 
 Only when you click **Start Fix**, Devtop runs the agent you chose (Claude Code, Codex, Gemini CLI or OpenCode) in the project folder with the problem and its log. What the agent reads goes to the service it uses, as when you run it yourself. Before and after, Devtop saves the project's files as hidden git objects under `refs/devtop/fixes/` (never pushed, your branch and staging untouched) and keeps copies of its `.env` files in `fixes.json` in Devtop's folder, readable only by you, so Undo can put them back. Diffs on screen mask `.env` values. Forget removes a fix's record.
@@ -69,6 +73,7 @@ Devtop makes network requests only:
 - to the local Docker socket,
 - while a tunnel (ngrok or cloudflared) is running, to that tunnel's own API on `127.0.0.1`, to read its public address. Nothing leaves your Mac,
 - to a repository's own remotes, when you press Fetch, Pull, Push or Publish,
+- to GitHub, through its `gh` command, while a project's CI/CD page is open, when you press Check CI/CD, and after a push made in Devtop until its runs have finished (at most an hour),
 - for reverse DNS on the Network screen, to show host names,
 - while SSH is open, to each server in your SSH config on its SSH port, to see whether it answers (no login),
 - when you click **Share** on a part: Devtop runs Cloudflare's `cloudflared` quick tunnel, which connects to Cloudflare and gives that one server a temporary public address until you stop it or quit Devtop. Anyone with the address can reach the server meanwhile. Nothing is shared until you click,
