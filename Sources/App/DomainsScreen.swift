@@ -85,7 +85,7 @@ struct DomainsScreen: View {
         return HStack(spacing: 0) {
             SummaryFigure(icon: "link", title: "Domains", value: "\(store.routes.count)", secure == 0 ? "none with HTTPS" : "\(secure) with HTTPS", Theme.network)
             SummaryFigure(icon: "bolt.horizontal", title: "Answering", value: "\(answering)", store.routes.isEmpty ? "nothing set up" : "of \(store.routes.count)" + (off > 0 ? ", \(off) off" : ""), Theme.cpu)
-            SummaryFigure(icon: "arrow.left.arrow.right", title: "Requests", value: "\(recent.count)", recent.isEmpty ? "in the last hour" : "in the last hour, \(recent.filter { $0.status >= 500 || $0.error != nil }.count) failed", Theme.memory)
+            SummaryFigure(icon: "arrow.left.arrow.right", title: "Requests", value: "\(recent.count)", recent.isEmpty ? "in the last hour" : "in the last hour, \(recent.filter(\.failed).count) failed", Theme.memory)
             SummaryFigure(icon: store.ready ? "checkmark.seal" : "wrench.and.screwdriver", title: "Setup", value: !store.installed ? "Not set up" : failing == 0 ? "Ready" : "\(failing) to fix",
                           store.forwarded ? "on ports 80 and 443" : "addresses need a port", failing == 0 && store.installed ? Tone.good.color : Tone.warning.color)
         }.card()
@@ -129,7 +129,7 @@ struct DomainsScreen: View {
             SectionCard("Domains", detail: "\(store.routes.count)") {
                 VStack(spacing: 0) {
                     ForEach(store.routes) { r in
-                        DomainCard(route: r, store: store, procs: procs, edit: { editing = $0 }, delete: { deleting = $0 }, starter: starter(r), adder: adder(r))
+                        DomainCard(route: r, store: store, procs: procs, edit: { editing = $0 }, delete: { deleting = $0 }, starter: starter(r), adder: adder(r), idle: idle(r))
                         if r.id != store.routes.last?.id { RowDivider() }
                     }
                 }
@@ -539,6 +539,17 @@ extension DomainsScreen {
         }
     }
 
+    /// What to say of a domain whose port nothing listens on. Its project being stopped is no problem: the address stays
+    /// and answers again when the project starts. A crash, or a part that runs without opening its port, is one.
+    func idle(_ r: DomainRoute) -> (String, Tone) {
+        for st in model.stacks.stacks {
+            guard let p = st.parts.first(where: { $0.port != nil && $0.port == r.localPort }) else { continue }
+            if model.stacks.runner.started(st.root, p.name) != nil { return ("Not answering", .warning) }
+            if model.stacks.crashes[st.root + "|" + p.name] != nil { return ("Crashed", .critical) }
+        }
+        return ("Stopped", .neutral)
+    }
+
     /// The saved stack with a part on the domain's port, to start when nothing answers there.
     func starter(_ r: DomainRoute) -> (name: String, start: () -> Void)? {
         guard let port = r.localPort, let st = model.stacks.stacks.first(where: { $0.parts.contains { $0.port == port } }) else { return nil }
@@ -549,6 +560,11 @@ extension DomainsScreen {
 
 /// A request picked for the inspector (AccessEntry has no identity of its own).
 struct Inspected: Identifiable { let entry: AccessEntry; var id: String { entry.id ?? "\(entry.time.timeIntervalSince1970)\(entry.path)" } }
+
+extension AccessEntry {
+    /// Asked while the app was stopped, as a tab left open does, isn't a failure of the app.
+    var failed: Bool { (status >= 500 || error != nil) && error?.hasPrefix("Nothing is listening on port") != true }
+}
 
 /// One domain, drawn as the trip a request takes: the address you open, Devtop, and the app that answers, with chips for
 /// what a developer checks first (HTTPS and its certificate, whether the address needs a port, wildcards and paths) and
@@ -563,6 +579,8 @@ struct DomainCard: View {
     var starter: (name: String, start: () -> Void)? = nil
     /// When no saved part starts on the port: opens the project's stack with a new part on it, to say how.
     var adder: (() -> Void)? = nil
+    /// Shown while nothing listens on the port.
+    var idle: (String, Tone) = ("Stopped", .neutral)
     @State private var width: CGFloat = 0
 
     var body: some View {
@@ -586,7 +604,7 @@ struct DomainCard: View {
     }
 
     private func state(_ r: DomainRoute, _ app: Proc?) -> (String, Tone) {
-        return !r.enabled ? ("Off", .neutral) : r.localPort != nil && app == nil ? ("Not running", .warning) : ("Answering", .good)
+        return !r.enabled ? ("Off", .neutral) : r.localPort != nil && app == nil ? idle : ("Answering", .good)
     }
 
     private func wide(_ r: DomainRoute, url: String, app: Proc?) -> some View {
@@ -739,7 +757,7 @@ struct DomainCard: View {
     /// The last hour of requests: how many, the last one, and any problems.
     @ViewBuilder private func activity(_ r: DomainRoute, short: Bool = false) -> some View {
         let hits = store.logs.filter { $0.route == r.id && $0.time > Date() - 3600 }
-        let problems = hits.filter { $0.status >= 500 || $0.error != nil }.count
+        let problems = hits.filter(\.failed).count
         if short {
             HStack(spacing: 4) {
                 Image(systemName: "waveform.path.ecg")

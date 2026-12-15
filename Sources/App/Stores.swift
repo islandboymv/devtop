@@ -387,11 +387,13 @@ struct ServerEvent: Identifiable {
                 return
             }
             guard let root = info["root"] as? String, let part = info["part"] as? String else { return }
-            let action = r.actionIdentifier
+            let action = r.actionIdentifier, running = info["running"] as? Bool ?? false
             await MainActor.run {
                 guard let model = Delegate.current?.model else { return }
                 let name = (root as NSString).lastPathComponent
-                if action == "restart" { model.stacks.restart(root: root, part: part, procs: model.live.snapshot?.procs ?? []) }
+                if action == "restart", running, let st = model.stacks.stacks.first(where: { $0.root == root }), let p = st.parts.first(where: { $0.name == part }) {
+                    model.stacks.restartRunning(st, p, model: model)
+                } else if action == "restart" { model.stacks.restart(root: root, part: part, procs: model.live.snapshot?.procs ?? []) }
                 else {
                     model.show(.projects)
                     model.showLogs("\(name) · \(part)", extra: [LogSource(name: "Output of \(part)", path: StackRunner.logPath(root, part))])
@@ -408,6 +410,10 @@ struct ServerEvent: Identifiable {
         guard UserDefaults.standard.bool(forKey: "notify"), available else { return }
         for i in list where [.conflict, .cpu, .memory, .runaway, .leak, .leftover, .wrongPort].contains(i.kind) && sent.insert(i.id).inserted {
             let c = UNMutableNotificationContent(); c.title = i.title; c.body = i.text
+            if i.kind == .leak, let model = Delegate.current?.model, let (st, p) = model.stacks.part(of: i.key, procs: model.live.snapshot?.procs ?? []) {
+                c.categoryIdentifier = "crash" // Restart and Show Logs
+                c.userInfo = ["root": st.root, "part": p.name, "running": true]
+            }
             UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: i.id, content: c, trigger: nil))
         }
     }

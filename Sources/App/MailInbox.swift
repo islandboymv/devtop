@@ -108,7 +108,7 @@ struct MailScreen: View {
     @AppStorage("mailListWidth") private var savedListWidth = 330.0
     /// The width you chose, kept narrower on a small window so the reader keeps room.
     private var listWidth: CGFloat { windowSize.width > 0 && windowSize.width < 1100 ? min(savedListWidth, 260) : savedListWidth }
-    enum Shown: String, CaseIterable { case html = "HTML", text = "Text", headers = "Headers", source = "Source" }
+    enum Shown: String, CaseIterable { case html = "HTML", text = "Text", headers = "Headers", source = "Source", check = "Check" }
 
     var body: some View {
         let q = model.query.lowercased()
@@ -162,7 +162,7 @@ struct MailScreen: View {
     }
 
     private func readerViews(_ m: CaughtMail) -> some View {
-        let options = Shown.allCases.filter { $0 != .html || m.html != nil }
+        let options = Shown.allCases.filter { ($0 != .html && $0 != .check) || m.html != nil }
         return Segments(options: options, selection: Binding(get: { options.contains(showing) ? showing : .text }, set: { showing = $0 }), width: 74) { s, on in
             Text(s.rawValue).font(.callout.weight(on ? .semibold : .regular))
         }
@@ -255,7 +255,7 @@ struct MailScreen: View {
                     if !m.attachments.isEmpty { Label(m.attachments.joined(separator: ", "), systemImage: "paperclip").font(.caption).foregroundStyle(.secondary) }
                 }
                 let problems = MailChecks.check(m)
-                if !problems.isEmpty {
+                if !problems.isEmpty, showing != .check || m.html == nil { // the Check tab lists them itself
                     VStack(alignment: .leading, spacing: 3) {
                         ForEach(problems, id: \.self) { p in
                             Label(p, systemImage: "exclamationmark.triangle.fill").font(.caption)
@@ -275,7 +275,7 @@ struct MailScreen: View {
                 }
                 Divider()
                 Group {
-                    switch m.html != nil || showing != .html ? showing : .text {
+                    switch m.html != nil || (showing != .html && showing != .check) ? showing : .text {
                     case .html:
                         let page = MailHTML(html: MailHTML.resolvingInline(m.html ?? "", m.inline), dark: dark, phone: phone)
                             .background(dark ? Color(white: 0.12) : Color.white)
@@ -293,6 +293,7 @@ struct MailScreen: View {
                         }
                     case .text: monospace(m.text ?? "This email has no plain-text part.", mono: false)
                     case .headers: MailHeaders(mail: m)
+                    case .check: MailCheckView(mail: m)
                     case .source: CodeBlock(styled: MailSource.styled(m.raw), scrolls: true)
                     }
                 }

@@ -11,6 +11,17 @@ final class Watchers: @unchecked Sendable {
     let trends = Trends(), builds = BuildTracker()
     private var lastSave = Date()
     private var sentRecords = false
+    init() {
+        // "pid:start" → bytes, so growth is still measured from the right size after Devtop restarts.
+        guard !Demo.on else { return }
+        for (k, v) in UserDefaults.standard.dictionary(forKey: "settledMemory") ?? [:] {
+            let p = k.split(separator: ":")
+            if p.count == 2, let pid = Int32(p[0]), let start = UInt64(p[1]), let n = v as? NSNumber { trends.settled[ProcKey(pid: pid, start: start)] = n.uint64Value }
+        }
+        trends.settledChanged = { s in
+            UserDefaults.standard.set(Dictionary(uniqueKeysWithValues: s.map { ("\($0.key.pid):\($0.key.start)", NSNumber(value: $0.value)) }), forKey: "settledMemory")
+        }
+    }
     struct Result { var leftovers: [Leftover] = []; var insights: [Insight] = []; var records: [AgentRecord]?; var finished: [BuildRun] = []; var sessions: [AgentSession] = [] }
 
     func update(_ procs: [Proc], history: History?) -> Result {
@@ -211,6 +222,28 @@ final class Watchers: @unchecked Sendable {
     func restart(root: String, part: String, procs: [Proc]) {
         guard let st = stacks.first(where: { $0.root == root }), let p = st.parts.first(where: { $0.name == part }) else { return }
         start(st, parts: [p], procs: procs)
+    }
+    /// The saved part a process serves, by the ports it listens on.
+    func part(of key: ProcKey, procs: [Proc]) -> (stack: Stack, part: StackPart)? {
+        guard let proc = procs.first(where: { $0.key == key }) else { return nil }
+        let ports = Set(proc.listeners.map(\.port))
+        for st in stacks where proc.projectRoot == st.root || proc.cwd == st.root || proc.cwd.hasPrefix(st.root + "/") {
+            if let p = st.parts.first(where: { $0.port.map(ports.contains) ?? false }) { return (st, p) }
+        }
+        return nil
+    }
+    /// Stops a running part and starts it again once it has really gone; leaves it alone if it doesn't go.
+    func restartRunning(_ stack: Stack, _ part: StackPart, model: Model) {
+        stop(stack, parts: [part], model: model)
+        Task {
+            for _ in 0..<40 {
+                try? await Task.sleep(for: .milliseconds(500))
+                let procs = model.live.snapshot?.procs ?? []
+                if case .stopped = state(part, stack.root, procs: procs), !(part.port.map { Health.connects($0, timeout: 0.2) } ?? false) {
+                    start(stack, parts: [part], procs: procs); return
+                }
+            }
+        }
     }
     /// A port move waiting for the user to look at the file edits it needs.
     struct PendingMove: Identifiable { let stack: Stack, part: StackPart, port: UInt16, folder: String, changes: [PortMove.Change]; var id: String { stack.root + "|" + part.name } }

@@ -159,6 +159,35 @@ Devtop shows brand logos for the servers and tools it recognises (Sources/App/Lo
 All product names, logos and brands are property of their respective owners and are used only to identify the
 software they belong to. Their use does not imply endorsement.
 
+## Can I email
+
+The results behind the Check tab for caught mail (Sources/Engine/MailSupportData.swift) are generated from the data of
+[Can I email](https://www.caniemail.com) ([source](https://github.com/hteumeuleu/caniemail)), used under the MIT License:
+
+```
+MIT License
+
+Copyright (c) 2019 Rémi Parmentier
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ## Local domains: SwiftNIO, SwiftNIO SSL, Swift Certificates, Swift Crypto, Swift ASN.1, Swift Atomics, Swift Collections, Swift System
 
 devtopd, the part of Devtop that serves local domains, is built with these Apple open-source packages, all under the Apache License 2.0 (full text below). SwiftNIO SSL includes BoringSSL, whose licence is at https://boringssl.googlesource.com/boringssl/+/refs/heads/master/LICENSE. Their NOTICE files follow.

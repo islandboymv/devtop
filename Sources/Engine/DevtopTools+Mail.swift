@@ -59,6 +59,36 @@ extension DevtopTools {
         return out.joined(separator: "\n\n────────\n\n") + cursor
     }
 
+    static func checkMail(_ a: [String: Any], _ env: Env) throws -> String {
+        let filter = MailFilter(a)
+        var platforms = Set(MailSupport.Platform.allCases)
+        if let names = a["platforms"] as? [String], !names.isEmpty {
+            platforms = Set(try names.map { n in
+                guard let p = MailSupport.Platform.allCases.first(where: { $0.rawValue.lowercased() == n.lowercased() }) else {
+                    throw ToolFailure("“\(n)” isn't one of the platforms: \(MailSupport.Platform.allCases.map(\.rawValue).joined(separator: ", ")).")
+                }
+                return p
+            })
+        }
+        guard let m = mailFiles(env.mail).lazy.compactMap({ loadMail($0) }).first(where: { filter.matches($0) }) else { return "No mail\(filter.words) yet to check." }
+        var out = ["\(m.subject)\nTo: \(m.to.joined(separator: ", "))\nReceived: \(ISO8601DateFormatter().string(from: m.received))"]
+        let warnings = MailChecks.check(m)
+        if !warnings.isEmpty { out.append("To fix:\n" + warnings.map { "- " + $0 }.joined(separator: "\n")) }
+        guard let html = m.html else { return (out + ["It's plain text only, so there's no HTML to check."]).joined(separator: "\n\n") }
+        let r = MailSupport.check(html, platforms: platforms)
+        out.append("HTML and CSS: \(String(format: "%.1f", r.supported))% supported, \(String(format: "%.1f", r.partly))% partly, \(String(format: "%.1f", r.unsupported))% not (\(r.findings.count) features used, \(r.tests) tests)")
+        let shown = r.problems.prefix(25)
+        if !shown.isEmpty {
+            out.append("Most widely broken first:\n" + shown.map { f in
+                "- \(f.title) (line \(f.lines.prefix(6).map(String.init).joined(separator: ", "))\(f.lines.count > 6 ? " and \(f.lines.count - 6) more" : ""))"
+                    + (f.none > 0 ? "\n  not in \(f.missingIn)" : "") + (f.partial > 0 ? "\n  partly in \(f.partialIn)" : "") + "\n  \(f.url.absoluteString)"
+            }.joined(separator: "\n"))
+            if r.problems.count > shown.count { out.append("\(r.problems.count - shown.count) smaller ones not shown.") }
+            out.append("Not everything here needs fixing: a feature an app ignores is fine when the email still reads well without it, such as rounded corners in Outlook.")
+        }
+        return out.joined(separator: "\n\n")
+    }
+
     static func loadMail(_ f: MailFile) -> CaughtMail? {
         guard let raw = try? String(contentsOfFile: f.path, encoding: .utf8) else { return nil }
         return MailParser.parse(raw, id: (f.path as NSString).lastPathComponent, received: Date(timeIntervalSince1970: Double(f.millis) / 1000))

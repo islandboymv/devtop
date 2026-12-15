@@ -94,6 +94,7 @@ import SwiftUI
         check(StackFile.load().contains { $0.root == root }, "stacks: saved to the test file")
         model.section = .projects; await wait(1.5)
         model.stacks.start(stack, procs: model.live.snapshot?.procs ?? [])
+        _ = await until(10) { self.model.stacks.runner.started(root, "web") != nil }
         let started = model.stacks.runner.started(root, "web")
         check(started != nil, "stacks: part starts")
         check(await until(15) { self.model.live.snapshot?.procs.contains { $0.listeners.contains { $0.port == 8196 } } == true }, "stacks: server listens on its port")
@@ -119,6 +120,12 @@ import SwiftUI
         model.checks.toggle(8196)
         check(!model.checks.isWatched(8196), "checks: unwatch")
 
+        // Restart, as the "has grown to" note's button does: a new process on the same port.
+        let before = model.live.snapshot?.procs.first { $0.listeners.contains { $0.port == 8196 } }?.key
+        check(before.flatMap { self.model.stacks.part(of: $0, procs: self.model.live.snapshot?.procs ?? [])?.part.name } == "web", "stacks: a process is matched to its part")
+        model.stacks.restartRunning(stack, part, model: model)
+        check(await until(25) { self.model.live.snapshot?.procs.contains { p in p.key != before && p.listeners.contains { $0.port == 8196 } } == true }, "stacks: restart gives the part a new process")
+
         model.stacks.stop(stack, model: model)
         check(await until(10) { self.model.stacks.runner.started(root, "web") == nil }, "stacks: stop ends the part")
         check(await until(10) { self.model.live.snapshot?.procs.contains { $0.listeners.contains { $0.port == 8196 } } == false }, "stacks: port is free again")
@@ -142,12 +149,12 @@ import SwiftUI
         try? FileManager.default.removeItem(atPath: (scratch as NSString).deletingLastPathComponent)
 
         // Build timing: a process whose command line reads "npm run build" inside a project.
-        let before = model.extras.builds
+        let builds = model.extras.builds
         let bin = base + "/bin"
         try? FileManager.default.createDirectory(atPath: bin, withIntermediateDirectories: true)
         FileManager.default.createFile(atPath: bin + "/npm", contents: Data("#!/bin/sh\nsleep 4\n".utf8), attributes: [.posixPermissions: 0o755])
         _ = spawn(bin + "/npm", ["run", "build"], cwd: proj)
-        check(await until(20) { self.model.extras.builds > before }, "builds: a finished build is recorded")
+        check(await until(20) { self.model.extras.builds > builds }, "builds: a finished build is recorded")
         check(model.history?.builds(since: Date().addingTimeInterval(-120)).contains { $0.command == "npm run build" && $0.seconds >= 3 } == true, "builds: saved with its duration",
               "\(model.history?.builds(since: Date().addingTimeInterval(-120)).map { "\($0.command) \($0.seconds)" } ?? [])")
 

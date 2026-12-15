@@ -98,6 +98,13 @@ public final class Trends: @unchecked Sendable {
     private var memory: [ProcKey: [(Date, UInt64)]] = [:]
     private var lastPoint: [ProcKey: Date] = [:]
     public var busyMinutes = 5.0, climbMinutes = 30.0
+    /// A dev server's memory once it had settled, ten minutes after it started. Kept by the app between launches (see
+    /// `settledChanged`), or a server that outlives a restart of Devtop would be measured from its swollen size.
+    public var settled: [ProcKey: UInt64] = [:]
+    public var settledChanged: (([ProcKey: UInt64]) -> Void)?
+    private var largeSince: [ProcKey: Date] = [:]
+    /// Grown past this, and to three times its settled size, is worth a word: 4 GB, or less on a Mac with little memory.
+    public var largeSize = max(2 << 30, min(4 << 30, ProcessInfo.processInfo.physicalMemory / 6))
     public init() {}
 
     public func update(_ procs: [Proc], now: Date = Date()) -> [Insight] {
@@ -125,11 +132,34 @@ public final class Trends: @unchecked Sendable {
                Self.climbing(pts.map(\.1) + (pts.last?.1 == mem ? [] : [mem])) {
                 out.append(.init(kind: .leak, title: "\(p.label) memory has climbed for \(Int(climbMinutes)) minutes",
                                  text: "From \(Diagnose.mem(first.1)) to \(Diagnose.mem(mem))\(p.project.map { " in \($0)" } ?? ""), and it hasn't dropped back. It may be leaking.", key: p.key))
-            }
+            } else if let g = grown(p, mem, now) { out.append(g) }
         }
         for k in busySince.keys where !alive.contains(k) { busySince[k] = nil }
         for k in memory.keys where !alive.contains(k) { memory[k] = nil; lastPoint[k] = nil }
+        for k in largeSince.keys where !alive.contains(k) { largeSince[k] = nil }
+        let kept = settled.filter { alive.contains($0.key) }
+        if !procs.isEmpty, kept.count != settled.count { settled = kept; settledChanged?(settled) }
         return out
+    }
+
+    /// A project's server that has grown far past the size it settled at, however slowly, and stayed there for five
+    /// minutes: half a gigabyte an hour never trips the half-hour climb above, and still fills the Mac in a day.
+    private func grown(_ p: Proc, _ mem: UInt64, _ now: Date) -> Insight? {
+        guard p.projectRoot != nil, DevServer.matches(p), !DevServer.isService(p), !DevServer.isContainerHost(p) else { return nil }
+        let started = Date(timeIntervalSince1970: Double(p.key.start) / 1e6)
+        guard let base = settled[p.key] else {
+            if now.timeIntervalSince(started) >= 600 { settled[p.key] = mem; settledChanged?(settled) }
+            return nil
+        }
+        guard mem >= largeSize, mem / 3 >= base else { largeSince[p.key] = nil; return nil }
+        let since = largeSince[p.key] ?? now; largeSince[p.key] = since
+        guard now.timeIntervalSince(since) >= 300 else { return nil }
+        // The folder says which part it is: "account in shop", not "node".
+        let folder = (p.cwd as NSString).lastPathComponent, inside = p.projectRoot.map { p.cwd.hasPrefix($0 + "/") } ?? false
+        let name = inside ? "\(folder)\(p.project.map { " in \($0)" } ?? "")" : p.project ?? p.label
+        return .init(kind: .leak, title: "\(name) has grown to \(Diagnose.mem(mem))",
+                     text: "It used \(Diagnose.mem(base)) soon after it started. Dev servers can hold on to memory for every page they build; restarting it gives the memory back.",
+                     key: p.key, port: p.listeners.first?.port ?? 0)
     }
 
     /// Up by at least 50% and 200 MB overall, mostly rising, and never falling back much.

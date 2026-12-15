@@ -265,8 +265,11 @@ struct AttentionList: View {
         HoverRow(last: last) {
             Image(systemName: i.kind.symbol).foregroundStyle(Color(nsColor: i.kind.tone.color)).frame(width: 18)
             Text(i.title).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading).help(i.text)
-            // Stopping fixes a tunnel or a runaway; a port note needs a look, not a stop.
-            if ![.unregistered, .wrongPort, .conflict].contains(i.kind) {
+            // Stopping fixes a tunnel or a runaway; a port note needs a look, not a stop. A part that has swollen is
+            // wanted back, so it's restarted.
+            if i.kind == .leak, let (st, p) = model.stacks.part(of: i.key, procs: model.live.snapshot?.procs ?? []) {
+                SquareIconButton("arrow.clockwise", "Restart \(p.name)") { model.stacks.restartRunning(st, p, model: model) }.controlSize(.small)
+            } else if ![.unregistered, .wrongPort, .conflict].contains(i.kind) {
                 SquareIconButton("stop.fill", "Stop it…", tone: .critical) { if let p = model.live.snapshot?.procs.first(where: { $0.key == i.key }) { model.stopTree(p) } }
                     .controlSize(.small)
             } else {

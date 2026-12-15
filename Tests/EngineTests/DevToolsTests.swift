@@ -373,6 +373,31 @@ final class DevToolsTests: XCTestCase {
         XCTAssertEqual(l.map(\.kind), [.leak])
     }
 
+    /// Half a gigabyte an hour is too slow for the half-hour climb, and still reaches 12 GB in a day.
+    func testSlowGrowthOfADevServerIsNoticed() {
+        let t = Trends(); t.largeSize = 4 << 30
+        let start = Date(timeIntervalSince1970: 1_765_000_000)
+        var saved: [ProcKey: UInt64] = [:]
+        t.settledChanged = { saved = $0 }
+        func at(_ minutes: Int, _ mb: Int, _ trends: Trends, root: String? = "/dev/orchard") -> [Insight] {
+            trends.update([proc(1, "node", cwd: "/dev/orchard/apps/shop", root: root, memory: UInt64(mb) << 20, ports: [4100], start: UInt64(start.timeIntervalSince1970 * 1e6))], now: start.addingTimeInterval(Double(minutes) * 60))
+        }
+        var first: Int?
+        for m in 0...600 where first == nil { if !at(m, 800 + m * 8, t).isEmpty { first = m } }
+        // 4 GB is reached at 412 minutes, and has to last five.
+        XCTAssertEqual(first, 417)
+        XCTAssertEqual(saved.values.map { $0 >> 20 }, [880])
+        // After Devtop restarts, it's still measured from the size it settled at.
+        let again = Trends(); again.largeSize = 4 << 30; again.settled = saved
+        _ = at(600, 5000, again)
+        XCTAssertEqual(at(606, 5000, again).first?.title, "shop in orchard has grown to 4.9 GB")
+        // Big from the start (a local model, say) or not a project's: nothing to say.
+        let big = Trends(); big.largeSize = 4 << 30
+        for m in 0...60 { XCTAssertTrue(at(m, 6000, big).isEmpty) }
+        let other = Trends(); other.largeSize = 4 << 30
+        for m in 0...30 { XCTAssertTrue(at(m, m < 15 ? 500 : 6000, other, root: nil).allSatisfy { $0.title.contains("climbed") }) }
+    }
+
     func testBuildTracking() {
         func cmd(_ c: String, _ name: String = "node") -> String? { BuildTracker.command(proc(1, name, command: c)) }
         XCTAssertEqual(cmd("npm run build"), "npm run build")

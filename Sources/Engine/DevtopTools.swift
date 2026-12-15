@@ -156,6 +156,12 @@ public enum DevtopTools {
                     properties: mailFilters.merging(["count": ["type": "integer", "description": "How many, newest first. 5 when left out; at most 20."]]) { a, _ in a }) { a in
                 readMail(a, env)
             },
+            MCPTool("check_mail", "Check the newest caught email that matches for what real mail apps will get wrong: HTML and CSS that Gmail, Outlook, Apple Mail and others don't support (from caniemail.com's tests, built in), each with its line in the email's HTML, and problems such as links to this Mac, missing alt text or no plain-text version. After changing a template, send the email again and check it again.",
+                    properties: mailFilters.merging([
+                        "platforms": ["type": "array", "items": ["type": "string", "enum": MailSupport.Platform.allCases.map(\.rawValue)], "description": "Only mail apps on these. All when left out."],
+                    ]) { a, _ in a }) { a in
+                try checkMail(a, env)
+            },
             MCPTool("wait_for_mail", "Wait for an email to reach Devtop's mail catcher, such as the sign-up or password-reset mail the app sends after you submit a form, and return it as read_mail does (links and code included). Returns as soon as a message matching `to`, `subject` and `from` arrives after the call started, or after `since`. Ends after timeout_seconds with \"No new mail\".",
                     concurrent: 4, properties: mailFilters.merging([
                         "timeout_seconds": ["type": "number", "description": "How long to wait. 30 when left out; at most 120."],
