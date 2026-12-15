@@ -414,7 +414,7 @@ struct SuggestionRow: View {
     let store: StackStore
     let edit: (Stack) -> Void
     var body: some View {
-        let f = Frameworks.project(stack.root)
+        let all = Frameworks.of(stack), f = all.first
         HStack(spacing: 10) {
             Group {
                 if let logo = f?.logo.flatMap({ Icons.logoTile($0, side: 22) }) { Image(nsImage: logo).resizable().interpolation(.high) }
@@ -422,7 +422,7 @@ struct SuggestionRow: View {
             }.frame(width: 22, height: 22)
             VStack(alignment: .leading, spacing: 1) {
                 Text(stack.name).fontWeight(.medium).lineLimit(1)
-                Text(f?.name ?? (stack.root as NSString).abbreviatingWithTildeInPath).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text(all.isEmpty ? (stack.root as NSString).abbreviatingWithTildeInPath : all.prefix(2).map(\.name).joined(separator: " · ")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }.frame(width: 180, alignment: .leading)
             Text(stack.parts.map { p in [p.name, p.port.map { ":\($0)" }].compactMap { $0 }.joined(separator: " ") }.joined(separator: " · "))
                 .font(.callout).monospacedDigit().foregroundStyle(.secondary).lineLimit(1)
@@ -469,10 +469,10 @@ struct ProjectCard: View {
 
     /// What the project is ("Next.js · Laravel"): its own files first, then what its servers run. Other processes
     /// (a helper script, say) count only when nothing else says, and a runtime is named only without a framework.
-    private var frameworks: [Framework] { Self.frameworks(root: root, servers: servers, usage: usage) }
-    static func frameworks(root: String, servers: [Server], usage: ProjectUsage?) -> [Framework] {
+    private var frameworks: [Framework] { Self.frameworks(root: root, servers: servers, usage: usage, stack: stack) }
+    static func frameworks(root: String, servers: [Server], usage: ProjectUsage?, stack: Stack? = nil) -> [Framework] {
         var seen = Set<String>(), out: [Framework] = []
-        let found = [Frameworks.project(root)] + servers.map { Frameworks.of($0.proc) }
+        let found = (stack.map { Frameworks.of($0) } ?? [Frameworks.project(root)]) + servers.map { Frameworks.of($0.proc) }
         for f in found.compactMap({ $0 }) where seen.insert(f.name).inserted { out.append(f) }
         if out.isEmpty, let f = usage?.procs.lazy.compactMap({ Frameworks.of($0) }).first { out.append(f) }
         // A framework first, then the project's language, and a helper it runs (a tunnel, a proxy) only as a last resort:
@@ -1025,7 +1025,7 @@ struct ProjectPage: View {
         }
     }
     var body: some View {
-        let fw = ProjectCard.frameworks(root: root, servers: servers, usage: usage)
+        let fw = ProjectCard.frameworks(root: root, servers: servers, usage: usage, stack: stack)
         let states = stack.map { s in s.parts.map { stacks.state($0, s.root, procs: procs) } } ?? []
         let up = states.filter { if case .ours = $0 { true } else if case .elsewhere = $0 { true } else { false } }.count
         // The site first: domains for the frontend's port before the API's, so Open shows the app, not its API.

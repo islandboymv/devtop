@@ -80,4 +80,25 @@ import Engine
         // A JavaScript server framework isn't an asset tool.
         XCTAssertEqual(Frameworks.project(project(["package.json": #"{"dependencies": {"next": "16"}}"#, "composer.json": #"{"require": {"laravel/framework": "^12"}}"#]))?.name, "Next.js")
     }
+
+    func testAStoppedProjectIsNamedByItsParts() throws {
+        let root = project([:])
+        for (f, name, text) in [("shop-api", "composer.json", #"{"require":{"laravel/framework":"^12"}}"#), ("shop-web", "package.json", #"{"dependencies":{"next":"16","react":"^19"}}"#), ("tool", "package.json", "{}")] {
+            try FileManager.default.createDirectory(atPath: root + "/" + f, withIntermediateDirectories: true)
+            try text.write(toFile: root + "/" + f + "/" + name, atomically: true, encoding: .utf8)
+        }
+        let s = Stack(root: root, parts: [StackPart(name: "api", folder: "shop-api", command: "php artisan serve --port=8990", port: 8990), StackPart(name: "web", folder: "shop-web", command: "npm run dev", port: 4990),
+                                          StackPart(name: "tool", folder: "tool", command: "pnpm tool", port: 4991)])
+        XCTAssertEqual(Frameworks.of(s).map(\.name), ["Next.js", "Laravel"], "the site first, and no Node.js beside them")
+        func at(_ port: UInt16, _ part: String? = nil) -> String? { Frameworks.of(port: port, part: part, project: root, stacks: [s])?.name }
+        XCTAssertEqual(at(8990), "Laravel"); XCTAssertEqual(at(4990), "Next.js"); XCTAssertEqual(at(4991), "Node.js")
+        XCTAssertEqual(at(4999, "web"), "Next.js", "a domain whose port moved keeps its part"); XCTAssertNil(at(4999))
+    }
+    func testAnAppsOwnFolderWinsOverItsProject() throws {
+        let root = project(["package.json": #"{"dependencies":{"next":"16"}}"#])
+        try FileManager.default.createDirectory(atPath: root + "/api", withIntermediateDirectories: true)
+        try "fastapi==0.1\n".write(toFile: root + "/api/requirements.txt", atomically: true, encoding: .utf8)
+        let p = Proc(key: ProcKey(pid: 1, start: 1), ppid: 0, uid: 501, name: "python3.12", label: "Python", command: "python3 -c spawn_main", cwd: root + "/api", projectRoot: root)
+        XCTAssertEqual(Frameworks.of(p)?.name, "FastAPI")
+    }
 }

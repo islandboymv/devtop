@@ -129,7 +129,8 @@ struct DomainsScreen: View {
             SectionCard("Domains", detail: "\(store.routes.count)") {
                 VStack(spacing: 0) {
                     ForEach(store.routes) { r in
-                        DomainCard(route: r, store: store, procs: procs, edit: { editing = $0 }, delete: { deleting = $0 }, starter: starter(r), adder: adder(r), idle: idle(r))
+                        DomainCard(route: r, store: store, procs: procs, edit: { editing = $0 }, delete: { deleting = $0 }, starter: starter(r),
+                                   built: r.localPort.flatMap { Frameworks.of(port: $0, part: r.part, project: r.project, stacks: model.stacks.stacks) }, adder: adder(r), idle: idle(r))
                         if r.id != store.routes.last?.id { RowDivider() }
                     }
                 }
@@ -577,6 +578,8 @@ struct DomainCard: View {
     let delete: (DomainRoute) -> Void
     /// The saved project that answers on this domain's port, when it isn't running: one click starts it.
     var starter: (name: String, start: () -> Void)? = nil
+    /// What answers here once it runs, from the project's files.
+    var built: Framework? = nil
     /// When no saved part starts on the port: opens the project's stack with a new part on it, to say how.
     var adder: (() -> Void)? = nil
     /// Shown while nothing listens on the port.
@@ -652,7 +655,7 @@ struct DomainCard: View {
 
     private func identity(_ r: DomainRoute, _ app: Proc?) -> some View {
         HStack(alignment: .center, spacing: 10) {
-            Image(nsImage: app.map { Icons.icon($0, side: 34) } ?? Icons.symbolTile(r.localPort != nil ? "shippingbox" : "globe", side: 34, color: Tone.info.color))
+            Image(nsImage: app.map { Icons.icon($0, side: 34) } ?? built?.logo.flatMap { Icons.logoTile($0, side: 34) } ?? Icons.symbolTile(r.localPort != nil ? "shippingbox" : "globe", side: 34, color: Tone.info.color))
                 .frame(width: 34, height: 34)
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 5) {
@@ -692,7 +695,7 @@ struct DomainCard: View {
 
     private func subtitle(_ app: Proc?) -> String {
         let owner = store.project(route).map { "\($0)\(route.part.map { " › \($0)" } ?? "")" }
-        let what = app.map { Frameworks.of($0)?.title ?? $0.label }
+        let what = app.map { Frameworks.of($0)?.title ?? $0.label } ?? built?.title
         return [owner ?? (route.localPort == nil ? "Remote target" : "Standalone domain"), what].compactMap { $0 }.joined(separator: " · ")
     }
 

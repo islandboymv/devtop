@@ -609,7 +609,7 @@ private struct ProjectsPicture: View {
                     }.transition(.opacity)
                 }
                 ForEach(shown, id: \.root) { s in
-                    let f = Frameworks.project(s.root)
+                    let f = Frameworks.of(s).first
                     HStack(spacing: 10) {
                         if let l = f?.logo.flatMap({ Icons.logoTile($0, side: 28) }) { Image(nsImage: l).resizable().interpolation(.high).frame(width: 28, height: 28) }
                         else { FeatureIcon(symbol: "folder.fill", tint: Theme.cpu, side: 28) }

@@ -34,7 +34,7 @@ struct ProjectTile: View {
     }
 
     var body: some View {
-        let fw = ProjectCard.frameworks(root: root, servers: servers, usage: usage)
+        let fw = ProjectCard.frameworks(root: root, servers: servers, usage: usage, stack: stack)
         let states = stack.map { s in s.parts.map { stacks.state($0, s.root, procs: procs) } } ?? []
         let up = states.filter { if case .ours = $0 { true } else if case .elsewhere = $0 { true } else { false } }.count
         let routes = Module.domains.isOn ? model.localDomains.routes.filter { $0.project == root && $0.enabled } : []

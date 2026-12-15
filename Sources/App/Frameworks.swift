@@ -23,10 +23,36 @@ struct Framework: Equatable {
         if let r = commandRules.first(where: { r in words.contains { matches($0, r.word) } }) {
             return Framework(name: r.name, logo: r.logo, action: action(p))
         }
+        // The app's own folder says more than the project around it: api/ of a project whose site is Next.js is FastAPI.
+        if let root = p.projectRoot, p.cwd.hasPrefix(root + "/"), let f = project(p.cwd) { return Framework(name: f.name, logo: f.logo, action: action(p)) }
         if let root = p.projectRoot, let f = project(root) { return Framework(name: f.name, logo: f.logo, action: action(p)) }
         if let r = runtimeRules.first(where: { r in words.contains { matches($0, r.word) } }) { return Framework(name: r.name, logo: r.logo) }
         return nil
     }
+
+    /// What a part of a project runs, known before it starts: its command, then the files in its folder.
+    static func of(_ part: StackPart, in root: String) -> Framework? {
+        let dir = part.folder.isEmpty ? root : root + "/" + part.folder
+        let p = Proc(key: ProcKey(pid: 0, start: 0), ppid: 0, uid: 0, name: "", label: "", command: part.command, cwd: dir, projectRoot: root)
+        if let f = of(p) { return f }
+        return ["npm", "pnpm", "yarn", "npx"].contains(part.command.split(separator: " ").first.map(String.init) ?? "") ? Framework(name: "Node.js", logo: "nodedotjs") : nil
+    }
+    /// What answers on a port of a project when it runs: the saved part with that port (or name), else the project itself.
+    static func of(port: UInt16, part: String?, project root: String?, stacks: [Stack]) -> Framework? {
+        let mine = root.map { r in stacks.filter { $0.root == r } } ?? stacks
+        for s in mine { if let p = s.parts.first(where: { $0.port == port || $0.extraPorts?.contains(port) == true }) ?? s.parts.first(where: { $0.name == part }) { return of(p, in: s.root) } }
+        return root.flatMap { project($0) }
+    }
+    /// What a project is built with, the part people open first: its own files, then each of its parts.
+    static func of(_ stack: Stack) -> [Framework] {
+        var out = [project(stack.root)].compactMap { $0 }
+        let parts = stack.parts.compactMap { of($0, in: stack.root) }
+        for f in parts.filter({ !servers.contains($0.name) }) + parts where !out.contains(where: { $0.name == f.name }) { out.append(Framework(name: f.name, logo: f.logo)) }
+        let own = out.filter { !helpers.contains($0.name) }, specific = own.filter { !runtimes.contains($0.name) }
+        return !specific.isEmpty ? specific : !own.isEmpty ? own : out
+    }
+    /// Frameworks that answer an API or serve from behind a site, rather than being the site.
+    static let servers: Set<String> = ["Laravel", "Symfony", "Django", "Rails", "Express", "NestJS", "Fastify", "FastAPI", "Flask", "Phoenix", "Spring Boot", "ASP.NET Core", "Go", "Hono", "Koa", "AdonisJS", "Strapi", "Gunicorn"]
 
     // MARK: The command
 

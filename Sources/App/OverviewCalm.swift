@@ -335,7 +335,7 @@ struct OverviewProjects: View {
         }
     }
     private func row(_ stack: Stack, _ up: Int, _ procs: [Proc], last: Bool) -> some View {
-        let f = Frameworks.project(stack.root)
+        let f = Frameworks.of(stack).first
         let crashed = stack.parts.contains { stacks.crashes[stack.root + "|" + $0.name] != nil }
         return HoverRow(last: last, action: { model.openProject(stack.root) }) {
             Group {
