@@ -18,6 +18,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - **CI/CD beside your code.** A project's Git tab shows how the branch you're on stands on GitHub Actions, and what services such as Vercel said about it. Open a run for its jobs and steps; a failed one shows the lines of its log around the error, can be run again, or handed to a coding agent. Push from Devtop and a notification says how its runs ended. Check CI/CD on the Git screen asks for every repository at once. Uses GitHub's own `gh` command and its sign-in.
 - **A Git screen** lists every repository with work not committed, pushed or pulled, with Fetch All and Pull for the ones that only need to move up.
 - Files that look private (.env, keys) or very large aren't ticked unless you tick them. Discarding saves a copy first and moves new files to the Trash.
+- **The setup guide and What's New explain connecting agents with MCP**: what it is, what Devtop's tools do, and the three steps from Connect to a first question you can copy. How It Works on Agents opens the same page. They no longer say agents always ask first: that is up to each agent's own settings.
 - **The setup guide shows what you choose.** Beside every step a picture plays what it is about; ticked projects and features appear in it as you tick them, and the address and agent scenes use your own project's name. Setup and What's New are larger windows.
 - Help › Setup Guide opens the setup steps again. It starts from your current choices, ticks nothing for you, and changes only the steps you continue past.
 

@@ -236,7 +236,9 @@ struct Digest {
     @Published var whatsNew: WhatsNewRequest?
     /// The setup steps of the first launch, opened again from Help › Setup Guide.
     @Published var setupGuide = false
-    func showSetup() { openMain(); setupGuide = true }
+    /// The step the setup guide opens on; the first unless something else sent you there.
+    var setupStep: WelcomeSheet.Step?
+    func showSetup(_ step: WelcomeSheet.Step? = nil) { openMain(); setupStep = step; setupGuide = true }
     /// A problem to hand to a coding agent (Fix with Agent…).
     @Published var fixRequest: FixRequest?
     func openProject(_ root: String, tab: ProjectTab? = nil) {

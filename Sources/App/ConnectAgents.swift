@@ -52,7 +52,7 @@ import SwiftUI
 
 struct ConnectAgents: View {
     @ObservedObject var links = AgentLinks.shared
-    /// Inside a sheet that already explains it (the welcome): the rows alone.
+    /// Inside a sheet that already explains it and has its own Connect All (the welcome): the rows alone.
     var embedded = false
     var body: some View {
         let shown = links.rows.filter { $0.state != .notInstalled }
@@ -60,18 +60,14 @@ struct ConnectAgents: View {
         let waiting = shown.filter { $0.state != .connected }.map(\.app)
         Group {
             if embedded {
-                VStack(alignment: .trailing, spacing: 10) {
-                    rows(shown, intro: false).contentPanel(cornerRadius: 10)
-                    if waiting.count > 1 {
-                        ActionButton("Connect All", symbol: "link") { links.connect(waiting) }.controlSize(.small).disabled(!links.busy.isEmpty)
-                    }
-                }
+                rows(shown, intro: false).contentPanel(cornerRadius: 10)
             } else {
                 SectionCard(title: "Let your agents run your projects", detail: shown.isEmpty ? nil : "\(connected) of \(shown.count) connected") {
                     if waiting.count > 1 {
                         ActionButton("Connect All", symbol: "link", role: .primary) { links.connect(waiting) }
                             .controlSize(.small).disabled(!links.busy.isEmpty)
                     }
+                    Button("How It Works") { Delegate.current?.model.showSetup(.agents) }.secondaryAction().controlSize(.small).help("Opens the setup guide on connecting agents with MCP")
                 } content: { rows(shown, intro: true) }
             }
         }
@@ -144,19 +140,20 @@ struct ConnectAgents: View {
         }
     }
 
-    static let toolsHelp = """
-    What connected agents can do:
-    • See your projects, their parts, ports and domains
-    • Start, stop and restart a project, or one part of it
-    • Read a project's output and errors
-    • Find problems: port clashes, crashed parts and why they failed
-    • List ports, see who uses one, and pick a free port from your registry
-    • Stop a server on a port, only inside your project folders
-    • See recent requests through your local domains
-    • Read mail your projects sent to Devtop, with its links
-    • Save a git checkpoint before a risky change
-    Agents ask you before anything that changes something.
-    """
+    struct Ability { let symbol: String, name: String, text: String, tools: String }
+    /// What Devtop's MCP tools are for. ConnectAgentsTests checks that every tool is in one.
+    static let abilities: [Ability] = [
+        .init(symbol: "play.fill", name: "Run projects", text: "Add a project, then start, stop and restart it or one of its parts", tools: "list_projects add_project update_project remove_project start_project stop_project restart_project"),
+        .init(symbol: "doc.text", name: "Logs and crashes", text: "Read output, find problems, hear at once when something breaks, and read PHP dumps", tools: "read_logs find_problems wait_for_problem read_dumps project_health"),
+        .init(symbol: "number", name: "Ports", text: "List ports, see who uses one, pick a free one, and stop a server inside your project folders", tools: "list_ports port_owner free_port stop_port"),
+        .init(symbol: "lock.fill", name: "Local domains", text: "Give a project a .test address, test it, and see the requests it served", tools: "list_domains add_domain remove_domain test_domain switch_to_domain recent_requests"),
+        .init(symbol: "envelope.fill", name: "Mail", text: "Read and check the mail your projects sent to Devtop", tools: "read_mail check_mail wait_for_mail connect_mail"),
+        .init(symbol: "cylinder.split.1x2", name: "Databases", text: "List your projects' databases and ask them read-only questions", tools: "list_databases query_database"),
+        .init(symbol: "checkmark.seal", name: "Tests", text: "Run a project's tests and check that its pages answer", tools: "run_tests last_test_results set_smoke smoke_project"),
+        .init(symbol: "slider.horizontal.3", name: "Settings and jobs", text: "Find settings missing from .env, see queue jobs, and retry failed ones", tools: "check_env fill_env_from_example list_jobs retry_failed_jobs"),
+        .init(symbol: "clock.arrow.circlepath", name: "Checkpoints", text: "Save a copy of the code before a risky change", tools: "save_checkpoint"),
+    ]
+    static let toolsHelp = "What connected agents can do:\n" + abilities.map { "• \($0.name): \($0.text)" }.joined(separator: "\n") + "\nYour agent's own settings decide which of these it may do without asking you."
 }
 
 /// The square mark beside an app's name.

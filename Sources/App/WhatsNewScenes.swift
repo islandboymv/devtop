@@ -36,7 +36,7 @@ private extension View {
 }
 
 enum WhatsNewScene: String, CaseIterable {
-    case agents, crash, https, tests, database, mail, flow, widgets
+    case mcp, agents, crash, https, tests, database, mail, flow, widgets
     case run // only in the setup guide
     /// How long it plays before it rests on its last frame.
     static let length = 4.6
@@ -130,6 +130,7 @@ struct WhatsNewStage: View {
 
     @ViewBuilder private var scene: some View {
         switch highlight.scene {
+        case .mcp: mcp
         case .agents: agents
         case .crash: crash
         case .https: https
@@ -154,7 +155,42 @@ struct WhatsNewStage: View {
         }.padding(.horizontal, 10).frame(height: 24)
     }
 
-    // MARK: An agent starts a project
+    // MARK: Connecting with MCP
+
+    private var mcp: some View {
+        let joined = clock.ease(1.1, 0.5), on = clock.on(1.5), tint = Color(nsColor: highlight.tint)
+        let tools: [(String, String)] = [("play.fill", "Projects"), ("doc.text", "Logs"), ("number", "Ports"), ("lock.fill", "Domains"), ("envelope.fill", "Mail"), ("cylinder.split.1x2", "Databases"), ("checkmark.seal", "Tests"), ("slider.horizontal.3", "Settings")]
+        return VStack(spacing: 16) {
+            HStack(spacing: 0) {
+                VStack(spacing: 8) { Image(systemName: "terminal.fill").font(.system(size: 26)).foregroundStyle(tint); Text("Your agent").font(.callout.weight(.semibold)) }
+                    .frame(width: 112, height: 88).prop(14).offset(x: -26 * (1 - joined)).enter(clock.ease(0))
+                VStack(spacing: 5) {
+                    Text("MCP").font(.caption.weight(.bold)).foregroundStyle(on ? tint : .secondary)
+                    ZStack {
+                        Capsule().fill(Color.secondary.opacity(0.25)).frame(height: 4)
+                        Capsule().fill(tint).frame(height: 4).scaleEffect(x: joined)
+                        // Questions go over and answers come back.
+                        if on { ForEach(0..<2, id: \.self) { i in Circle().fill(tint).frame(width: 9, height: 9).offset(x: 38 * sin(clock.t * 2.6 + Double(i) * .pi)) } }
+                    }.frame(width: 96, height: 12)
+                    Text(on ? "connected" : "").font(.caption2).foregroundStyle(Color(nsColor: Tone.good.color))
+                }.frame(width: 96).opacity(clock.ease(0.4))
+                VStack(spacing: 8) { Image(nsImage: NSApp.applicationIconImage).resizable().interpolation(.high).frame(width: 36, height: 36); Text("Devtop").font(.callout.weight(.semibold)) }
+                    .frame(width: 112, height: 88).prop(14).offset(x: 26 * (1 - joined)).enter(clock.ease(0.1))
+            }
+            VStack(spacing: 8) {
+                ForEach(0..<2, id: \.self) { r in
+                    HStack(spacing: 8) {
+                        ForEach(0..<4, id: \.self) { c in
+                            let i = r * 4 + c
+                            Label(tools[i].1, systemImage: tools[i].0).font(.caption.weight(.medium)).lineLimit(1).frame(width: 92, height: 30).prop(8).popIn(clock.pop(1.9 + Double(i) * 0.16))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: An agent at work
 
     private var agents: some View {
         let parts: [(String, UInt16, String)] = [("web", 4000, "globe"), ("api", 8100, "server.rack"), ("worker", 8101, "gearshape.2")]

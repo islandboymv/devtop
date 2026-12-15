@@ -18,6 +18,8 @@ struct WhatsNewHighlight: Identifiable {
     var screen: Section? = nil
     /// The scene that plays for it; its icon when there is none.
     var scene: WhatsNewScene? = nil
+    /// A step of the setup guide that helps with it, and what its button says.
+    var guide: (step: WelcomeSheet.Step, button: String)? = nil
     var id: String { title }
 }
 
@@ -40,8 +42,11 @@ enum WhatsNew {
     /// Newest first.
     static let entries: [WhatsNewEntry] = [
         WhatsNewEntry(version: "1.0.0", date: "2026-12-07", highlights: [
+            WhatsNewHighlight(symbol: "link", tint: Theme.network2, title: "Connect your coding agent with MCP",
+                              text: "Devtop has its own MCP server, the way agents use other apps. Press Connect beside Claude Code, Codex, Cursor, Gemini CLI, Windsurf or VS Code, then start a new session in it.",
+                              scene: .mcp, guide: (.agents, "Connect an Agent…")),
             WhatsNewHighlight(symbol: "terminal.fill", tint: Theme.network, title: "Coding agents run your projects",
-                              text: "Claude Code, Codex, Cursor and other coding agents can add, start and stop your projects through Devtop, read their logs and pick free ports. Connect one from Agents.",
+                              text: "Once connected, an agent can add, start and stop your projects through Devtop, read their logs, pick free ports, run tests and read caught mail.",
                               screen: .agents, scene: .agents),
             WhatsNewHighlight(symbol: "bell.badge.fill", tint: Tone.warning.color, title: "Agents hear when something breaks",
                               text: "When a part crashes or prints a new error, a waiting agent is told what happened and the likely cause. Fix with Agent hands a crash over with its log.", scene: .crash),
@@ -195,6 +200,10 @@ struct WhatsNewSheet: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(shown.title).font(.title2.weight(.semibold))
                         Text(shown.text).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        if let g = shown.guide {
+                            // One sheet has to be gone before the next can open.
+                            ActionButton(g.button, symbol: "link") { dismiss(); DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { model.showSetup(g.step) } }.padding(.top, 4)
+                        }
                         if let s = shown.screen, s.shown {
                             ActionButton("Show \(s.rawValue)", symbol: s.icon) { dismiss(); model.show(s) }.padding(.top, 4)
                         }

@@ -48,7 +48,7 @@ struct GettingStartedCard: View {
             out.append(Item(id: "mail", symbol: "envelope.fill", title: "Catch an email", text: "Point the project's mail settings at Devtop.",
                             button: "Show", screen: .mail, done: !mail.mails.isEmpty))
         }
-        out.append(Item(id: "agent", symbol: "terminal.fill", title: "Connect a coding agent", text: "So it runs projects the way you set them up.",
+        out.append(Item(id: "agent", symbol: "terminal.fill", title: "Connect a coding agent", text: "With MCP, so it runs projects the way you set them up.",
                         button: "Show", screen: .agents, done: links.rows.contains { $0.state == .connected }))
         let earned = done
         return out.map { i in Item(id: i.id, symbol: i.symbol, title: i.title, text: i.text, button: i.button, screen: i.screen, done: i.done || earned.contains(i.id)) }

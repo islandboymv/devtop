@@ -58,6 +58,10 @@ struct WelcomeSheet: View {
     /// On the addresses step: the email scene plays instead once its switch is used.
     @State private var showsMail = false
     @State private var finished = Date()
+    @ObservedObject private var links = AgentLinks.shared
+    @State private var copied = false
+    /// On the agents step: connecting plays first, then an agent at work.
+    @State private var showsWork = false
     private static let stage = CGSize(width: 372, height: 470)
 
     /// The first usual projects folder that exists, or ~/dev.
@@ -117,6 +121,7 @@ struct WelcomeSheet: View {
             }
         }
         .interactiveDismissDisabled()
+        .onAppear { if let s = model.setupStep { step = s; model.setupStep = nil } }
         .task(id: folder) { await look() }
         .task { await readLineup() }
     }
@@ -127,7 +132,7 @@ struct WelcomeSheet: View {
         case .projects: "Your projects"
         case .features: "What do you work with?"
         case .addresses: "Addresses and email"
-        case .agents: "Let coding agents run your projects"
+        case .agents: "Connect your coding agents with MCP"
         case .done: "Devtop is ready"
         }
     }
@@ -139,7 +144,7 @@ struct WelcomeSheet: View {
         case .features where again: "Ticked as things are now. Each card switches on the features that help with it."
         case .features: "Devtop ticked what it found on this Mac. Each card switches on the features that help with it."
         case .addresses: "Both are optional and can be turned on later."
-        case .agents: "Coding agents such as Claude Code, Codex and Cursor can start and stop your projects through Devtop, read their logs and pick free ports."
+        case .agents: "Claude Code, Codex, Cursor and others can then run your projects the way you set them up here. Optional, and easy to undo."
         case .done: chosen.isEmpty ? "Add projects any time from Projects."
             : "\(chosen.count) \(chosen.count == 1 ? "project is" : "projects are") on Projects, each with its own ports\(domains ? " and a .test address" : "")."
         }
@@ -171,7 +176,7 @@ struct WelcomeSheet: View {
                 else { ProjectsPicture(stacks: chosen, size: Self.stage) }
             case .features: FeaturesPicture(features: Module.allCases.filter(features.contains), size: Self.stage)
             case .addresses: play(showsMail ? .mail : .https, showsMail ? Theme.memory : Theme.cpu, site: DomainName.suggestion(site).replacingOccurrences(of: ".test", with: ""), repeats: 2).id(showsMail)
-            case .agents: play(.agents, Theme.network, site: site, repeats: 2)
+            case .agents: play(showsWork ? .agents : .mcp, Theme.network, site: site, repeats: showsWork ? 2 : 1) { showsWork = true }.id(showsWork)
             case .done: play(.flow, Tone.good.color)
             }
         }
@@ -196,7 +201,7 @@ struct WelcomeSheet: View {
             Benefit(symbol: "lock.fill", tint: Theme.cpu, title: "Real addresses with HTTPS",
              text: "Open a project at https://bakery.test instead of localhost and a port, and read the email it sends.", scene: .https),
             Benefit(symbol: "terminal.fill", tint: Theme.network, title: "Coding agents that use your setup",
-             text: "Agents start, stop and check your projects the way you set them up here.", scene: .agents),
+             text: "Connect them with MCP, and they start, stop and check your projects the way you set them up.", scene: .agents),
             Benefit(symbol: "gauge.with.dots.needle.67percent", tint: Theme.memory, title: "See what your Mac is busy with",
              text: "Servers, ports, containers and databases in one place, and why your Mac is slow when it is.", scene: .widgets),
     ]
@@ -421,14 +426,45 @@ struct WelcomeSheet: View {
 
     // MARK: Step 5: coding agents
 
+    /// Something to ask a connected agent, about the user's own project when there is one.
+    private var question: String { "Start \(chosen.first?.name ?? model.stacks.stacks.first?.name ?? "my project") and tell me if anything breaks" }
     private var agents: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 6) {
-                Label("Nothing is connected until you press Connect. Connected agents ask you before changing anything.", systemImage: "hand.raised")
-                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                Image(systemName: "info.circle").foregroundStyle(.tertiary).help(ConnectAgents.toolsHelp).accessibilityLabel("What connected agents can do")
+        let linked = links.rows.contains { $0.state == .connected }
+        let waiting = links.rows.filter { $0.state == .available }.map(\.app)
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 11) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("MCP is how a coding agent uses other apps. Devtop has an MCP server of its own: it runs on this Mac and needs no account or key.")
+                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    FlowChips { ForEach(ConnectAgents.abilities, id: \.name) { a in Chip(a.symbol, a.name, .neutral, help: a.text) } }
+                }
+                .padding(Metrics.cardPadding).frame(maxWidth: .infinity, alignment: .leading).contentPanel(cornerRadius: Metrics.radius)
+                HStack {
+                    number(1, "Press Connect", "Adds Devtop to that app's list of MCP servers.", done: linked)
+                    Spacer(minLength: 8)
+                    if waiting.count > 1 { ActionButton("Connect All", symbol: "link") { links.connect(waiting) }.controlSize(.small).disabled(!links.busy.isEmpty) }
+                }
+                ConnectAgents(embedded: true)
+                number(2, "Start a new session in it", "An agent that is already open doesn't see Devtop until then.")
+                number(3, "Ask it something", "Its own settings decide what it may do without asking you.")
+                    .help("What an agent reads through Devtop goes to the service that agent runs on.")
+                HStack(spacing: 10) {
+                    Text(question).font(.callout.monospaced()).textSelection(.enabled).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+                    Button(copied ? "Copied" : "Copy") { Format.copy(question); copied = true }.secondaryAction().controlSize(.small)
+                }
+                .padding(Metrics.cardPadding).contentPanel(cornerRadius: Metrics.radius)
             }
-            ScrollView { ConnectAgents(embedded: true).padding(.bottom, 2) }
+            .padding(.trailing, 4).padding(.bottom, 2)
+        }
+    }
+    private func number(_ n: Int, _ title: String, _ text: String, done: Bool = false) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Group { if done { Image(systemName: "checkmark.circle.fill").foregroundStyle(Color(nsColor: Tone.good.color)) } else { Image(systemName: "\(n).circle.fill").foregroundStyle(Color(nsColor: Theme.network)) } }
+                .font(.title3).accessibilityLabel(done ? "Done" : "Step \(n)")
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).fontWeight(.semibold)
+                Text(text).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
@@ -484,6 +520,10 @@ struct WelcomeSheet: View {
         if features.contains(.mail) {
             out.append(Try(symbol: "envelope.fill", tint: Theme.memory, title: "Send yourself a test email", text: "Mail shows the settings to paste into your project's .env.",
                            button: "Show Mail", go: { model.show(.mail) }))
+        }
+        if links.rows.contains(where: { $0.state == .connected }) {
+            let q = question
+            out.insert(Try(symbol: "terminal.fill", tint: Theme.network, title: "Ask your coding agent", text: "In a new session: “\(q)”.", button: "Copy", go: { Format.copy(q) }), at: 1)
         }
         out.append(Try(symbol: "command", tint: Theme.network, title: "Find anything with ⌘K", text: "Type a port, a project or a process to jump straight to it.",
                        button: "Try It", go: { model.palette = true }))
