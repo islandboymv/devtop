@@ -34,6 +34,17 @@ final class WhatsNewTests: XCTestCase {
         }
     }
 
+    /// The scenes are functions of time: at the end nothing is still on its way.
+    func testSceneClockEndsWhereItShould() {
+        let start = SceneClock(t: 0), end = SceneClock(t: WhatsNewScene.length)
+        XCTAssertEqual(start.ease(0.5), 0); XCTAssertEqual(start.pop(0.5), 0); XCTAssertEqual(start.typed("bakery", 0.4), "")
+        XCTAssertEqual(end.ease(3.9), 1); XCTAssertEqual(end.pop(3.9), 1, accuracy: 0.0001)
+        XCTAssertEqual(end.typed("bakery", 0.4), "bakery"); XCTAssertEqual(SceneClock(t: 0.5).typed("bakery", 0.4), "ba▍")
+        let scenes = WhatsNew.entries.flatMap(\.highlights).compactMap(\.scene)
+        XCTAssertEqual(Set(scenes).count, scenes.count, "two highlights play the same scene")
+        XCTAssertEqual(Set(scenes), Set(WhatsNewScene.allCases), "a scene nobody plays")
+    }
+
     func testVersionsCompareNumberByNumber() {
         XCTAssertTrue(WhatsNew.precedes("0.5.9", "0.5.10"))
         XCTAssertTrue(WhatsNew.precedes("0.5.9", "1.0.0"))

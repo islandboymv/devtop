@@ -16,6 +16,8 @@ struct WhatsNewHighlight: Identifiable {
     let text: String
     /// The screen that shows it, if any; its button is hidden while that screen's feature is switched off.
     var screen: Section? = nil
+    /// The scene that plays for it; its icon when there is none.
+    var scene: WhatsNewScene? = nil
     var id: String { title }
 }
 
@@ -40,25 +42,25 @@ enum WhatsNew {
         WhatsNewEntry(version: "1.0.0", date: "2026-12-07", highlights: [
             WhatsNewHighlight(symbol: "terminal.fill", tint: Theme.network, title: "Coding agents run your projects",
                               text: "Claude Code, Codex, Cursor and other coding agents can add, start and stop your projects through Devtop, read their logs and pick free ports. Connect one from Agents.",
-                              screen: .agents),
+                              screen: .agents, scene: .agents),
             WhatsNewHighlight(symbol: "bell.badge.fill", tint: Tone.warning.color, title: "Agents hear when something breaks",
-                              text: "When a part crashes or prints a new error, a waiting agent is told what happened and the likely cause. Fix with Agent hands a crash over with its log."),
+                              text: "When a part crashes or prints a new error, a waiting agent is told what happened and the likely cause. Fix with Agent hands a crash over with its log.", scene: .crash),
             WhatsNewHighlight(symbol: "lock.fill", tint: Theme.cpu, title: "Local addresses with HTTPS",
                               text: "Open any project at a name such as https://bakery.test, with certificates your browser trusts, served by Devtop beside Herd, Valet and Caddy.",
-                              screen: .domains),
+                              screen: .domains, scene: .https),
             WhatsNewHighlight(symbol: "checkmark.seal.fill", tint: Tone.good.color, title: "Tests on a project's page",
                               text: "The Tests tab finds how each app runs its tests, with PHPUnit, Pest, Vitest, Jest, pytest and more, and shows failures as they happen.",
-                              screen: .projects),
+                              screen: .projects, scene: .tests),
             WhatsNewHighlight(symbol: "cylinder.split.1x2.fill", tint: Theme.disk, title: "Database servers of your own",
                               text: "Set up any version of PostgreSQL, MySQL, MariaDB or Redis, look inside its tables, and upgrade it in place with a backup taken first.",
-                              screen: .databases),
+                              screen: .databases, scene: .database),
             WhatsNewHighlight(symbol: "envelope.fill", tint: Theme.memory, title: "A mail catcher",
                               text: "Email your projects send lands in Devtop instead of real inboxes, with settings to copy for Laravel, Node, Rails and Django.",
-                              screen: .mail),
+                              screen: .mail, scene: .mail),
             WhatsNewHighlight(symbol: "point.3.connected.trianglepath.dotted", tint: Theme.cpu2, title: "Request flow",
-                              text: "Overview draws each project's parts, which part calls which and the databases they use, and parts can start in order, after another project if need be."),
+                              text: "Overview draws each project's parts, which part calls which and the databases they use, and parts can start in order, after another project if need be.", scene: .flow),
             WhatsNewHighlight(symbol: "rectangle.3.group.fill", tint: Theme.network2, title: "Desktop widgets",
-                              text: "Five widgets for the desktop and Notification Centre: your Mac, servers, projects, agents and what's worth a look."),
+                              text: "Five widgets for the desktop and Notification Centre: your Mac, servers, projects, agents and what's worth a look.", scene: .widgets),
         ]),
         WhatsNewEntry(version: "0.5.8", date: "2026-12-03", highlights: [
             WhatsNewHighlight(symbol: "link", tint: Theme.cpu, title: "Local domains on ports",
@@ -142,46 +144,64 @@ enum WhatsNew {
     }
 }
 
-/// The What's New sheet: each release's highlights, with a button to the screen that shows each one.
+/// The What's New sheet: a list of highlights beside a stage that plays each one in turn. It plays through this release
+/// once and then rests; picking a highlight plays that one and leaves it there.
 struct WhatsNewSheet: View {
     let request: WhatsNewRequest
     let model: Model
+    /// The highlight on stage, counted through every release shown.
+    @State private var index = Demo.on ? UserDefaults.standard.integer(forKey: "demoWhatsNewStep") : 0
+    /// When its scene began, and whether it has finished.
+    @State private var began = Date()
+    @State private var resting = false
+    @State private var plays = 0          // a new scene, or the same one again
+    @State private var auto = true
+    @State private var opened = Date()
+    @State private var celebrating = true
+    @State private var arrived = false
+    @State private var progress = 0.0
+    @FocusState private var focused: Bool
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var all: [WhatsNewHighlight] { request.entries.flatMap(\.highlights) }
+    private static let hold = 1.6
+
     var body: some View {
-        let newest = request.entries.first
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text("What's new in Devtop \(newest?.version ?? "")").font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 8)
-                if let d = newest.flatMap({ Self.date($0.date) }) { Text(d).font(.callout).foregroundStyle(.secondary) }
+        let newest = request.entries.first, shown = all[min(index, all.count - 1)]
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 14) {
+                Image(nsImage: NSApp.applicationIconImage).resizable().interpolation(.high).frame(width: 46, height: 46)
+                    .scaleEffect(arrived ? 1 : 0.3).rotationEffect(.degrees(arrived ? 0 : -25)).opacity(arrived ? 1 : 0)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("What's new in Devtop \(newest?.version ?? "")").font(.title.weight(.bold)).accessibilityAddTraits(.isHeader)
+                    Text([newest.flatMap { Self.date($0.date) }, request.entries.count > 1 ? "\(request.entries.count) releases" : nil].compactMap { $0 }.joined(separator: " · "))
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+                .offset(x: arrived ? 0 : 22).opacity(arrived ? 1 : 0)
+                Spacer(minLength: 0)
             }
-            if request.entries.count > 1 {
-                Text("Since you last opened Devtop: \(request.entries.count) releases, newest first.").font(.callout).foregroundStyle(.secondary).padding(.top, 4)
-            }
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    ForEach(request.entries) { e in
-                        VStack(alignment: .leading, spacing: 0) {
-                            if request.entries.count > 1 {
-                                HStack(spacing: 8) {
-                                    Text(e.version).font(.headline)
-                                    if let d = Self.date(e.date) { Text(d).foregroundStyle(.secondary) }
-                                }
-                                .padding(.bottom, 8)
-                            }
-                            VStack(spacing: 0) {
-                                ForEach(e.highlights.indices, id: \.self) { i in
-                                    highlight(e.highlights[i]).padding(.vertical, 10)
-                                    if i < e.highlights.count - 1 { RowDivider() }
-                                }
-                            }
-                            .padding(.horizontal, Metrics.cardPadding).padding(.vertical, 2)
-                            .contentPanel(cornerRadius: Metrics.radius)
+            HStack(alignment: .top, spacing: 20) {
+                list.frame(width: 250)
+                VStack(alignment: .leading, spacing: 14) {
+                    TimelineView(.animation(minimumInterval: 1 / 60, paused: resting || reduceMotion)) { c in
+                        WhatsNewStage(highlight: shown, clock: SceneClock(t: resting || reduceMotion ? WhatsNewScene.length : min(WhatsNewScene.length, max(0, c.date.timeIntervalSince(began)))))
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(shown.title).font(.title2.weight(.semibold))
+                        Text(shown.text).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        if let s = shown.screen, s.shown {
+                            ActionButton("Show \(s.rawValue)", symbol: s.icon) { dismiss(); model.show(s) }.padding(.top, 4)
                         }
                     }
+                    .id(index)
+                    .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 12)), removal: .opacity.animation(.easeOut(duration: 0.1))))
+                    Spacer(minLength: 0)
                 }
-                .padding(.vertical, 16)
+                .frame(width: WhatsNewStage.size.width)
+                .scaleEffect(arrived ? 1 : 0.94).opacity(arrived ? 1 : 0)
             }
+            .frame(maxHeight: .infinity, alignment: .top)
             RowDivider()
             HStack(spacing: 14) {
                 if let newest {
@@ -193,20 +213,83 @@ struct WhatsNewSheet: View {
                 Spacer(minLength: 8)
                 Button("Continue") { dismiss() }.primaryAction().keyboardShortcut(.defaultAction)
             }
-            .padding(.top, 14)
         }
         .padding(Metrics.page)
-        .frame(width: 640, height: 600)
-        .onExitCommand { dismiss() }
-    }
-
-    private func highlight(_ h: WhatsNewHighlight) -> some View {
-        FeatureRow(symbol: h.symbol, tint: h.tint, title: h.title, text: h.text) {
-            if let s = h.screen, s.shown {
-                Button("Show") { dismiss(); model.show(s) }.secondaryAction().controlSize(.small)
-                    .help("Opens \(s.rawValue)").accessibilityLabel("Show \(h.title) in \(s.rawValue)")
+        .frame(width: 250 + 20 + WhatsNewStage.size.width + 2 * Metrics.page, height: 590)
+        .overlay {
+            if celebrating, !reduceMotion {
+                TimelineView(.animation(minimumInterval: 1 / 60)) { c in Confetti(t: max(0, c.date.timeIntervalSince(opened))) }
             }
         }
+        .focusable().focused($focused).focusEffectDisabled()
+        .onMoveCommand { d in pick(index + (d == .up || d == .left ? -1 : 1)) }
+        .onExitCommand { dismiss() }
+        .onAppear {
+            focused = true; opened = Date()
+            withAnimation(reduceMotion ? nil : .spring(duration: 0.7, bounce: 0.35)) { arrived = true }
+        }
+        .task { try? await Task.sleep(for: .seconds(Confetti.length)); celebrating = false }
+        .task(id: plays) { await play() }
+    }
+
+    /// Plays the scene on stage, then moves on through this release's highlights, or rests.
+    private func play() async {
+        began = Date(); resting = false; progress = 0
+        guard !reduceMotion else { resting = true; return }
+        let last = index >= (request.entries.first?.highlights.count ?? 1) - 1
+        if auto { withAnimation(.linear(duration: WhatsNewScene.length + (last ? 0 : Self.hold))) { progress = 1 } }
+        try? await Task.sleep(for: .seconds(WhatsNewScene.length))
+        guard !Task.isCancelled else { return }
+        resting = true
+        guard auto, !last else { auto = false; return }
+        try? await Task.sleep(for: .seconds(Self.hold))
+        guard !Task.isCancelled, auto else { return }
+        withAnimation(Motion.reveal) { index += 1 }
+        plays += 1
+    }
+    private func pick(_ i: Int) {
+        guard all.indices.contains(i) else { return }
+        auto = false
+        withAnimation(reduceMotion ? nil : Motion.reveal) { index = i }
+        plays += 1
+    }
+
+    private var list: some View {
+        ScrollViewReader { scroll in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 3) {
+                    ForEach(Array(all.enumerated()), id: \.offset) { i, h in
+                        if request.entries.count > 1, let e = request.entries.first(where: { $0.highlights.first?.id == h.id }) {
+                            Text(e.version).font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(.leading, 8).padding(.top, i == 0 ? 0 : 10).padding(.bottom, 2)
+                        }
+                        row(i, h).id(i)
+                            .offset(x: arrived ? 0 : -30).opacity(arrived ? 1 : 0)
+                            .animation(reduceMotion ? nil : .spring(duration: 0.55, bounce: 0.25).delay(0.12 + Double(min(i, 10)) * 0.05), value: arrived)
+                    }
+                }
+            }
+            .scrollIndicators(.never)
+            .onChange(of: index) { withAnimation(Motion.reveal) { scroll.scrollTo(index) } }
+        }
+    }
+    private func row(_ i: Int, _ h: WhatsNewHighlight) -> some View {
+        let on = i == index, tint = Color(nsColor: h.tint)
+        return Button { pick(i) } label: {
+            HStack(spacing: 10) {
+                FeatureIcon(symbol: h.symbol, tint: h.tint).scaleEffect(on ? 1 : 0.86)
+                Text(h.title).font(.callout.weight(on ? .semibold : .regular)).foregroundStyle(on ? .primary : .secondary)
+                    .lineLimit(2).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.horizontal, 8).frame(height: 46)
+            .background { if on { RoundedRectangle(cornerRadius: 10, style: .continuous).fill(tint.opacity(0.14)) } }
+            .overlay(alignment: .bottomLeading) { // how far its scene is, while they play by themselves
+                if on, auto, !reduceMotion { Capsule().fill(tint).frame(height: 2).scaleEffect(x: progress, anchor: .leading).padding(.horizontal, 10) }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Play it")
+        .accessibilityLabel(h.title).accessibilityHint(h.text).accessibilityAddTraits(on ? .isSelected : [])
     }
 
     static func date(_ ymd: String) -> String? {
