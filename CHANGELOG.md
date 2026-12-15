@@ -13,6 +13,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - **Slow memory growth is noticed.** When a project's dev server has grown to three times the size it settled at and past 4 GB (less on a Mac with little memory), however slowly, "Worth a look" and a notification say so, with a Restart button.
 - **A clearer Tests tab.** While tests run you see how many passed and failed so far, the time, and a bar against the last run, with the files that just finished and any failure on top. Afterwards every test file is listed with its counts and time, failed ones first, then the slowest; click one for its tests. The runner's own output is behind Show Output, with its colours. Works with Laravel, Pest, PHPUnit, Vitest, Jest, pytest, Go, Cargo and Swift.
 - A project's "At a glance" says which coding agent worked on it last and when, instead of "None", and names the agent that is working now.
+- **The setup guide shows what you choose.** Beside every step a picture plays what it is about; ticked projects and features appear in it as you tick them, and the address and agent scenes use your own project's name. Setup and What's New are larger windows.
 - Help › Setup Guide opens the setup steps again. It starts from your current choices, ticks nothing for you, and changes only the steps you continue past.
 
 ### Fixed

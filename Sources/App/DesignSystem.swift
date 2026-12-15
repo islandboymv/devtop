@@ -1710,8 +1710,8 @@ struct StepFrame<Content: View, Leading: View, Trailing: View>: View {
         VStack(alignment: .leading, spacing: 0) {
             StepIndicator(steps: steps, current: current).padding(.bottom, 14)
             VStack(alignment: .leading, spacing: 4) {
-                Text(title).font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
-                if let subtitle { Text(subtitle).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+                Text(title).font(.title.weight(.bold)).accessibilityAddTraits(.isHeader)
+                if let subtitle { Text(subtitle).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
             }
             .padding(.bottom, 16)
             content.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

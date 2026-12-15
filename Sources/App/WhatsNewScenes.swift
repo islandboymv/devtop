@@ -37,33 +37,93 @@ private extension View {
 
 enum WhatsNewScene: String, CaseIterable {
     case agents, crash, https, tests, database, mail, flow, widgets
+    case run // only in the setup guide
     /// How long it plays before it rests on its last frame.
     static let length = 4.6
 }
+
+/// The ground every scene stands on: its colour, and a grid of dots that lights up in a ring as `spread` goes 0 → 1.
+struct StageGround<Content: View>: View {
+    let tint: NSColor, size: CGSize
+    var spread = 1.0
+    @ViewBuilder var content: Content
+    var body: some View {
+        let tint = Color(nsColor: tint), shape = RoundedRectangle(cornerRadius: Metrics.radius, style: .continuous)
+        ZStack {
+            tint.opacity(0.13)
+            Canvas { g, s in
+                let c = CGPoint(x: s.width / 2, y: s.height / 2), front = spread * (hypot(s.width, s.height) / 2 + 80)
+                for x in stride(from: 11.0, to: s.width, by: 22) { for y in stride(from: 13.0, to: s.height, by: 22) {
+                    let near = max(0, 1 - abs(hypot(x - c.x, y - c.y) - front) / 60), r = 1 + 1.6 * near
+                    g.fill(Path(ellipseIn: CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r)), with: .color(tint.opacity(0.16 + 0.7 * near)))
+                } }
+            }
+            content
+        }
+        .frame(width: size.width, height: size.height)
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(tint.opacity(0.45)))
+    }
+}
+
+/// Plays a highlight's scene by itself, `repeats` times, then rests on its last frame. Give it a new `id` to start over.
+struct ScenePlayer: View {
+    let highlight: WhatsNewHighlight
+    var size = WhatsNewStage.drawn
+    var scale = 1.0
+    var site = "bakery"
+    var repeats = 1
+    var ended: () -> Void = {}
+    @State private var began = Date()
+    @State private var resting = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var body: some View {
+        let still = resting || reduceMotion
+        TimelineView(.animation(minimumInterval: 1 / 60, paused: still)) { c in
+            WhatsNewStage(highlight: highlight, clock: SceneClock(t: still ? WhatsNewScene.length : min(WhatsNewScene.length, max(0, c.date.timeIntervalSince(began)))),
+                          size: size, scale: scale, site: site)
+        }
+        .task {
+            guard !reduceMotion else { return }
+            for _ in 0..<repeats {
+                began = Date(); resting = false
+                try? await Task.sleep(for: .seconds(WhatsNewScene.length))
+                guard !Task.isCancelled else { return }
+                resting = true
+                try? await Task.sleep(for: .seconds(1.6))
+                guard !Task.isCancelled else { return }
+            }
+            ended()
+        }
+    }
+}
+
+/// Slides up into place when it first appears, `order` steps after the first of its kind.
+private struct Arrives: ViewModifier {
+    let order: Int
+    @State private var here = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    func body(content: Content) -> some View {
+        content.opacity(here || reduceMotion ? 1 : 0).offset(y: here || reduceMotion ? 0 : 18)
+            .onAppear { withAnimation(.spring(duration: 0.5, bounce: 0.25).delay(0.08 + Double(min(order, 12)) * 0.045)) { here = true } }
+    }
+}
+extension View { func arrives(_ order: Int = 0) -> some View { modifier(Arrives(order: order)) } }
 
 /// The stage: the highlight's colour, a grid of dots, and its scene.
 struct WhatsNewStage: View {
     let highlight: WhatsNewHighlight
     let clock: SceneClock
-    static let size = CGSize(width: 470, height: 270)
+    /// The scenes are drawn at this size; `size` and `scale` fit them to where they play.
+    static let drawn = CGSize(width: 470, height: 270)
+    var size = Self.drawn
+    var scale = 1.0
+    /// The project the scene is about: made up, or one of the user's own in the setup guide.
+    var site = "bakery"
     var body: some View {
-        let tint = Color(nsColor: highlight.tint)
-        ZStack {
-            tint.opacity(0.13)
-            Canvas { g, s in
-                // The dots light up in a ring that spreads from the middle as the scene opens.
-                let c = CGPoint(x: s.width / 2, y: s.height / 2), front = clock.line(0, 1.3) * 420
-                for x in stride(from: 11.0, to: s.width, by: 22) { for y in stride(from: 13.0, to: s.height, by: 22) {
-                    let near = max(0, 1 - abs(hypot(x - c.x, y - c.y) - front) / 60)
-                    let r = 1 + 1.6 * near
-                    g.fill(Path(ellipseIn: CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r)), with: .color(tint.opacity(0.16 + 0.7 * near)))
-                } }
-            }
-            scene.frame(width: Self.size.width, height: Self.size.height)
+        StageGround(tint: highlight.tint, size: size, spread: clock.line(0, 1.3)) {
+            scene.frame(width: Self.drawn.width, height: Self.drawn.height).scaleEffect(scale).frame(width: size.width, height: size.height)
         }
-        .frame(width: Self.size.width, height: Self.size.height)
-        .clipShape(RoundedRectangle(cornerRadius: Metrics.radius, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Metrics.radius, style: .continuous).strokeBorder(tint.opacity(0.45)))
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
@@ -78,6 +138,7 @@ struct WhatsNewStage: View {
         case .mail: mail
         case .flow: flow
         case .widgets: widgets
+        case .run: run
         case nil: icon
         }
     }
@@ -102,8 +163,8 @@ struct WhatsNewStage: View {
                 bar("Coding agent", "terminal")
                 RowDivider()
                 VStack(alignment: .leading, spacing: 5) {
-                    Text("› " + clock.typed("start the bakery and tell me when it's up", 0.4))
-                    Text("● devtop  start_project bakery").foregroundStyle(Color(nsColor: Theme.network)).enter(clock.ease(2.1), y: 6)
+                    Text("› " + clock.typed("start \(site) and tell me when it's up", 0.4, perSecond: 28)).lineLimit(1)
+                    Text("● devtop  start_project \(site)").lineLimit(1).foregroundStyle(Color(nsColor: Theme.network)).enter(clock.ease(2.1), y: 6)
                     Text("All three parts answer.").foregroundStyle(Color(nsColor: Tone.good.color)).enter(clock.ease(4.0), y: 6)
                 }
                 .font(.system(size: 11.5, design: .monospaced)).padding(10).frame(maxWidth: .infinity, alignment: .leading)
@@ -159,24 +220,24 @@ struct WhatsNewStage: View {
     // MARK: An address instead of a port
 
     private var https: some View {
-        let safe = clock.on(2.4), from = "http://localhost:4000", to = "https://bakery.test"
+        let safe = clock.on(2.4), from = "http://localhost:4000", to = "https://\(site).test"
         let erase = Int(clock.line(0.7, 0.5) * Double(from.count))
         let text = clock.on(1.3) ? clock.typed(to, 1.3) : String(from.dropLast(erase)) + (erase > 0 ? "▍" : "")
         return VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Image(systemName: safe ? "lock.fill" : "lock.open").foregroundStyle(safe ? Color(nsColor: Tone.good.color) : .secondary)
                     .font(.system(size: 15, weight: .semibold)).frame(width: 20).scaleEffect(safe ? 1 + 0.5 * (1 - clock.ease(2.4, 0.5)) : 1)
-                Text(text.isEmpty ? " " : text).font(.system(size: 16, weight: .medium, design: .monospaced))
+                Text(text.isEmpty ? " " : text).font(.system(size: 16, weight: .medium, design: .monospaced)).lineLimit(1).minimumScaleFactor(0.6)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 12).frame(height: 38)
             RowDivider()
             HStack(spacing: 14) {
                 RoundedRectangle(cornerRadius: 10).fill(Color(nsColor: Theme.memory).opacity(0.85)).frame(width: 104, height: 92)
-                    .overlay { Image(systemName: "birthday.cake.fill").font(.system(size: 38)).foregroundStyle(.white) }
+                    .overlay { Image(systemName: site == "bakery" ? "birthday.cake.fill" : "globe").font(.system(size: 38)).foregroundStyle(.white) }
                     .popIn(clock.pop(2.7))
                 VStack(alignment: .leading, spacing: 9) {
-                    Text("The Bakery").font(.title3.weight(.bold)).enter(clock.ease(2.85))
+                    Text(site == "bakery" ? "The Bakery" : site).font(.title3.weight(.bold)).lineLimit(1).enter(clock.ease(2.85))
                     ForEach(0..<3) { i in
                         Capsule().fill(Color.primary.opacity(0.14)).frame(width: [170, 140, 90][i] * clock.ease(3.0 + Double(i) * 0.12), height: 8)
                     }
@@ -353,6 +414,43 @@ struct WhatsNewStage: View {
                 Image(systemName: "terminal.fill").font(.system(size: 26)).foregroundStyle(Color(nsColor: Theme.network))
                 StatusTag(clock.on(2.4) ? "Working" : "Idle", clock.on(2.4) ? .good : .neutral)
             }.frame(width: 96, height: 128).prop(22).popIn(clock.pop(0.6))
+        }
+    }
+
+    // MARK: One click starts everything
+
+    private var run: some View {
+        let pressed = clock.on(1.35), parts: [(String, UInt16, String)] = [("web", 4000, "ready in 0.8s"), ("api", 8100, "listening"), ("worker", 8101, "waiting for jobs")]
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 10) {
+                FeatureIcon(symbol: "shippingbox.fill", tint: Theme.memory, side: 34)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(site).font(.headline)
+                    Text(clock.on(3.3) ? "3 of 3 running" : pressed ? "Starting…" : "Stopped").font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Label(pressed ? "Stop" : "Start", systemImage: pressed ? "stop.fill" : "play.fill").font(.callout.weight(.semibold)).foregroundStyle(.white)
+                    .frame(width: 84, height: 30)
+                    .background(Color(nsColor: (pressed ? Tone.critical : .good).color), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .scaleEffect(1 - 0.1 * max(0, 1 - abs(clock.t - 1.32) / 0.14))
+            }.padding(13)
+            ForEach(parts.indices, id: \.self) { i in
+                let at = 1.6 + Double(i) * 0.5, up = clock.on(at + 0.65)
+                RowDivider()
+                HStack(spacing: 10) {
+                    Text(parts[i].0).font(.callout.weight(.semibold)).frame(width: 56, alignment: .leading)
+                    PortTag(port: parts[i].1)
+                    Text(up ? parts[i].2 : "").font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
+                    Spacer()
+                    StatusTag(up ? "Running" : clock.on(at) ? "Starting" : "Stopped", up ? .good : clock.on(at) ? .info : .neutral)
+                        .scaleEffect(up ? 1 + 0.15 * (1 - clock.ease(at + 0.65, 0.4)) : 1)
+                }.padding(.horizontal, 13).frame(height: 40)
+            }
+        }
+        .frame(width: 380).prop(12).enter(clock.ease(0))
+        .overlay(alignment: .topTrailing) {
+            Image(systemName: "cursorarrow").font(.system(size: 22, weight: .semibold)).foregroundStyle(.white).shadow(color: .black, radius: 2)
+                .offset(x: -34 + 60 * (1 - clock.ease(0.5, 0.75)), y: 32 + 150 * (1 - clock.ease(0.5, 0.75))).opacity(clock.ease(0.4, 0.2) * (1 - clock.ease(1.9, 0.4)))
         }
     }
 

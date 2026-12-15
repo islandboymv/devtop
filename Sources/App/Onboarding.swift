@@ -34,6 +34,7 @@ struct WelcomeSheet: View {
     }
     // Demo and DEVTOP_CHECK=1: -demoWelcomeStep 2 opens on that step, for stills.
     @State private var step = Step(rawValue: Demo.on || ProcessInfo.processInfo.environment["DEVTOP_CHECK"] == "1" ? UserDefaults.standard.integer(forKey: "demoWelcomeStep") : 0) ?? .hello
+    @State private var celebrated = false
     /// The furthest step continued past: what Skip keeps.
     @State private var reached = Step.hello
     @State private var folder = WelcomeSheet.guessFolder()
@@ -49,6 +50,15 @@ struct WelcomeSheet: View {
     /// The features as they stood at the last step continued past.
     @State private var kept: Set<Module>?
     @State private var oneByOne = false
+    /// The way the last move went, so steps slide the way you go.
+    @State private var forward = true
+    /// The benefit playing on the first step; they follow each other until one is picked.
+    @State private var benefit = 0
+    @State private var benefitAuto = true
+    /// On the addresses step: the email scene plays instead once its switch is used.
+    @State private var showsMail = false
+    @State private var finished = Date()
+    private static let stage = CGSize(width: 372, height: 470)
 
     /// The first usual projects folder that exists, or ~/dev.
     static func guessFolder() -> String {
@@ -64,18 +74,22 @@ struct WelcomeSheet: View {
 
     var body: some View {
         StepFrame(steps: Step.allCases.map(\.name), current: step.rawValue, title: title, subtitle: subtitle) {
-            Group {
-                switch step {
-                case .hello: hello
-                case .projects: projects
-                case .features: featureList
-                case .addresses: addresses
-                case .agents: agents
-                case .done: done
+            HStack(alignment: .top, spacing: 24) {
+                Group {
+                    switch step {
+                    case .hello: hello
+                    case .projects: projects
+                    case .features: featureList
+                    case .addresses: addresses
+                    case .agents: agents
+                    case .done: done
+                    }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                picture
             }
             .id(step)
-            .transition(.opacity)
+            .transition(reduceMotion ? .opacity : .asymmetric(insertion: .opacity.combined(with: .offset(x: forward ? 46 : -46)), removal: .opacity.combined(with: .offset(x: forward ? -46 : 46))))
         } leading: {
             if step != .done {
                 Button(again ? "Close" : "Skip Setup") { finish() }
@@ -93,8 +107,15 @@ struct WelcomeSheet: View {
                 .primaryAction()
                 .keyboardShortcut(.defaultAction)
         }
-        .frame(width: 700, height: 570)
-        .animation(reduceMotion ? nil : Motion.content, value: step)
+        .frame(width: WhatsNewSheet.window.width, height: WhatsNewSheet.window.height)
+        .animation(reduceMotion ? nil : Motion.reveal, value: step)
+        .overlay {
+            if step == .done, !reduceMotion {
+                TimelineView(.animation(minimumInterval: 1 / 60, paused: celebrated)) { c in if !celebrated { Confetti(t: max(0, c.date.timeIntervalSince(finished))) } }
+                    .onAppear { finished = Date() }
+                    .task { try? await Task.sleep(for: .seconds(Confetti.length)); celebrated = true }
+            }
+        }
         .interactiveDismissDisabled()
         .task(id: folder) { await look() }
         .task { await readLineup() }
@@ -132,7 +153,33 @@ struct WelcomeSheet: View {
         }
     }
 
-    private func go(_ s: Step) { step = s }
+    private func go(_ s: Step) { forward = s.rawValue > step.rawValue; step = s }
+
+    // MARK: The picture beside each step
+
+    /// What the step is about, played; on the steps where you choose, what your choices make.
+    @ViewBuilder private var picture: some View {
+        let site = chosen.first.map(\.name) ?? model.stacks.stacks.first.map(\.name) ?? "bakery"
+        Group {
+            switch step {
+            case .hello: play(Self.benefits[benefit].scene, Self.benefits[benefit].tint) {
+                    guard benefitAuto, benefit < Self.benefits.count - 1 else { benefitAuto = false; return }
+                    withAnimation(Motion.reveal) { benefit += 1 }
+                }.id(benefit)
+            case .projects:
+                if found == nil { play(nil, Theme.cpu, symbol: "magnifyingglass", repeats: 20) }
+                else { ProjectsPicture(stacks: chosen, size: Self.stage) }
+            case .features: FeaturesPicture(features: Module.allCases.filter(features.contains), size: Self.stage)
+            case .addresses: play(showsMail ? .mail : .https, showsMail ? Theme.memory : Theme.cpu, site: DomainName.suggestion(site).replacingOccurrences(of: ".test", with: ""), repeats: 2).id(showsMail)
+            case .agents: play(.agents, Theme.network, site: site, repeats: 2)
+            case .done: play(.flow, Tone.good.color)
+            }
+        }
+        .accessibilityHidden(true)
+    }
+    private func play(_ scene: WhatsNewScene?, _ tint: NSColor, symbol: String = "sparkles", site: String = "bakery", repeats: Int = 1, ended: @escaping () -> Void = {}) -> some View {
+        ScenePlayer(highlight: WhatsNewHighlight(symbol: symbol, tint: tint, title: "", text: "", scene: scene), size: Self.stage, scale: scene == .flow ? 0.76 : 0.86, site: site, repeats: repeats, ended: ended)
+    }
     private func next() {
         if step == .done { return finish() }
         if step == .features || step == .addresses { kept = features }
@@ -142,25 +189,33 @@ struct WelcomeSheet: View {
 
     // MARK: Step 1: welcome
 
+    private struct Benefit { let symbol: String, tint: NSColor, title: String, text: String, scene: WhatsNewScene }
+    private static let benefits: [Benefit] = [
+            Benefit(symbol: "play.fill", tint: Tone.good.color, title: "Run whole projects in one click",
+             text: "Every part of a project starts together, each on its own port, with its output kept in one log.", scene: .run),
+            Benefit(symbol: "lock.fill", tint: Theme.cpu, title: "Real addresses with HTTPS",
+             text: "Open a project at https://bakery.test instead of localhost and a port, and read the email it sends.", scene: .https),
+            Benefit(symbol: "terminal.fill", tint: Theme.network, title: "Coding agents that use your setup",
+             text: "Agents start, stop and check your projects the way you set them up here.", scene: .agents),
+            Benefit(symbol: "gauge.with.dots.needle.67percent", tint: Theme.memory, title: "See what your Mac is busy with",
+             text: "Servers, ports, containers and databases in one place, and why your Mac is slow when it is.", scene: .widgets),
+    ]
     private var hello: some View {
-        let benefits: [(String, NSColor, String, String)] = [
-            ("play.fill", Tone.good.color, "Run whole projects in one click",
-             "Every part of a project starts together, each on its own port, with its output kept in one log."),
-            ("lock.fill", Theme.cpu, "Real addresses with HTTPS",
-             "Open a project at https://bakery.test instead of localhost and a port, and read the email it sends."),
-            ("terminal.fill", Theme.network, "Coding agents that use your setup",
-             "Agents start, stop and check your projects the way you set them up here."),
-            ("gauge.with.dots.needle.67percent", Theme.memory, "See what your Mac is busy with",
-             "Servers, ports, containers and databases in one place, and why your Mac is slow when it is."),
-        ]
-        return VStack(alignment: .leading, spacing: 14) {
-            VStack(spacing: 0) {
-                ForEach(benefits.indices, id: \.self) { i in
-                    FeatureRow(symbol: benefits[i].0, tint: benefits[i].1, title: benefits[i].2, text: benefits[i].3).padding(.vertical, 11)
-                    if i < benefits.count - 1 { RowDivider() }
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(spacing: 6) {
+                ForEach(Self.benefits.indices, id: \.self) { i in
+                    let b = Self.benefits[i], on = benefit == i, shape = RoundedRectangle(cornerRadius: Metrics.radius, style: .continuous)
+                    Button { benefitAuto = false; withAnimation(reduceMotion ? nil : Motion.reveal) { benefit = i } } label: {
+                        FeatureRow(symbol: b.symbol, tint: b.tint, title: b.title, text: b.text)
+                            .multilineTextAlignment(.leading)
+                            .padding(.horizontal, Metrics.cardPadding).padding(.vertical, 13)
+                            .background(Color(nsColor: b.tint).opacity(on ? 0.13 : 0), in: shape)
+                            .overlay(shape.strokeBorder(Color(nsColor: b.tint).opacity(on ? 0.45 : 0)))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : []).arrives(i)
                 }
             }
-            .padding(.horizontal, Metrics.cardPadding).padding(.vertical, 2).contentPanel(cornerRadius: Metrics.radius)
             Spacer(minLength: 0)
             Label("Setup takes about a minute. Every step can be skipped, and everything changed later in Settings.", systemImage: "clock")
                 .font(.callout).foregroundStyle(.secondary)
@@ -191,7 +246,7 @@ struct WelcomeSheet: View {
                     } else {
                         ScrollView {
                             VStack(spacing: 0) {
-                                ForEach(found, id: \.root) { s in row(s); if s.root != found.last?.root { RowDivider() } }
+                                ForEach(Array(found.enumerated()), id: \.element.root) { i, s in row(s).arrives(i); if s.root != found.last?.root { RowDivider() } }
                             }
                         }
                     }
@@ -242,8 +297,8 @@ struct WelcomeSheet: View {
                 if kinds.isEmpty { Loading(text: "Looking at this Mac…").frame(height: 240) }
                 else {
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                        ForEach(kinds) { k in
-                            LineupCard(kind: k, on: Binding(get: { ticked.contains(k.id) }, set: { tick(k, $0) }))
+                        ForEach(Array(kinds.enumerated()), id: \.element.id) { i, k in
+                            LineupCard(kind: k, on: Binding(get: { ticked.contains(k.id) }, set: { tick(k, $0) })).arrives(i)
                         }
                     }
                 }
@@ -322,7 +377,7 @@ struct WelcomeSheet: View {
                 VStack(alignment: .leading, spacing: 12) {
                     FeatureRow(symbol: "lock.fill", tint: Theme.cpu, title: "Local addresses with HTTPS",
                                text: "Open projects at a name such as https://\(chosen.first.map { DomainName.suggestion($0.name) } ?? "bakery.test"), with certificates your browser trusts. Works beside Herd, Valet and Caddy.") {
-                        Toggle("Local addresses with HTTPS", isOn: $domains).toggleStyle(.switch).labelsHidden()
+                        Toggle("Local addresses with HTTPS", isOn: Binding(get: { domains }, set: { domains = $0; showsMail = false })).toggleStyle(.switch).labelsHidden()
                     }
                     if !chosen.isEmpty {
                         VStack(alignment: .leading, spacing: 6) {
@@ -348,7 +403,7 @@ struct WelcomeSheet: View {
 
                 FeatureRow(symbol: "envelope.fill", tint: Theme.memory, title: "Catch the email your projects send",
                            text: "Mail sent to 127.0.0.1, port 8135 shows up in Devtop's Mail screen and never reaches real inboxes.") {
-                    Toggle("Catch email", isOn: Binding(get: { features.contains(.mail) }, set: { if $0 { features.insert(.mail) } else { features.remove(.mail) } }))
+                    Toggle("Catch email", isOn: Binding(get: { features.contains(.mail) }, set: { if $0 { features.insert(.mail) } else { features.remove(.mail) }; showsMail = true }))
                         .toggleStyle(.switch).labelsHidden()
                 }
                 .help("No password needed. Mail shows ready-to-copy settings for Laravel, Node, Rails, Django and plain .env files.")
@@ -398,7 +453,7 @@ struct WelcomeSheet: View {
                         FeatureRow(symbol: t.symbol, tint: t.tint, title: t.title, text: t.text) {
                             Button(t.button) { finish(then: t.go) }.secondaryAction().controlSize(.small)
                         }
-                        .padding(.vertical, 9)
+                        .padding(.vertical, 9).arrives(i + 2)
                         if i < items.count - 1 { RowDivider() }
                     }
                 }
@@ -499,4 +554,70 @@ struct WelcomeSheet: View {
         }
         then?()
     }
+}
+
+/// The ticked projects as they'll stand on Projects: each drops in when ticked and leaves when unticked.
+private struct ProjectsPicture: View {
+    let stacks: [Stack], size: CGSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var body: some View {
+        let shown = Array(stacks.prefix(6))
+        StageGround(tint: Tone.good.color, size: size) {
+            VStack(spacing: 10) {
+                if stacks.isEmpty {
+                    VStack(spacing: 10) {
+                        Image(systemName: "square.dashed").font(.system(size: 34)).foregroundStyle(.secondary)
+                        Text("Tick a project and it appears here").font(.callout).foregroundStyle(.secondary)
+                    }.transition(.opacity)
+                }
+                ForEach(shown, id: \.root) { s in
+                    let f = Frameworks.project(s.root)
+                    HStack(spacing: 10) {
+                        if let l = f?.logo.flatMap({ Icons.logoTile($0, side: 28) }) { Image(nsImage: l).resizable().interpolation(.high).frame(width: 28, height: 28) }
+                        else { FeatureIcon(symbol: "folder.fill", tint: Theme.cpu, side: 28) }
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(s.name).font(.callout.weight(.semibold)).lineLimit(1)
+                            Text(f?.name ?? "\(s.parts.count) \(s.parts.count == 1 ? "part" : "parts")").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                        Spacer(minLength: 6)
+                        HStack(spacing: 4) { ForEach(Array(s.parts.compactMap(\.port).prefix(2)), id: \.self) { PortTag(port: $0) } }
+                    }
+                    .padding(.horizontal, 12).frame(width: 308, height: 50).contentPanel(cornerRadius: 11)
+                    .transition(.asymmetric(insertion: .scale(scale: 0.7).combined(with: .opacity).combined(with: .offset(y: -24)), removal: .scale(scale: 0.8).combined(with: .opacity)))
+                }
+                if stacks.count > shown.count {
+                    Text("and \(stacks.count - shown.count) more").font(.callout.weight(.medium)).foregroundStyle(.secondary).monospacedDigit().contentTransition(.numericText())
+                }
+            }
+            .animation(reduceMotion ? nil : .spring(duration: 0.45, bounce: 0.3), value: stacks.map(\.root))
+        }
+    }
+}
+
+/// Every feature that will be on, popping in and out as cards are ticked.
+private struct FeaturesPicture: View {
+    let features: [Module], size: CGSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var body: some View {
+        StageGround(tint: Theme.network, size: size) {
+            VStack(spacing: 16) {
+                HStack(spacing: 6) {
+                    Text("\(features.count)").font(.system(size: 26, weight: .bold)).monospacedDigit().contentTransition(.numericText(value: Double(features.count)))
+                    Text(features.count == 1 ? "feature on" : "features on").foregroundStyle(.secondary)
+                }
+                LazyVGrid(columns: Array(repeating: GridItem(.fixed(76), spacing: 8), count: 4), spacing: 12) {
+                    ForEach(features) { m in
+                        VStack(spacing: 5) {
+                            FeatureIcon(symbol: m.symbol, tint: Self.tints[(Module.allCases.firstIndex(of: m) ?? 0) % Self.tints.count], side: 34)
+                            Text(m.title).font(.caption2.weight(.medium)).foregroundStyle(.secondary).lineLimit(2).multilineTextAlignment(.center).frame(height: 27, alignment: .top)
+                        }
+                        .transition(.scale(scale: 0.3).combined(with: .opacity))
+                    }
+                }
+            }
+            .padding(14)
+            .animation(reduceMotion ? nil : .spring(duration: 0.4, bounce: 0.35), value: features)
+        }
+    }
+    private static let tints = [Theme.cpu, Theme.network, Theme.memory, Theme.disk, Tone.good.color, Theme.network2]
 }

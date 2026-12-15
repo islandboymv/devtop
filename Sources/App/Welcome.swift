@@ -78,7 +78,7 @@ struct LineupCard: View {
                     }
                 }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(kind.title).font(.callout.weight(.semibold)).foregroundStyle(.primary)
+                    Text(kind.title).font(.callout.weight(.semibold)).foregroundStyle(.primary).lineLimit(1).minimumScaleFactor(0.8)
                     Text(kind.evidence ?? kind.hint ?? "Nothing found yet").font(.caption).foregroundStyle(kind.evidence == nil ? .tertiary : .secondary).lineLimit(2)
                 }
                 Spacer(minLength: 4)

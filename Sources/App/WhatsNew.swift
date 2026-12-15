@@ -166,6 +166,10 @@ struct WhatsNewSheet: View {
 
     private var all: [WhatsNewHighlight] { request.entries.flatMap(\.highlights) }
     private static let hold = 1.6
+    /// What's New and the setup guide open at the same size.
+    static let window = CGSize(width: 940, height: 690)
+    private static let listWidth: CGFloat = 290
+    private static let stage = CGSize(width: window.width - 2 * Metrics.page - listWidth - 24, height: 340)
 
     var body: some View {
         let newest = request.entries.first, shown = all[min(index, all.count - 1)]
@@ -181,11 +185,12 @@ struct WhatsNewSheet: View {
                 .offset(x: arrived ? 0 : 22).opacity(arrived ? 1 : 0)
                 Spacer(minLength: 0)
             }
-            HStack(alignment: .top, spacing: 20) {
-                list.frame(width: 250)
+            HStack(alignment: .top, spacing: 24) {
+                list.frame(width: Self.listWidth)
                 VStack(alignment: .leading, spacing: 14) {
                     TimelineView(.animation(minimumInterval: 1 / 60, paused: resting || reduceMotion)) { c in
-                        WhatsNewStage(highlight: shown, clock: SceneClock(t: resting || reduceMotion ? WhatsNewScene.length : min(WhatsNewScene.length, max(0, c.date.timeIntervalSince(began)))))
+                        WhatsNewStage(highlight: shown, clock: SceneClock(t: resting || reduceMotion ? WhatsNewScene.length : min(WhatsNewScene.length, max(0, c.date.timeIntervalSince(began)))),
+                                      size: Self.stage, scale: Self.stage.width / WhatsNewStage.drawn.width)
                     }
                     VStack(alignment: .leading, spacing: 8) {
                         Text(shown.title).font(.title2.weight(.semibold))
@@ -198,7 +203,7 @@ struct WhatsNewSheet: View {
                     .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 12)), removal: .opacity.animation(.easeOut(duration: 0.1))))
                     Spacer(minLength: 0)
                 }
-                .frame(width: WhatsNewStage.size.width)
+                .frame(width: Self.stage.width)
                 .scaleEffect(arrived ? 1 : 0.94).opacity(arrived ? 1 : 0)
             }
             .frame(maxHeight: .infinity, alignment: .top)
@@ -215,7 +220,7 @@ struct WhatsNewSheet: View {
             }
         }
         .padding(Metrics.page)
-        .frame(width: 250 + 20 + WhatsNewStage.size.width + 2 * Metrics.page, height: 590)
+        .frame(width: Self.window.width, height: Self.window.height)
         .overlay {
             if celebrating, !reduceMotion {
                 TimelineView(.animation(minimumInterval: 1 / 60)) { c in Confetti(t: max(0, c.date.timeIntervalSince(opened))) }
@@ -280,7 +285,7 @@ struct WhatsNewSheet: View {
                 Text(h.title).font(.callout.weight(on ? .semibold : .regular)).foregroundStyle(on ? .primary : .secondary)
                     .lineLimit(2).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.horizontal, 8).frame(height: 46)
+            .padding(.horizontal, 8).frame(height: 50)
             .background { if on { RoundedRectangle(cornerRadius: 10, style: .continuous).fill(tint.opacity(0.14)) } }
             .overlay(alignment: .bottomLeading) { // how far its scene is, while they play by themselves
                 if on, auto, !reduceMotion { Capsule().fill(tint).frame(height: 2).scaleEffect(x: progress, anchor: .leading).padding(.horizontal, 10) }

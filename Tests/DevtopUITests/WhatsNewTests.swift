@@ -42,7 +42,7 @@ final class WhatsNewTests: XCTestCase {
         XCTAssertEqual(end.typed("bakery", 0.4), "bakery"); XCTAssertEqual(SceneClock(t: 0.5).typed("bakery", 0.4), "ba▍")
         let scenes = WhatsNew.entries.flatMap(\.highlights).compactMap(\.scene)
         XCTAssertEqual(Set(scenes).count, scenes.count, "two highlights play the same scene")
-        XCTAssertEqual(Set(scenes), Set(WhatsNewScene.allCases), "a scene nobody plays")
+        XCTAssertEqual(Set(scenes), Set(WhatsNewScene.allCases).subtracting([.run]), "a scene nobody plays")
     }
 
     func testVersionsCompareNumberByNumber() {
