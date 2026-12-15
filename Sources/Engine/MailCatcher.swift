@@ -10,6 +10,8 @@ public struct CaughtMail: Sendable, Identifiable, Equatable {
     public var attachments: [String]
     public var headers: [(String, String)]
     public let raw: String
+    /// Images sent inside the message (`<img src="cid:…">`), by Content-ID, as data: URLs ready to show.
+    public var inline: [String: String] = [:]
     public static func == (a: Self, b: Self) -> Bool { a.id == b.id }
 }
 
@@ -64,6 +66,13 @@ public enum MailParser {
             return
         }
         let name = param(disposition, "filename") ?? param(type, "name")
+        // An image the HTML shows by Content-ID: kept as a data: URL so the viewer can show it in place.
+        if kind.hasPrefix("image/"), let cid = h("content-id")?.trimmingCharacters(in: CharacterSet(charactersIn: "<> ")), !cid.isEmpty {
+            let enc = (h("content-transfer-encoding") ?? "").lowercased()
+            let b64 = enc == "base64" ? body.filter { !$0.isWhitespace } : Data(body.utf8).base64EncodedString()
+            mail.inline[cid] = "data:\(kind);base64,\(b64)"
+            if !disposition.lowercased().hasPrefix("attachment") { return }
+        }
         if disposition.lowercased().hasPrefix("attachment") || (name != nil && !kind.hasPrefix("text/")) {
             mail.attachments.append(decodeWords(name ?? "attachment"))
             return

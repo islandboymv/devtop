@@ -275,6 +275,27 @@ extension View {
     }
 }
 
+/// Sheets: macOS draws a grey material behind every sheet, which clashes with the app's backdrop and with the cards on
+/// it. This swaps the material for the backdrop colour on every sheet the app shows (SwiftUI and AppKit alike), so a
+/// sheet looks like a piece of the main window.
+@MainActor enum SheetBackdrop {
+    static func install() {
+        NotificationCenter.default.addObserver(forName: NSWindow.willBeginSheetNotification, object: nil, queue: .main) { n in
+            MainActor.assumeIsolated {
+                guard let parent = n.object as? NSWindow else { return }
+                // The sheet is attached a moment after this is posted.
+                for delay in [0.0, 0.05] { DispatchQueue.main.asyncAfter(deadline: .now() + delay) { MainActor.assumeIsolated { if let s = parent.attachedSheet { apply(s) } } } }
+            }
+        }
+    }
+    static func apply(_ w: NSWindow) {
+        guard !(w is NSPanel) else { return } // alerts and open/save panels keep the system look
+        w.backgroundColor = Theme.background
+        guard let frame = w.contentView?.superview else { return }
+        for v in frame.subviews where v is NSVisualEffectView && v !== w.contentView { v.isHidden = true }
+    }
+}
+
 /// In full screen macOS moves the toolbar into a window of its own, which draws a background view (solid grey) per
 /// toolbar section. `toolbarBackgroundVisibility(.hidden, for: .windowToolbar)` hides them, but once the inspector has
 /// been collapsed macOS shows the one over the sidebar again, leaving a grey block in the top-left corner. This keeps

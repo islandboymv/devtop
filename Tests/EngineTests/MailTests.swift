@@ -58,6 +58,33 @@ final class MailTests: XCTestCase {
         XCTAssertEqual(m.html?.trimmingCharacters(in: .whitespacesAndNewlines), "<p>Thanks</p>")
         XCTAssertEqual(m.attachments, ["invoice.pdf"])
     }
+
+    /// A logo sent inside the message (Laravel's `$message->embed()`) is kept so the viewer can show it in place.
+    func testKeepsInlineImagesByContentID() {
+        let raw = """
+        From: Bakery <hello@bakery.test>
+        To: ana@example.com
+        Subject: Welcome
+        Content-Type: multipart/related; boundary="rel"
+
+        --rel
+        Content-Type: text/html; charset=utf-8
+
+        <img src="cid:logo@bakery" alt="Bakery">
+        --rel
+        Content-Type: image/png; name="logo.png"
+        Content-Transfer-Encoding: base64
+        Content-ID: <logo@bakery>
+        Content-Disposition: inline; filename="logo.png"
+
+        iVBORw0K
+        GgoAAAA=
+        --rel--
+        """
+        let m = MailParser.parse(raw)
+        XCTAssertEqual(m.inline["logo@bakery"], "data:image/png;base64,iVBORw0KGgoAAAA=")
+        XCTAssertEqual(m.attachments, [], "an inline logo isn't an attachment")
+    }
 }
 
 final class MailCheckTests: XCTestCase {

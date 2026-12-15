@@ -40,6 +40,7 @@ struct AMPApp: App {
         Self.current = self
         NSApp.setActivationPolicy(.regular)
         FullScreenToolbar.keepClear()
+        SheetBackdrop.install()
         Notifier.setUp()
         if UserDefaults.standard.bool(forKey: "alwaysVisible") { model.alwaysVisible = true; model.setVisible(true) } // for measuring with the display off
         status.refresh()

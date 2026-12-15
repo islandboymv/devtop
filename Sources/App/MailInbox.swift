@@ -277,7 +277,7 @@ struct MailScreen: View {
                 Group {
                     switch m.html != nil || showing != .html ? showing : .text {
                     case .html:
-                        MailHTML(html: m.html ?? "", dark: dark)
+                        MailHTML(html: MailHTML.resolvingInline(m.html ?? "", m.inline), dark: dark)
                             .background(dark ? Color(white: 0.12) : Color.white).clipShape(RoundedRectangle(cornerRadius: phone ? 22 : 6))
                             .overlay(RoundedRectangle(cornerRadius: phone ? 22 : 6).strokeBorder(Color(nsColor: Theme.controlBorder), lineWidth: phone ? 6 : 0))
                             .frame(maxWidth: phone ? 390 : .infinity)
@@ -305,8 +305,16 @@ struct DotLabel: LabelStyle {
     }
 }
 
-/// An email's HTML, shown without running its scripts or loading anything from the network.
+/// An email's HTML, shown without running its scripts. Images load, as in a mail app (a project's logo usually comes
+/// from its own dev server); nothing else does.
 struct MailHTML: NSViewRepresentable {
+    /// `cid:` images point at parts of the message; the web view can't follow them, so they're swapped for the parts' data.
+    static func resolvingInline(_ html: String, _ inline: [String: String]) -> String {
+        guard !inline.isEmpty, html.contains("cid:") else { return html }
+        var out = html
+        for (cid, data) in inline { out = out.replacingOccurrences(of: "cid:" + cid, with: data) }
+        return out
+    }
     let html: String
     var dark = false
     func makeNSView(context: Context) -> WKWebView {
@@ -322,7 +330,7 @@ struct MailHTML: NSViewRepresentable {
         context.coordinator.shown = html + "\(dark)"
         // Mail apps in dark mode invert light designs that don't bring their own dark colours; this is a close match.
         let darkCSS = dark ? "<meta name=\"color-scheme\" content=\"light dark\"><style>html{background:#1e1e1e}body{filter:invert(.9) hue-rotate(180deg)}img{filter:invert(1) hue-rotate(180deg)}</style>" : ""
-        let guardHead = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src data: cid:; style-src 'unsafe-inline'\">" + darkCSS
+        let guardHead = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src data: http: https:; style-src 'unsafe-inline'\">" + darkCSS
         v.loadHTMLString(guardHead + html, baseURL: nil)
     }
     func makeCoordinator() -> Coord { Coord() }

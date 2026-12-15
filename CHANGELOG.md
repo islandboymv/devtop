@@ -9,6 +9,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - **Getting started on Overview.** After setup, a small card lists five first things to do (add a project, start it, give it a .test address, catch an email, connect a coding agent), each ticked off from what Devtop sees. It hides itself when all are done or when you close it.
 - **What's New after an update.** A sheet with the highlights of every version since the one you last ran, newest first, each with a button to the screen that shows it, a link to the full release notes and a quieter star link. It replaces the one-line note on Overview, and Help › What's New in Devtop opens it any time. A first install never sees it. A test fails when the version being built has no What's New entry.
 
+### Fixed
+- Sheets (What's New, New Database Server, New Database, logs and every other one) drew macOS's grey sheet material, which clashed with the app's colours and the cards inside them. They now use the same backdrop as the main window.
+- Images in caught mail showed as empty boxes: the viewer only allowed images embedded in the message, and didn't resolve those either. Images from the web and from a project's own dev server (http://localhost, http://bakery.test) now load, images sent inside the message (cid:) show in place and are no longer listed as attachments, and scripts still never run.
+
 ### Changed
 - Request flow splits a saved project into its parts by the ports each part owns, so parts that run from the same folder tree (an identity server at the root, a portal in apps/) show as separate apps, and the address column widens to fit full domain names.
 - test_domain notes a redirect to another of Devtop's local domains (a sign-in page on auth.shop.test for signed-out visitors) as an OK line saying where it goes, without the query, instead of saying nothing. A redirect to localhost still fails.

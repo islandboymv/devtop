@@ -65,6 +65,7 @@ cat > "$APP/Contents/Info.plist" <<P
 <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
 <key>NSHumanReadableCopyright</key><string>© 2026 Mifzaal Abdul Bari (islandboymv) · MIT licence</string>
 <key>NSHighResolutionCapable</key><true/>
+<key>NSAppTransportSecurity</key><dict><key>NSAllowsArbitraryLoadsInWebContent</key><true/></dict>
 <key>SUFeedURL</key><string>https://devtop.islandboy.xyz/appcast.xml</string>
 <key>SUPublicEDKey</key><string>haJsNSr/l56kBkrz5VCmTShejQqOMWwOFLWryqmurZw=</string>
 <key>SUEnableAutomaticChecks</key><true/>
