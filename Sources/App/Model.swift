@@ -127,7 +127,8 @@ struct ProjectUsage: Identifiable {
     var cpu: Double { procs.reduce(0) { $0 + ($1.cpu ?? 0) } }
     var memory: UInt64 { procs.reduce(0) { $0 + ($1.memory ?? 0) } }
     static func all(_ procs: [Proc]) -> [ProjectUsage] {
-        Dictionary(grouping: procs.filter { $0.projectRoot != nil }, by: { $0.projectRoot! }).map { .init(root: $0.key, procs: $0.value) }
+        let passing = Stop.passing(procs)
+        return Dictionary(grouping: procs.filter { $0.projectRoot != nil && !passing.contains($0.pid) }, by: { $0.projectRoot! }).map { .init(root: $0.key, procs: $0.value) }
     }
 }
 
@@ -154,7 +155,17 @@ struct Digest {
     }
 }
 
-@MainActor final class DigestStore: ObservableObject { @Published var digest = Digest() }
+@MainActor final class DigestStore: ObservableObject {
+    @Published var digest = Digest()
+    /// Whether a saved project is up; nil for one that isn't saved. Set by the model.
+    var savedUp: (String) -> Bool? = { _ in nil }
+    /// The projects that run. A saved one does when one of its parts or servers is up, so a terminal or an agent open in its
+    /// folder doesn't count; any other does while something runs from its folder.
+    var running: [ProjectUsage] {
+        let serving = Set(digest.servers.compactMap(\.proc.projectRoot))
+        return digest.projects.filter { serving.contains($0.root) || savedUp($0.root) ?? true }
+    }
+}
 
 /// Changes every tick. Kept apart from `Model` so only the views that show live numbers redraw.
 @MainActor final class Live: ObservableObject {
@@ -329,6 +340,7 @@ struct Digest {
             return (localDomains.settings.httpPort, r.sampleHost)
         }
         domains.devtopReady = { [unowned self] in Module.domains.isOn && localDomains.running }
+        digests.savedUp = { [unowned self] in Module.stacks.isOn ? stacks.isUp($0, procs: live.snapshot?.procs ?? []) : nil }
         stacks.dockerPaused = { [unowned self] in Module.docker.isOn && docker.paused }
         stacks.added = { [unowned self] stack, config in
             guard Module.domains.isOn, localDomains.running, !config.domains.isEmpty, localDomains.routes(for: stack.root).isEmpty,

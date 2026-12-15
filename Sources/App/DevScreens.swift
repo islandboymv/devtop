@@ -317,9 +317,10 @@ struct ProjectsScreen: View {
         let match: (String) -> Bool = { root in q.isEmpty || root.lowercased().contains(q) }
         let useStacks = Module.stacks.isOn
         let saved = useStacks ? stacks.stacks : [], suggested = useStacks ? stacks.suggestions : []
-        let runningRoots = Set(d.projects.map(\.root))
+        let up = store.running
+        let runningRoots = Set(up.map(\.root))
         // Pinned projects come first in each group.
-        let running = d.projects.filter { match($0.root) }.enumerated().sorted { (pinned.contains($0.element.root) ? 0 : 1, $0.offset) < (pinned.contains($1.element.root) ? 0 : 1, $1.offset) }.map(\.element)
+        let running = up.filter { match($0.root) }.enumerated().sorted { (pinned.contains($0.element.root) ? 0 : 1, $0.offset) < (pinned.contains($1.element.root) ? 0 : 1, $1.offset) }.map(\.element)
         let ready = saved.filter { !runningRoots.contains($0.root) && match($0.root) }.sorted { (pinned.contains($0.root) ? 0 : 1, $0.name.lowercased()) < (pinned.contains($1.root) ? 0 : 1, $1.name.lowercased()) }
         let ideas = suggested.filter { !runningRoots.contains($0.root) && match($0.root) }
         Group {
@@ -346,11 +347,11 @@ struct ProjectsScreen: View {
                         // Each card's status pill says which is which.
                         Block(title: "Your projects", count: running.count + ready.count, link: add, go: { creating = true }) {
                             FillGrid(count: running.count + ready.count, minimum: 320) {
-                                ForEach(running) { u in
-                                    let stack = saved.first { $0.root == u.root }
-                                    tile(root: u.root, usage: u, stack: stack ?? suggested.first { $0.root == u.root }, suggested: stack == nil, d: d, procs: procs)
+                                // One list: with one for each kind, a card that changed from running to stopped kept its old contents.
+                                ForEach(running.map(\.root) + ready.map(\.root), id: \.self) { root in
+                                    let stack = saved.first { $0.root == root }
+                                    tile(root: root, usage: running.first { $0.root == root }, stack: stack ?? suggested.first { $0.root == root }, suggested: stack == nil, d: d, procs: procs)
                                 }
-                                ForEach(ready) { tile(root: $0.root, usage: nil, stack: $0, suggested: false, d: d, procs: procs) }
                             }
                         }
                     }

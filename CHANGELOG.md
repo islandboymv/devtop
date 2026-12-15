@@ -24,6 +24,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Help › Setup Guide opens the setup steps again. It starts from your current choices, ticks nothing for you, and changes only the steps you continue past.
 
 ### Fixed
+- A stopped project could say Running, beside a Start button, because Devtop's own git check had been caught in its folder; and a card kept saying so after its project stopped. A saved project now runs only when one of its parts or servers does, and the status, the button and the counts always agree.
+- A saved project with no git repository or package file showed "ready to start" while it ran. It now shows its memory and CPU like the others.
 - Sheets and windows showed macOS's grey for a moment before taking Devtop's colours. They now open in them.
 - In lists with boxes to tick (setup, groups, secrets, moving a port), clicking anywhere on a row ticks it, not just the box.
 - A server that answers with several processes (`php artisan serve` with workers, a Node cluster) was listed once per process. It is now one server, with the memory and CPU of all of them, and Stop ends them together.

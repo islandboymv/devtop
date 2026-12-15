@@ -16,6 +16,16 @@ public enum Stop {
     /// Shells, editors and coding agents: left alone when stopping a whole project.
     public static let interactive: Set<String> = ["zsh", "bash", "sh", "fish", "-zsh", "login", "tmux", "vim", "nvim",
                                                   "emacs", "claude", "codex", "ssh", "screen"]
+    /// git and gh, and whatever they started: they look at a project or sync it and are gone, so a project isn't running
+    /// because of them. Devtop's own checks are among these.
+    public static func passing(_ procs: [Proc]) -> Set<Int32> {
+        var out = Set(procs.filter { $0.name == "git" || $0.name == "gh" || $0.name.hasPrefix("git-") }.map(\.pid))
+        guard !out.isEmpty else { return out }
+        let children = Dictionary(grouping: procs, by: \.ppid)
+        var next = Array(out)
+        while let p = next.popLast() { for c in children[p] ?? [] where out.insert(c.pid).inserted { next.append(c.pid) } }
+        return out
+    }
     public static func isInteractive(_ p: Proc) -> Bool {
         if interactive.contains(p.name) { return true }
         // Some CLIs install as versioned binaries, so also check argv[0].

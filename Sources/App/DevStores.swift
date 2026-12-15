@@ -407,6 +407,11 @@ final class Watchers: @unchecked Sendable {
         }
     }
 
+    /// Whether any part runs, started here or elsewhere; nil when the project isn't saved.
+    func isUp(_ root: String, procs: [Proc]) -> Bool? {
+        guard let s = stacks.first(where: { $0.root == root }) else { return nil }
+        return s.parts.contains { p in switch state(p, root, procs: procs) { case .ours, .elsewhere: true; default: false } }
+    }
     enum State { case stopped, ours(StackRunner.Started), elsewhere(Proc), blocked(Proc) }
     func state(_ part: StackPart, _ root: String, procs: [Proc]) -> State {
         if let s = runner.started(root, part.name) { return .ours(s) }

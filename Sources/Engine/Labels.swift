@@ -5,20 +5,26 @@ import Foundation
 struct ProjectFinder {
     private var cache: [String: String?] = [:]
     private let home: String
-    init(home: String = NSHomeDirectory()) { self.home = home }
+    /// The projects you saved, read again with the rest.
+    private let saved: () -> [String]
+    private var roots: [String]?
+    init(home: String = NSHomeDirectory(), saved: @escaping () -> [String] = { StackFile.load().map(\.root) }) { self.home = home; self.saved = saved }
     private static let manifests = ["package.json", "composer.json", "Cargo.toml", "go.mod", "pyproject.toml", "Package.swift", "Gemfile"]
 
     /// Folders become projects (git init, clone) and stop being ones, so answers are only kept briefly.
     private var cleared = DispatchTime.now().uptimeNanoseconds
     mutating func reset() {
         let now = DispatchTime.now().uptimeNanoseconds
-        if now - cleared > 8_000_000_000 { cache.removeAll(keepingCapacity: true); cleared = now }
+        if now - cleared > 8_000_000_000 { cache.removeAll(keepingCapacity: true); roots = nil; cleared = now }
     }
 
     mutating func root(for dir: String) -> String? {
         // Only folders below home: avoids slow network volumes and system directories.
         guard dir.hasPrefix(home + "/"), !dir.hasPrefix(home + "/Library/") else { return nil }
         if let c = cache[dir] { return c }
+        // A folder you saved is a project whatever is in it: no git or manifest needed, and repositories inside it are its parts.
+        if roots == nil { roots = saved() }
+        if let mine = roots?.filter({ dir == $0 || dir.hasPrefix($0 + "/") }).max(by: { $0.count < $1.count }) { cache[dir] = .some(mine); return mine }
         var d = dir, manifest: String?, found: String?
         while d.count > home.count {
             if Self.exists(d + "/.git") { found = d; break }

@@ -69,7 +69,7 @@ struct ProjectTile: View {
                             Chip("exclamationmark.octagon", "\(e.count) \(e.count == 1 ? "error" : "errors")", .critical, help: e.last + "\n\nClick to open the logs").fixedSize()
                         }.buttonStyle(.plain)
                     }
-                } else if let stack, !suggested {
+                } else if let stack, !suggested, up == 0 {
                     Chip("moon", "\(stack.parts.count) \(stack.parts.count == 1 ? "part" : "parts") ready to start", .neutral)
                 } else if suggested {
                     Chip("sparkles", "Suggested stack", .info, help: stack?.parts.map(\.command).joined(separator: "\n") ?? "")
@@ -90,6 +90,7 @@ struct ProjectTile: View {
             HStack(spacing: 6) {
                 if let stack, !stack.parts.isEmpty, !suggested {
                     if up > 0 { SquareIconButton("stop.fill", "Stop \(name)", tone: .critical) { stacks.stop(stack, model: model) } }
+                    else if let usage, !servers.isEmpty { SquareIconButton("stop.fill", "Stop \(name)'s processes", tone: .critical) { model.stopProject(usage) } }
                     else { SquareIconButton("play.fill", "Start \(name)", tone: .good) { stacks.start(stack, procs: procs) } }
                 } else if let usage {
                     SquareIconButton("stop.fill", "Stop \(name)'s processes", tone: .critical) { model.stopProject(usage) }
@@ -135,7 +136,7 @@ struct ProjectTile: View {
         let failing = stack?.parts.first { model.health.health(root, $0.name)?.confirmed == true }
         if let c = crashed { StatusTag("Crashed", .critical).help("\(c.name) stopped unexpectedly; open the page to restart it") }
         else if let f = failing { StatusTag("Not answering", .critical).help("\(f.name) is failing its health check") }
-        else if usage != nil || up > 0 { StatusTag("Running", .good) }
+        else if usage != nil || up > 0 || !servers.isEmpty { StatusTag("Running", .good) }
         else if suggested { EmptyView() }
         else { StoppedTag(store: model.healthSummary, root: root) }
     }

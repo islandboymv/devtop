@@ -27,4 +27,19 @@ final class PartCallsTests: XCTestCase {
         let back = ProjectPart.calls("APP_URL=http://localhost:8200\nFRONTEND_URL=http://localhost:4100\nSANCTUM_STATEFUL_DOMAINS=localhost:4100\nCORS_ALLOWED_ORIGINS=http://localhost:4100\nPAYMENTS_API_URL=https://pay.example.com\n")
         XCTAssertEqual(back.map(\.key), ["PAYMENTS_API_URL"])
     }
+
+    func testASavedFolderIsAProject() throws {
+        let home = NSTemporaryDirectory() + "devtop-finder-\(UUID().uuidString)"
+        defer { try? FileManager.default.removeItem(atPath: home) }
+        for d in ["dev/tools/kiln", "dev/bakery/api/.git", "dev/bakery/api/src", "dev/orchard/.git"] { try FileManager.default.createDirectory(atPath: home + "/" + d, withIntermediateDirectories: true) }
+        var f = ProjectFinder(home: home, saved: { [home + "/dev/tools/kiln", home + "/dev/bakery"] })
+        XCTAssertEqual(f.root(for: home + "/dev/tools/kiln"), home + "/dev/tools/kiln", "no git or manifest needed")
+        XCTAssertEqual(f.root(for: home + "/dev/bakery/api/src"), home + "/dev/bakery", "a repository inside is a part of it")
+        XCTAssertEqual(f.root(for: home + "/dev/orchard"), home + "/dev/orchard")
+        XCTAssertNil(f.root(for: home + "/dev/tools/kiln-old"))
+    }
+    func testGitPassingThroughIsNotAProjectRunning() {
+        func p(_ pid: Int32, _ name: String, parent: Int32 = 1) -> Proc { Proc(key: ProcKey(pid: pid, start: 1), ppid: parent, uid: 501, name: name, label: name, projectRoot: "/x") }
+        XCTAssertEqual(Stop.passing([p(1, "Devtop"), p(2, "git", parent: 1), p(3, "ssh", parent: 2), p(4, "node"), p(5, "gh"), p(6, "git-remote-https", parent: 2), p(7, "node", parent: 4)]), [2, 3, 5, 6])
+    }
 }

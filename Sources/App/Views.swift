@@ -431,7 +431,7 @@ struct SidebarRow: View {
         let d = digest.digest
         switch section {
         case .overview: return d.insights.count
-        case .projects: return d.projects.count
+        case .projects: return digest.running.count
         case .agents: return d.agents.count
         case .ports: return Module.docker.isOn ? docker.containers.filter(\.running).count : 0
         default: return 0
