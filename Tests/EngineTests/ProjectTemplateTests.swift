@@ -191,6 +191,19 @@ final class TrafficStatsTests: XCTestCase {
         XCTAssertEqual(slow.map(\.path), ["/orders/:id"])
         XCTAssertEqual(slow.first?.slower?.before, 120)
     }
+
+    /// A project with several domains: the same path on two of them is two pages, each with its own times.
+    func testTheSamePathOnTwoDomainsIsTwoPages() {
+        func e(_ domain: String, _ ms: Int) -> AccessEntry {
+            AccessEntry(time: Date(), domain: domain, route: "r", method: "GET", path: "/", status: 200, millis: ms, error: nil, secure: true)
+        }
+        let list = [e("orchard.test", 20), e("Orchard.test:443", 20), e("admin.orchard.test", 900)]
+        let pages = TrafficStats.pages(list)
+        XCTAssertEqual(pages.map(\.domain), ["admin.orchard.test", "orchard.test"])
+        XCTAssertEqual(pages.map(\.p50), [900, 20])
+        XCTAssertEqual(pages.map(\.count), [1, 2])
+        XCTAssertEqual(TrafficStats.domains(list), ["admin.orchard.test", "orchard.test"])
+    }
 }
 
 final class LinkGateTests: XCTestCase {

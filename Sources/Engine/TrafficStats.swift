@@ -2,12 +2,13 @@ import Foundation
 
 /// Response times per page, from the requests Devtop's proxy saw.
 public enum TrafficStats {
+    /// One page of one domain: "/" on shop.test and "/" on admin.shop.test are different pages, often different apps.
     public struct Page: Sendable, Equatable, Identifiable {
-        public let method: String, path: String
+        public let domain: String, method: String, path: String
         public let count: Int, p50: Int, p95: Int, errors: Int
         /// Median before and after the last commit, when it got clearly slower.
         public var slower: (before: Int, after: Int)?
-        public var id: String { method + " " + path }
+        public var id: String { domain + " " + method + " " + path }
         public static func == (a: Page, b: Page) -> Bool { a.id == b.id && a.count == b.count && a.p50 == b.p50 && a.p95 == b.p95 && a.errors == b.errors }
     }
 
@@ -32,17 +33,24 @@ public enum TrafficStats {
         return ["js", "mjs", "css", "map", "png", "jpg", "jpeg", "gif", "svg", "ico", "webp", "woff", "woff2", "ttf", "avif"].contains(ext) && p.contains(".")
     }
 
+    /// The domain a request came in on, without a port and in lower case, so one site is never counted as two.
+    public static func domain(_ e: AccessEntry) -> String {
+        (e.domain.split(separator: ":").first.map(String.init) ?? e.domain).lowercased()
+    }
+    /// The domains that had requests, by name.
+    public static func domains(_ entries: [AccessEntry]) -> [String] { Set(entries.map(domain)).sorted() }
+
     public static func pages(_ entries: [AccessEntry], since: Date? = nil) -> [Page] {
         var groups: [String: [AccessEntry]] = [:]
         for e in entries where e.error == nil && !isNoise(e.path) && (since.map { e.time >= $0 } ?? true) {
-            groups[e.method + " " + pattern(e.path), default: []].append(e)
+            groups[domain(e) + " " + e.method + " " + pattern(e.path), default: []].append(e)
         }
         return groups.map { key, list in
             let ms = list.map(\.millis).sorted()
-            let sp = key.split(separator: " ", maxSplits: 1)
-            return Page(method: String(sp[0]), path: String(sp[1]), count: list.count, p50: pct(ms, 0.5), p95: pct(ms, 0.95), errors: list.filter { $0.status >= 500 }.count)
+            let sp = key.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: false)
+            return Page(domain: String(sp[0]), method: String(sp[1]), path: String(sp[2]), count: list.count, p50: pct(ms, 0.5), p95: pct(ms, 0.95), errors: list.filter { $0.status >= 500 }.count)
         }
-        .sorted { ($0.p95, $0.count) > ($1.p95, $1.count) }
+        .sorted { ($0.p95, $0.count, $1.id) > ($1.p95, $1.count, $0.id) }
     }
 
     /// Pages clearly slower after `change` (such as the last commit) than before it: at least five requests each side,

@@ -120,13 +120,26 @@ struct Framework: Equatable {
         projects[root] = (Date(), f)
         return f
     }
-    private static func readProject(_ root: String) -> Framework? {
-        func text(_ file: String) -> String? { try? String(contentsOfFile: root + "/" + file, encoding: .utf8) }
-        if let data = text("package.json")?.data(using: .utf8),
-           let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
-            let deps = Set(((json["dependencies"] as? [String: Any]) ?? [:]).keys).union(((json["devDependencies"] as? [String: Any]) ?? [:]).keys)
-            if let r = packageRules.first(where: { deps.contains($0.dep) }) { return Framework(name: r.name, logo: r.logo) }
-        }
+    /// Build tools and view libraries: a Laravel, Rails or Django app has them in its package.json for its assets, so
+    /// they name the project only when no server framework does.
+    private static let assetTools: Set<String> = ["Vite", "React", "Svelte", "Solid"]
+    static func readProject(_ root: String) -> Framework? {
+        let js = readPackage(root)
+        if let js, !assetTools.contains(js.name) { return js }
+        let server = readServer(root)
+        if let js, server.map({ runtimes.contains($0.name) }) ?? true { return js }
+        return server
+    }
+    private static func text(_ root: String, _ file: String) -> String? { try? String(contentsOfFile: root + "/" + file, encoding: .utf8) }
+    private static func readPackage(_ root: String) -> Framework? {
+        guard let data = text(root, "package.json")?.data(using: .utf8),
+              let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
+        let deps = Set(((json["dependencies"] as? [String: Any]) ?? [:]).keys).union(((json["devDependencies"] as? [String: Any]) ?? [:]).keys)
+        return packageRules.first { deps.contains($0.dep) }.map { Framework(name: $0.name, logo: $0.logo) }
+    }
+    /// The framework, or else the language, that the other languages' manifests name.
+    private static func readServer(_ root: String) -> Framework? {
+        func text(_ file: String) -> String? { Self.text(root, file) }
         if let composer = text("composer.json") {
             if composer.contains("\"laravel/framework\"") { return Framework(name: "Laravel", logo: "laravel") }
             if composer.contains("\"symfony/framework-bundle\"") { return Framework(name: "Symfony", logo: "symfony") }

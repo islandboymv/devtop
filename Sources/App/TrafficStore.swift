@@ -102,7 +102,7 @@ import SwiftUI
         for i in 0..<240 {
             let p = paths[i % paths.count]
             let jitter = (i * 37 % 50)
-            out.append(AccessEntry(time: now.addingTimeInterval(Double(i - 240) * 15), domain: "shop.test", route: "demo-shop", method: p.0,
+            out.append(AccessEntry(time: now.addingTimeInterval(Double(i - 240) * 15), domain: p.1.hasPrefix("/api/") ? "api.shop.test" : "shop.test", route: "demo-shop", method: p.0,
                                    path: p.1.replacingOccurrences(of: "42", with: "\(40 + i % 9)"), status: i % 57 == 0 ? 500 : 200,
                                    millis: p.2 + jitter + (p.1 == "/checkout" && i > 180 ? 500 : 0), error: nil, secure: true))
         }
@@ -117,22 +117,33 @@ struct TrafficCard: View {
     @ObservedObject var traffic: TrafficStore
     @State private var commit: (date: Date, subject: String)?
     @State private var all = false
+    @State private var picked: String? // one domain only; nil = all of them
     @State private var bypass: [TrafficBypass] = []
     var body: some View {
         let stack = model.stacks.stacks.first { $0.root == root }
         let routed = Module.domains.isOn && !model.localDomains.routes(for: root).isEmpty
         if routed || Demo.on {
-            let list = Demo.on ? traffic.entries : traffic.entries(for: root)
+            let everything = Demo.on ? traffic.entries : traffic.entries(for: root)
+            let domains = TrafficStats.domains(everything)
+            // With several domains, each row says which one it's on.
+            let several = domains.count > 1 || model.localDomains.routes(for: root).count > 1
+            let only = picked.flatMap { domains.contains($0) ? $0 : nil }
+            let list = only.map { d in everything.filter { TrafficStats.domain($0) == d } } ?? everything
             let pages = TrafficStats.pages(list)
             let slower = commit.map { TrafficStats.slowdowns(list, after: $0.date) } ?? (Demo.on ? TrafficStats.slowdowns(list, after: Date().addingTimeInterval(-900)) : [])
-            SectionCard("Pages", detail: list.isEmpty ? "No requests seen yet" : "\(list.count) \(list.count == 1 ? "request" : "requests") through its address this session") {
+            SectionCard(title: "Pages", detail: list.isEmpty ? "No requests seen yet" : "\(list.count) \(list.count == 1 ? "request" : "requests") through \(only ?? (several ? "its domains" : "its address")) this session", trailing: {
+                if domains.count > 1 {
+                    MenuPicker(options: [nil] + domains.map(Optional.some), selection: Binding(get: { only }, set: { picked = $0; all = false })) { $0 ?? "All domains" }
+                        .fixedSize().controlSize(.small)
+                }
+            }) {
                 VStack(alignment: .leading, spacing: 0) {
                     if (list.isEmpty && !Demo.on) || !slower.isEmpty {
                         VStack(alignment: .leading, spacing: 10) {
                             if list.isEmpty && !Demo.on { quiet }
                             ForEach(slower.prefix(2)) { p in
                                 Label {
-                                    Text("\(p.method) \(p.path) got slower since \(commit.map { "“\($0.subject.prefix(50))”" } ?? "the last commit"): \(p.slower!.before) → \(p.slower!.after) ms")
+                                    Text("\(p.method) \(several ? p.domain : "")\(p.path) got slower since \(commit.map { "“\($0.subject.prefix(50))”" } ?? "the last commit"): \(p.slower!.before) → \(p.slower!.after) ms")
                                 } icon: { Image(systemName: "tortoise.fill").foregroundStyle(Color(nsColor: Tone.warning.color)) }
                                 .font(.callout)
                             }
@@ -140,13 +151,14 @@ struct TrafficCard: View {
                         .padding(.horizontal, Metrics.cardPadding).padding(.vertical, 12)
                     }
                     if !pages.isEmpty {
-                        ColumnHeader(columns: [ColumnSpec(title: "Page"), ColumnSpec(title: "Requests", width: 70, alignment: .trailing), ColumnSpec(title: "Typical", width: 70, alignment: .trailing),
+                        ColumnHeader(columns: [ColumnSpec(title: "Page")] + (several ? [ColumnSpec(title: "Domain", width: 180)] : []) + [ColumnSpec(title: "Requests", width: 70, alignment: .trailing), ColumnSpec(title: "Typical", width: 70, alignment: .trailing),
                                                ColumnSpec(title: "Slowest 5%", width: 80, alignment: .trailing), ColumnSpec(title: "Errors", width: 56, alignment: .trailing)])
                         let shown = Array(pages.prefix(all ? 20 : 5))
                         ForEach(shown) { p in
                             HoverRow(last: p.id == shown.last?.id && pages.count <= 5 && stack == nil) {
                                 HStack(spacing: 6) { Text(p.method).font(.caption.weight(.semibold)).foregroundStyle(.secondary); Text(p.path).lineLimit(1).truncationMode(.middle) }
                                     .frame(maxWidth: .infinity, alignment: .leading)
+                                if several { Text(p.domain).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).frame(width: 180, alignment: .leading).help(p.domain) }
                                 Text("\(p.count)").frame(width: 70, alignment: .trailing)
                                 Text("\(p.p50) ms").frame(width: 70, alignment: .trailing)
                                 Text("\(p.p95) ms").foregroundStyle(p.p95 > 1000 ? Color(nsColor: Tone.critical.color) : p.p95 > 400 ? Color(nsColor: Tone.warning.color) : .primary).frame(width: 80, alignment: .trailing)

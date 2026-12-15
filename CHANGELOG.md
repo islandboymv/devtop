@@ -14,6 +14,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Images in caught mail showed as empty boxes: the viewer only allowed images embedded in the message, and didn't resolve those either. Images from the web and from a project's own dev server (http://localhost, http://bakery.test) now load, images sent inside the message (cid:) show in place and are no longer listed as attachments, and scripts still never run.
 - Clicking a link in a caught email opened the page inside the mail pane, where it stopped half loaded (scripts are off there). Links now open in your browser, and the email stays put.
 - The Phone preview of a caught email cut off anything wider than the screen. It now shrinks a wide email to fit, as phone mail apps do, inside a phone-sized frame.
+- A project's Pages table (Traffic tab) mixed its domains together: "/" on shop.test and on admin.shop.test was one row with one average. Each domain's pages are now counted apart, with a Domain column and a filter when the project has more than one, and the summary on the project's page names the domain of a slow page.
+- A Laravel, Symfony, Rails or Django app that builds its assets with Vite or React was called "Vite" or "React" in Parts and other lists; it's now named by its framework.
 
 ### Changed
 - Request flow splits a saved project into its parts by the ports each part owns, so parts that run from the same folder tree (an identity server at the root, a portal in apps/) show as separate apps, and the address column widens to fit full domain names.

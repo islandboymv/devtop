@@ -48,10 +48,13 @@ struct JobsSummary: Equatable {
 /// Page traffic in one line: requests, the slowest page and server errors.
 struct TrafficSummary {
     let requests: Int, errors: Int, slowest: TrafficStats.Page?
+    /// Requests came in on more than one domain, so a path alone doesn't say which page it is.
+    private let several: Bool
     @MainActor init(_ traffic: TrafficStore, root: String) {
         let list = Demo.on ? traffic.entries : traffic.entries(for: root)
         let pages = TrafficStats.pages(list)
         requests = list.count
+        several = TrafficStats.domains(list).count > 1
         errors = pages.reduce(0) { $0 + $1.errors }
         slowest = pages.max { $0.p95 < $1.p95 }
     }
@@ -59,7 +62,7 @@ struct TrafficSummary {
     var text: String {
         if requests == 0 { return "No requests yet" }
         if errors > 0 { return errors == 1 ? "1 server error" : "\(errors) server errors" }
-        if let s = slowest, s.p95 > 1000 { return "\(s.path) slow: \(s.p95) ms" }
+        if let s = slowest, s.p95 > 1000 { return "\(several ? s.domain : "")\(several && s.path == "/" ? "" : s.path) slow: \(s.p95) ms" }
         return requests == 1 ? "1 request, quick" : "\(requests) requests, all quick"
     }
 }

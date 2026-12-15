@@ -67,4 +67,17 @@ import Engine
         XCTAssertEqual(Frameworks.of(proc("python3.12", "python3.12 app.py", "python3.12 app.py"))?.name, "Python")
         XCTAssertNil(Frameworks.of(proc("Safari", "Safari", "/Applications/Safari.app/Contents/MacOS/Safari")))
     }
+
+    /// Vite or React in package.json builds a server app's assets; the app is still Laravel, Rails or Django.
+    func testAServerFrameworkWinsOverItsAssetTools() {
+        let vite = #"{"devDependencies": {"vite": "^7", "react": "^19"}}"#
+        XCTAssertEqual(Frameworks.project(project(["package.json": vite, "composer.json": #"{"require": {"laravel/framework": "^12"}}"#]))?.name, "Laravel")
+        XCTAssertEqual(Frameworks.project(project(["package.json": vite, "Gemfile": "gem 'rails'"]))?.name, "Rails")
+        XCTAssertEqual(Frameworks.project(project(["package.json": vite, "requirements.txt": "Django==5.2"]))?.name, "Django")
+        // On their own, or beside a bare language (a Tauri app's Rust), they do say what the app is.
+        XCTAssertEqual(Frameworks.project(project(["package.json": vite]))?.name, "Vite")
+        XCTAssertEqual(Frameworks.project(project(["package.json": vite, "Cargo.toml": "[package]"]))?.name, "Vite")
+        // A JavaScript server framework isn't an asset tool.
+        XCTAssertEqual(Frameworks.project(project(["package.json": #"{"dependencies": {"next": "16"}}"#, "composer.json": #"{"require": {"laravel/framework": "^12"}}"#]))?.name, "Next.js")
+    }
 }
