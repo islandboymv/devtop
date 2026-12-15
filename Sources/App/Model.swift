@@ -79,8 +79,13 @@ enum SidebarGroup: String, CaseIterable, Identifiable {
 
 struct Server: Identifiable {
     let proc: Proc, port: UInt16, addresses: [String]
+    /// The other processes that answer on the same port for it: `php artisan serve`'s workers, a Node cluster, Puma.
+    var workers: [Proc] = []
+    var procs: [Proc] { [proc] + workers }
+    var cpu: Double? { let l = procs.compactMap(\.cpu); return l.isEmpty ? nil : l.reduce(0, +) }
+    var memory: UInt64? { let l = procs.compactMap(\.memory); return l.isEmpty ? nil : l.reduce(0, +) }
     var id: String { "\(proc.pid):\(proc.key.start):\(port)" }
-    var stats: String { "\(Int((proc.cpu ?? 0).rounded()))% CPU · \(Format.memory(proc.memory)) · \(Format.uptime(proc.key))" }
+    var stats: String { "\(Int((cpu ?? 0).rounded()))% CPU · \(Format.memory(memory)) · \(Format.uptime(proc.key))" }
     /// Reachable from other machines on the network, not only this Mac.
     var exposed: Bool { addresses.contains { !$0.hasPrefix("127.") && $0 != "::1" } }
     var url: URL? {
@@ -89,9 +94,28 @@ struct Server: Identifiable {
         return URL(string: "http://\(local ? "localhost" : a.contains(":") ? "[\(a)]" : a):\(port)")
     }
     static func all(_ procs: [Proc]) -> [Server] {
-        procs.flatMap { p in
+        let each = procs.flatMap { p in
             Dictionary(grouping: p.listeners, by: \.port).map { Server(proc: p, port: $0.key, addresses: $0.value.map(\.address)) }
-        }.sorted { ($0.port, $0.proc.pid) < ($1.port, $1.proc.pid) }
+        }
+        return Dictionary(grouping: each, by: \.port).values.flatMap(merged).sorted { ($0.port, $0.proc.pid) < ($1.port, $1.proc.pid) }
+    }
+    /// Processes that share one port are one server when one started the other, or when the same parent started them and
+    /// they run the same program. Two programs that merely hold the same port number (on different addresses) stay apart.
+    private static func merged(_ list: [Server]) -> [Server] {
+        guard list.count > 1 else { return list }
+        let byPid = Dictionary(list.map { ($0.proc.pid, $0) }, uniquingKeysWith: { a, _ in a })
+        func top(_ s: Server) -> Int32 {
+            var p = s.proc, seen: Set<Int32> = [p.pid]
+            while let up = byPid[p.ppid]?.proc, seen.insert(up.pid).inserted { p = up }
+            guard p.ppid > 1 else { return p.pid }
+            return list.filter { $0.proc.ppid == p.ppid && $0.proc.name == p.name && $0.proc.projectRoot == p.projectRoot }.map(\.proc.pid).min() ?? p.pid
+        }
+        return Dictionary(grouping: list, by: top).map { lead, all in
+            guard all.count > 1, let first = byPid[lead] else { return all[0] }
+            var seen: Set<String> = []
+            return Server(proc: first.proc, port: first.port, addresses: (first.addresses + all.flatMap(\.addresses)).filter { seen.insert($0).inserted },
+                          workers: all.map(\.proc).filter { $0.key != first.proc.key }.sorted { $0.pid < $1.pid })
+        }
     }
 }
 
@@ -209,6 +233,9 @@ struct Digest {
     @Published var stackRequest: Stack?
     /// The What's New sheet: after an update, or from Help › What's New in Devtop.
     @Published var whatsNew: WhatsNewRequest?
+    /// The setup steps of the first launch, opened again from Help › Setup Guide.
+    @Published var setupGuide = false
+    func showSetup() { openMain(); setupGuide = true }
     /// A problem to hand to a coding agent (Fix with Agent…).
     @Published var fixRequest: FixRequest?
     func openProject(_ root: String, tab: ProjectTab? = nil) {
@@ -555,7 +582,12 @@ struct Digest {
 
     /// Stops what serves a port: the owning container for Docker ports, otherwise the process and its children.
     func stopServer(_ s: Server) {
-        guard DevServer.isContainerHost(s.proc) else { return stopTree(s.proc) }
+        guard DevServer.isContainerHost(s.proc) else {
+            guard !s.workers.isEmpty else { return stopTree(s.proc) }
+            var seen: Set<ProcKey> = [] // its workers too, also those another process started
+            let all = s.procs.flatMap { p in [p] + ProcTree.subtree(of: p.key, in: live.snapshot?.procs ?? []) }.filter { seen.insert($0.key).inserted }
+            return stop(all, what: s.proc.label, force: false)
+        }
         guard let c = docker.container(s) else { return message("Nothing was stopped", "Port \(s.port) belongs to Docker, but its container isn't known yet. Open the Docker screen and try there.") }
         confirm(.stop, c)
     }

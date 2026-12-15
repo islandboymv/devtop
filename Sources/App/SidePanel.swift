@@ -142,6 +142,11 @@ struct SidePanel: View {
             } else { Text("Docker can't say which container this is right now.").font(.callout).foregroundStyle(.secondary) }
         } else {
             UsageGraphs(proc: p, detail: store.detail)
+            if !s.workers.isEmpty {
+                Text("\(Format.cpu(s.cpu)) · \(Format.memory(s.memory)) with its \(s.workers.count) \(s.workers.count == 1 ? "worker" : "workers")")
+                    .font(.caption).monospacedDigit().foregroundStyle(.secondary).padding(.top, -8)
+                    .help("This server answers with \(s.procs.count) processes on the same port. The graphs show the main one.")
+            }
             around(p)
             process(p)
         }

@@ -361,7 +361,7 @@ struct FlowMap: View {
             guard groups.count > 1 else { return [a] }
             return groups.map { g in
                 var seen = Set<Int32>()
-                let procs = g.servers.map(\.proc).filter { seen.insert($0.pid).inserted }
+                let procs = g.servers.flatMap(\.procs).filter { seen.insert($0.pid).inserted }
                 return App(root: a.root, name: g.name, servers: g.servers,
                            cpu: procs.reduce(0) { $0 + ($1.cpu ?? 0) }, memory: procs.reduce(0) { $0 + ($1.memory ?? 0) },
                            working: a.working, folder: g.folder, databases: g.detected?.databases, calls: g.detected?.calls ?? [], part: g.part)

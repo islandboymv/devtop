@@ -49,6 +49,7 @@ struct UpdateCommands: Commands {
         }
         CommandGroup(replacing: .help) {
             Button("What's New in Devtop") { if let m = Delegate.current?.model { WhatsNew.show(m) } }
+            Button("Setup Guide…") { Delegate.current?.model.showSetup() }
             Divider()
             Link("Devtop Website", destination: Project.website)
             Link("Devtop on GitHub", destination: Project.repo)

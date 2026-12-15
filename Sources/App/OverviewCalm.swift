@@ -149,13 +149,13 @@ struct ServerTableRow: View {
         let f = Frameworks.of(server.proc, container: container)
         if let container { return f.map { "\($0.name) · Docker" } ?? "Docker · \(container.image)" }
         let what = f?.title ?? (server.proc.project == nil ? server.proc.name : server.proc.label)
-        return "\(what) · up \(Format.uptime(server.proc.key)) · PID \(String(server.proc.pid))"
+        return "\(what) · up \(Format.uptime(server.proc.key)) · " + (server.workers.isEmpty ? "PID \(String(server.proc.pid))" : "\(server.procs.count) processes")
     }
     private var web: Bool { !paused && (!DevServer.isService(server.proc) || [80, 443, 8080].contains(server.port)) }
     private var usage: String {
         // Docker's own process is the whole VM: the same figure on every row says nothing about this container.
         if unknownContainer { return "–" }
-        return container.map { "\(Format.cpu($0.cpu)) · \(Format.memory($0.memory))" } ?? "\(Format.cpu(server.proc.cpu)) · \(Format.memory(server.proc.memory))"
+        return container.map { "\(Format.cpu($0.cpu)) · \(Format.memory($0.memory))" } ?? "\(Format.cpu(server.cpu)) · \(Format.memory(server.memory))"
     }
     var body: some View {
         HoverRow(selected: shown, last: last, action: { model.inspect(server.proc.key, port: server.port) }) {

@@ -17,7 +17,7 @@ struct PortsPage {
 
     static func build(_ procs: [Proc], query: String) -> PortsPage {
         let q = Query(query)
-        let all = Server.all(procs).filter { q.matches($0.proc) }
+        let all = Server.all(procs).filter { $0.procs.contains(where: q.matches) }
         var page = PortsPage()
         // Docker's ports belong to the Containers list (when the Docker module is on), so they aren't shown twice.
         let containersListed = Module.docker.isOn

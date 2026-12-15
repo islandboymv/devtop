@@ -856,6 +856,7 @@ struct Palette: View {
         }
         for a in Integrations.others + Integrations.database { out.append(.init(id: "a" + a.bundle, title: "Open \(a.name)", detail: "App", icon: "app") { Integrations.launch(a) }) }
         out.append(.init(id: "pause", title: m.paused ? "Resume updates" : "Pause updates", detail: "", icon: m.paused ? "play" : "pause") { m.paused.toggle() })
+        out.append(.init(id: "sGuide", title: "Open the setup guide", detail: "Projects, features, addresses and agents, step by step", icon: "list.number") { m.showSetup() })
         out.append(.init(id: "qdiag", title: "Diagnose: why is my Mac slow?", detail: "10-second check", icon: "stethoscope") { m.diagnoseSheet = true })
         for st in Module.stacks.isOn ? m.stacks.stacks : [] {
             out.append(.init(id: "k" + st.root, title: "Start \(st.name) stack", detail: st.parts.map(\.name).joined(separator: ", "), icon: "play.rectangle") { m.stacks.start(st, procs: m.live.snapshot?.procs ?? []) })

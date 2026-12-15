@@ -287,6 +287,7 @@ struct RootView: View {
         .sheet(isPresented: $model.diagnoseSheet) { DiagnoseSheet(model: model) }
         .sheet(item: $model.domainTarget) { DomainSheet(server: $0, model: model, store: model.domains) }
         .sheet(isPresented: $welcome) { WelcomeSheet(model: model, store: model.modules) }
+        .sheet(isPresented: $model.setupGuide) { WelcomeSheet(model: model, store: model.modules, again: !Demo.on) }
         .sheet(item: $model.whatsNew) { WhatsNewSheet(request: $0, model: model) }
         .sheet(item: $model.fixRequest) { FixSheet(request: $0) }
         .task { await TaskStore.shared.loop(model) } // scheduled tasks, whatever screen is open
@@ -857,7 +858,7 @@ struct ServerCard: View, Equatable {
     init(server: Server, model: Model, container: Container? = nil, tunnel: Tunnel? = nil, domains: [LocalDomain] = []) {
         self.server = server; self.model = model; self.container = container; self.tunnel = tunnel; self.domains = domains
         // CPU and memory only, so the line fits beside the buttons; uptime or the container's status is in the tooltip.
-        stats = container.map { "\(Format.cpu($0.cpu)) CPU · \(Format.memory($0.memory))" } ?? "\(Int((server.proc.cpu ?? 0).rounded()))% CPU · \(Format.memory(server.proc.memory))"
+        stats = container.map { "\(Format.cpu($0.cpu)) CPU · \(Format.memory($0.memory))" } ?? "\(Int((server.cpu ?? 0).rounded()))% CPU · \(Format.memory(server.memory))"
         since = container?.status ?? "Up \(Format.uptime(server.proc.key))"
     }
     static func == (a: Self, b: Self) -> Bool {

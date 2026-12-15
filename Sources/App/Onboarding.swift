@@ -13,6 +13,9 @@ import SwiftUI
 struct WelcomeSheet: View {
     let model: Model
     @ObservedObject var store: ModuleStore
+    /// Opened again from Help on a Mac that is set up: it starts from today's choices, ticks nothing new, and changes
+    /// only what a step you continued past says.
+    var again = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -43,6 +46,8 @@ struct WelcomeSheet: View {
     @State private var imported: [(root: String, from: String)] = []
     /// The features to switch on when setup ends, starting from what is on now.
     @State private var features: Set<Module> = Set(Module.allCases.filter(\.isOn))
+    /// The features as they stood at the last step continued past.
+    @State private var kept: Set<Module>?
     @State private var oneByOne = false
 
     /// The first usual projects folder that exists, or ~/dev.
@@ -73,10 +78,10 @@ struct WelcomeSheet: View {
             .transition(.opacity)
         } leading: {
             if step != .done {
-                Button("Skip Setup") { finish() }
+                Button(again ? "Close" : "Skip Setup") { finish() }
                     .secondaryAction()
                     .keyboardShortcut(.cancelAction)
-                    .help("Ends setup now. Projects and choices from the steps you continued past are kept; everything can be changed in Settings.")
+                    .help(again ? "Choices from the steps you continued past are kept; nothing else changes." : "Ends setup now. Projects and choices from the steps you continued past are kept; everything can be changed in Settings.")
             }
         } trailing: {
             if step != .hello {
@@ -108,7 +113,9 @@ struct WelcomeSheet: View {
     private var subtitle: String? {
         switch step {
         case .hello: "Devtop shows everything running on your Mac while you code, and runs your projects for you."
+        case .projects where again: "These aren't on Projects yet. Tick any to add; each gets its own free ports."
         case .projects: "Tick the projects to keep on Projects. Each gets its own free ports, so they can all run at once."
+        case .features where again: "Ticked as things are now. Each card switches on the features that help with it."
         case .features: "Devtop ticked what it found on this Mac. Each card switches on the features that help with it."
         case .addresses: "Both are optional and can be turned on later."
         case .agents: "Coding agents such as Claude Code, Codex and Cursor can start and stop your projects through Devtop, read their logs and pick free ports."
@@ -120,7 +127,7 @@ struct WelcomeSheet: View {
         switch step {
         case .hello: "Get Started"
         case .projects: chosen.isEmpty ? "Continue" : "Add \(chosen.count) \(chosen.count == 1 ? "Project" : "Projects")"
-        case .done: "Start Using Devtop"
+        case .done: again ? "Done" : "Start Using Devtop"
         default: "Continue"
         }
     }
@@ -128,6 +135,7 @@ struct WelcomeSheet: View {
     private func go(_ s: Step) { step = s }
     private func next() {
         if step == .done { return finish() }
+        if step == .features || step == .addresses { kept = features }
         if step.rawValue >= reached.rawValue { reached = Step(rawValue: step.rawValue + 1) ?? .done }
         go(Step(rawValue: step.rawValue + 1) ?? .done)
     }
@@ -177,8 +185,8 @@ struct WelcomeSheet: View {
             Group {
                 if let found {
                     if found.isEmpty {
-                        Empty(title: "No projects found here", icon: "folder.badge.questionmark",
-                              text: "Choose the folder you keep your projects in, or add them later from Projects › Add Project.")
+                        Empty(title: again ? "Nothing new here" : "No projects found here", icon: "folder.badge.questionmark",
+                              text: again ? "Every project in this folder is already on Projects. Choose another folder to look there." : "Choose the folder you keep your projects in, or add them later from Projects › Add Project.")
                             .frame(maxWidth: .infinity, maxHeight: .infinity).padding()
                     } else {
                         ScrollView {
@@ -291,6 +299,11 @@ struct WelcomeSheet: View {
         let counts = used
         let (k, more) = await Task.detached { (Lineup.kinds(used: counts, folder: folder), Lineup.elsewhere()) }.value
         kinds = k
+        if again { // as things are: a card is ticked when all it switches on is on
+            ticked = Set(k.filter { $0.modules.isEmpty ? $0.evidence != nil : $0.modules.allSatisfy { $0.unavailable != nil || features.contains($0) } }.map(\.id))
+            domains = domainsReady && Module.domains.isOn
+            return
+        }
         ticked = Set(k.filter { $0.evidence != nil }.map(\.id))
         imported = more.filter { r in !r.root.hasPrefix(folder + "/") && !model.stacks.stacks.contains { $0.root == r.root } }
         // Features follow what was found: on for ticked cards, off for the rest (unless a ticked card needs them).
@@ -442,7 +455,7 @@ struct WelcomeSheet: View {
                 return p.isEmpty ? nil : Stack(root: root, parts: p)
             }
         }.value
-        found = list; picked = Set(list.map(\.root))
+        found = list; picked = again ? [] : Set(list.map(\.root))
     }
 
     private func choose() {
@@ -459,11 +472,13 @@ struct WelcomeSheet: View {
         dismiss()
         guard !Demo.on else { then?(); return } // demo: the user's settings are left alone
         UserDefaults.standard.set(true, forKey: "welcomed")
-        UserDefaults.standard.set(true, forKey: GettingStarted.key) // Overview's Getting started card
+        if !again { UserDefaults.standard.set(true, forKey: GettingStarted.key) } // Overview's Getting started card
         WhatsNew.recordLaunch()                                    // a first install never sees What's New
-        for m in Module.allCases where store.isOn(m) != features.contains(m) { store.set(m, features.contains(m)) }
+        if let want = again ? kept : features {
+            for m in Module.allCases where store.isOn(m) != want.contains(m) { store.set(m, want.contains(m)) }
+        }
         // New Project offers the frameworks the developer's projects use first.
-        Starters.save(Set(ProjectTemplate.preferred(chosen: nil, used: used).map(\.id)))
+        if !again { Starters.save(Set(ProjectTemplate.preferred(chosen: nil, used: used).map(\.id))) }
         if !add.isEmpty {
             store.set(.stacks, true)
             for s in add { model.stacks.save(s) }

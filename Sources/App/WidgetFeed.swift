@@ -21,7 +21,7 @@ import WidgetKit
                                          framework: framework?.title ?? v.proc.label, port: v.port, exposed: v.exposed,
                                          icon: saveIcon(v.proc, name: framework?.logo ?? framework?.name ?? v.proc.name),
                                          since: Date(timeIntervalSince1970: Double(v.proc.key.start) / 1e6),
-                                         cpu: v.proc.cpu ?? 0, memory: v.proc.memory ?? 0)
+                                         cpu: v.cpu ?? 0, memory: v.memory ?? 0)
         }
         // Databases and services: listening, with no project, and named (not macOS's own helpers).
         var seen = Set<String>()

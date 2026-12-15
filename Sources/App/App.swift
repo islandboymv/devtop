@@ -95,6 +95,7 @@ struct AMPApp: App {
         if check, let p = UserDefaults.standard.string(forKey: "demoProject") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [model] in model.openProject(p.hasPrefix("/") ? p : Demo.dev + "/" + p) }
         }
+        if check, UserDefaults.standard.bool(forKey: "demoSetupGuide") { DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [model] in model.setupGuide = true } }
         // `-demoPeek 4000` opens the details panel of the server on a port; `-demoPeek agent` of the first agent.
         if check, let p = UserDefaults.standard.string(forKey: "demoPeek") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [model] in
