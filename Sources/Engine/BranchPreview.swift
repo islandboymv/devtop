@@ -114,7 +114,7 @@ public enum BranchPreview {
 
     static func git(_ root: String, _ args: [String]) -> (ok: Bool, out: String, err: String) {
         let p = Process(), out = Pipe(), err = Pipe()
-        p.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+        p.executableURL = URL(fileURLWithPath: GitCLI.binary)
         p.arguments = ["-C", root] + args
         p.standardOutput = out; p.standardError = err; p.standardInput = FileHandle.nullDevice
         guard (try? p.run()) != nil else { return (false, "", "git isn't available.") }

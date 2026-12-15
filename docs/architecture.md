@@ -48,6 +48,8 @@ A process is identified by `ProcKey`, its PID **plus start time**, so a recycled
 | `History.swift` | SQLite history: per-minute usage, builds, response checks. |
 | `Storage.swift` | Cache sizes and cleanup suggestions. |
 | `Git.swift` | Branch and changed-file counts. |
+| `GitRepos.swift` | Finds every repository of a project (its own, an enclosing one, children, submodules) and reads where each stands. |
+| `GitWork.swift` | Commit, fetch, pull, push, branches, history, differences, and what a project needs after its code changed. |
 | `Paths.swift` | Where data and logs live. |
 | `LocalDomainModels.swift`, `LocalDomainsClient.swift`, `LocalDomainsInstaller.swift` | Local domains: routes, settings, the devtopd and helper clients, installing and removing. |
 | `DNSMessage.swift`, `SystemLookup.swift` | DNS messages, and lookups the way macOS does them (for Setup's checks). |

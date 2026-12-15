@@ -4,7 +4,7 @@ import SwiftUI
 /// The tabs of a project's page. Dumps shows only for PHP projects; the others always show, and say what they need
 /// when the project doesn't have it yet.
 enum ProjectTab: String, CaseIterable, Hashable {
-    case overview = "Overview", health = "Health", jobs = "Jobs", tests = "Tests", dumps = "Dumps", traffic = "Traffic", snapshots = "Snapshots"
+    case overview = "Overview", git = "Git", health = "Health", jobs = "Jobs", tests = "Tests", dumps = "Dumps", traffic = "Traffic", snapshots = "Snapshots"
     /// The tab each project was left on, so going back to Projects and returning keeps it, across launches too.
     @MainActor static var last: [String: ProjectTab] {
         get { (UserDefaults.standard.dictionary(forKey: "projectTabs") as? [String: String] ?? [:]).compactMapValues(ProjectTab.init(rawValue:)) }
@@ -13,6 +13,7 @@ enum ProjectTab: String, CaseIterable, Hashable {
     var help: String {
         switch self {
         case .overview: "The stack, its load, and one line for each of the other tabs"
+        case .git: "What changed, commits, pull and push, branches and history, for each repository in the project"
         case .health: "Can it run: .env, packages, versions, databases, ports and addresses, each with its fix"
         case .tests: "Run its tests and see what failed, with each failure's file and line"
         case .jobs: "Scheduled tasks, and for Laravel the queue worker, the scheduler and failed jobs"
@@ -84,7 +85,7 @@ struct ProjectTabBar: View {
     @ObservedObject private var tests = TestStore.shared
     var body: some View {
         HStack {
-            Segments(options: tabs, selection: $selection, width: 104, help: { t in "\(t.help)  ⌥⌘\((tabs.firstIndex(of: t) ?? 0) + 1)" }) { t, on in
+            Segments(options: tabs, selection: $selection, width: 92, help: { t in "\(t.help)  ⌥⌘\((tabs.firstIndex(of: t) ?? 0) + 1)" }) { t, on in
                 HStack(spacing: 5) {
                     Text(t.rawValue).font(.callout.weight(on ? .semibold : .regular)).foregroundStyle(on ? Color.primary : .secondary)
                     if let tone = flag(t) { Dot(tone: tone) }
@@ -174,7 +175,7 @@ struct ProjectGlance: View {
                           : used.map { "\($0.tool): \($0.at.formatted(date: .abbreviated, time: .shortened))" }.joined(separator: "\n"))
                 RowDivider()
                 GlanceRow(symbol: "arrow.triangle.branch", title: "Git", value: git?.summary ?? "Not a repository",
-                          action: git?.remote.map { r in { NSWorkspace.shared.open(r) } })
+                          tone: git.map { $0.dirty ? .warning : .neutral }, action: tabs.contains(.git) ? { open(.git) } : nil)
                 RowDivider()
                 GlanceRow(symbol: "list.bullet", title: "Processes", value: "\(processes)",
                           action: { model.show(.processes, query: "project:\(name.replacingOccurrences(of: " ", with: ""))") })

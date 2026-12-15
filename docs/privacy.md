@@ -9,7 +9,7 @@ Devtop runs entirely on your Mac. It has no accounts, analytics or telemetry, an
 | Process list, CPU, memory, disk, threads (kernel APIs) | The core of the app. |
 | Command line and working folder of **your own** processes | Friendly names and which project a process belongs to. |
 | Listening sockets and open files of a process you select | Ports, the inspector, and finding log files. |
-| `.git` folders of running projects | Branch and changed-file counts (Git status module). |
+| `.git` folders of your projects: running ones, saved ones and, while Git is open, those in your projects folder | Branch, changed files, commits and branches (Git module), read with git on this Mac. |
 | `PORTS.md` | Port ownership (Port registry module). |
 | `DB_CONNECTION`, `DB_PORT`, `DB_DATABASE`, `DATABASE_URL` (password removed), `REDIS_PORT` and similar keys from a project's `.env` | Which projects use which database (Databases module). All other keys, including passwords, are skipped. |
 | Docker socket, DBngin's helper, Herd's config files | Their modules. |
@@ -40,6 +40,10 @@ Only when you set them up, and all removed by Domains › Setup › Remove Local
 
 Only when you click **Connect** on Agents, Devtop adds a `devtop` entry to that app's own list of MCP servers: `~/.claude.json` (through `claude mcp add`), `~/.codex/config.toml`, `~/.cursor/mcp.json`, `~/.gemini/settings.json`, `~/.codeium/windsurf/mcp_config.json` or VS Code's `mcp.json`. Everything else in the file stays as it was, and the file as it was before Devtop first changed it is kept beside it as `<file>.before-devtop`. **Disconnect** takes the entry out again. The connected app runs `devtop mcp` on this Mac; what it reads through it goes to that app, and from there to whichever service the app uses, not to Devtop.
 
+### Git
+
+Reading never contacts a remote. Devtop fetches, pulls or pushes only when you press that button, to the remotes the repository already has, with the sign-in git already has on this Mac; it never asks for or stores a password. Commits carry the name and email from your git settings, and run the project's own hooks. Copies saved before discarding stay in the repository under `refs/devtop/` and are never pushed.
+
 ### Fix with Agent
 
 Only when you click **Start Fix**, Devtop runs the agent you chose (Claude Code, Codex, Gemini CLI or OpenCode) in the project folder with the problem and its log. What the agent reads goes to the service it uses, as when you run it yourself. Before and after, Devtop saves the project's files as hidden git objects under `refs/devtop/fixes/` (never pushed, your branch and staging untouched) and keeps copies of its `.env` files in `fixes.json` in Devtop's folder, readable only by you, so Undo can put them back. Diffs on screen mask `.env` values. Forget removes a fix's record.
@@ -64,6 +68,7 @@ Devtop makes network requests only:
 - to a **local** server (127.0.0.1) when you click Check, choose to watch its response time, or while a saved project is running (its health check: a connection to the port every 15 seconds, and a page when it starts, when you open the project, and every 10 minutes, or every minute for a health path you set; more often for a short while when something looks wrong),
 - to the local Docker socket,
 - while a tunnel (ngrok or cloudflared) is running, to that tunnel's own API on `127.0.0.1`, to read its public address. Nothing leaves your Mac,
+- to a repository's own remotes, when you press Fetch, Pull, Push or Publish,
 - for reverse DNS on the Network screen, to show host names,
 - while SSH is open, to each server in your SSH config on its SSH port, to see whether it answers (no login),
 - when you click **Share** on a part: Devtop runs Cloudflare's `cloudflared` quick tunnel, which connects to Cloudflare and gives that one server a temporary public address until you stop it or quit Devtop. Anyone with the address can reach the server meanwhile. Nothing is shared until you click,

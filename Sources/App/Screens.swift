@@ -843,6 +843,7 @@ struct Palette: View {
         for u in ProjectUsage.all(procs).sorted(by: { $0.name < $1.name }) {
             if let e = Integrations.editor { out.append(.init(id: "e" + u.root, title: "Open \(u.name) in \(e.name)", detail: "Project", icon: "chevron.left.forwardslash.chevron.right") { Integrations.open(u.root, in: e) }) }
             if let t = Integrations.terminal { out.append(.init(id: "t" + u.root, title: "Open \(u.name) in \(t.name)", detail: "Project", icon: "terminal") { Integrations.open(u.root, in: t) }) }
+            if Module.git.isOn, let g = m.git.info[u.root] { out.append(.init(id: "g" + u.root, title: "Commit, pull or push \(u.name)", detail: g.summary, icon: "arrow.triangle.branch") { m.openProject(u.root, tab: .git) }) }
             if let r = m.git.info[u.root]?.remote { out.append(.init(id: "r" + u.root, title: "Open \(u.name) repository", detail: r.host ?? "", icon: "arrow.triangle.branch") { NSWorkspace.shared.open(r) }) }
         }
         if Module.domains.isOn {

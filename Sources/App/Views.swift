@@ -142,6 +142,7 @@ struct RootView: View {
                         case .overview: Overview(model: model)
                         case .ports, .services, .sites, .docker: PortsScreen(model: model, store: model.digests, live: model.live, docker: model.docker, domains: model.domains, events: model.events)
                         case .projects, .stacks: ProjectsScreen(model: model, store: model.digests, git: model.git, stacks: model.stacks, live: model.live)
+                        case .git: GitScreen(model: model, stacks: model.stacks)
                         case .agents: AgentsScreen(model: model, store: model.digests, git: model.git, extras: model.extras, live: model.live)
                         case .domains: DomainsScreen(model: model, store: model.localDomains, found: model.domains, live: model.live)
                         case .history: HistoryScreen(model: model)

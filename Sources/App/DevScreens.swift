@@ -308,6 +308,8 @@ struct ProjectsScreen: View {
     @State private var groupEditing: StackGroup?
     @State private var allIdeas = false
     @State private var opened: String? // the project whose page is showing
+    /// Opened by a link, such as from Git: shown even when it is neither running nor saved.
+    @State private var linked: String?
     @AppStorage("pinnedProjects") private var pinnedText = ""
     var body: some View {
         let d = store.digest, q = model.query.lowercased(), procs = live.snapshot?.procs ?? []
@@ -321,7 +323,7 @@ struct ProjectsScreen: View {
         let ready = saved.filter { !runningRoots.contains($0.root) && match($0.root) }.sorted { (pinned.contains($0.root) ? 0 : 1, $0.name.lowercased()) < (pinned.contains($1.root) ? 0 : 1, $1.name.lowercased()) }
         let ideas = suggested.filter { !runningRoots.contains($0.root) && match($0.root) }
         Group {
-            if let root = opened, d.projects.contains(where: { $0.root == root }) || saved.contains(where: { $0.root == root }) {
+            if let root = opened, d.projects.contains(where: { $0.root == root }) || saved.contains(where: { $0.root == root }) || linked == root {
                 let stack = saved.first { $0.root == root }
                 ProjectPage(root: root, usage: d.projects.first { $0.root == root }, model: model, git: git.info[root], stacks: stacks,
                             stack: stack ?? suggested.first { $0.root == root }, suggested: stack == nil, procs: procs,
@@ -372,7 +374,7 @@ struct ProjectsScreen: View {
             }
         }
         .onAppear { if useStacks { stacks.suggest(scope: model.registry?.scope ?? NSHomeDirectory() + "/dev", registry: model.registry, taken: model.takenPorts, running: Dictionary((model.live.snapshot?.procs ?? []).compactMap { p in p.projectRoot.map { ($0, p.listeners.map(\.port).filter { $0 < 49152 }) } }, uniquingKeysWith: { Array(Set($0 + $1)) })) } }
-        .onReceive(model.$pageRequest) { r in if let r { opened = r; model.pageRequest = nil } }
+        .onReceive(model.$pageRequest) { r in if let r { opened = r; linked = r; model.pageRequest = nil } }
         .sheet(isPresented: $creating) {
             NewProjectSheet(model: model, stacks: stacks, opened: { r in withAnimation(Motion.content) { opened = r } }, existing: addFolder)
         }
@@ -1014,6 +1016,7 @@ struct ProjectPage: View {
             case .dumps: php
             case .snapshots: Module.databases.isOn
             case .traffic: Module.domains.isOn || Demo.on
+            case .git: Module.git.isOn
             default: true
             }
         }
@@ -1036,7 +1039,9 @@ struct ProjectPage: View {
                          title: name, status: up > 0 || !servers.isEmpty ? ("Running", .good) : ("Stopped", .neutral)) {
                 if !fw.isEmpty { Chip("shippingbox", fw.prefix(3).map(\.name).joined(separator: " · "), .neutral) }
                 ForEach(routes.prefix(3)) { r in Chip(r.secure ? "lock.fill" : "link", r.sampleHost, .info, help: model.localDomains.url(r)) }
-                if let git { Chip("arrow.triangle.branch", git.summary, git.dirty ? .warning : .neutral) }
+                if let git, Module.git.isOn {
+                    Button { select(.git) } label: { Chip("arrow.triangle.branch", git.summary, git.dirty ? .warning : .neutral, help: "Open Git") }.buttonStyle(.plain)
+                }
                 ForEach(Array(Set(servers.map(\.port))).sorted().prefix(4), id: \.self) { PortTag(port: $0) }
             } actions: {
                 if let url { ActionButton("Open", symbol: "safari", role: .primary) { NSWorkspace.shared.open(url) } }
@@ -1075,6 +1080,7 @@ struct ProjectPage: View {
                                         servers: servers, agents: agents, insights: insights, cores: cores, ram: ram, onPage: true, edit: edit)
                             BranchPreviewsRow(model: model, stacks: stacks, root: root)
                         }
+                    case .git: GitTab(project: root, model: model, stacks: stacks)
                     case .health: HealthCard(root: root, model: model, stacks: stacks)
                     case .tests: TestsCard(root: root, model: model)
                     case .jobs:
@@ -1100,6 +1106,8 @@ struct ProjectPage: View {
         }
         .task(id: root) {
             model.health.look(root)
+            // A project opened from a link may be neither running nor saved, and those are the only ones read regularly.
+            if Module.git.isOn, git == nil { model.git.refresh([root]) }
             tab = UserDefaults.standard.string(forKey: "demoProjectTab").flatMap(ProjectTab.init(rawValue:)) ?? (Demo.on ? .overview : ProjectTab.last[root] ?? .overview)
             databases = Demo.on ? Demo.projectDBs.filter { $0.project == (root as NSString).lastPathComponent } : await Task.detached { [root] in ProjectDB.read(root) }.value
         }
@@ -1120,7 +1128,7 @@ struct ProjectPage: View {
             case "share": shareChoice = projectPorts.last; if !servers.isEmpty { sharing = true }
             case "addService": addingService = true
             case "editStack": if let st = stack { edit(st) }
-            case "preview": if git != nil { previewing = true }
+            case "preview": if git?.own == true { previewing = true }
             case "domain": if Module.domains.isOn && model.localDomains.installed { addDomain() }
             case "close": addingService = false; previewing = false; newDomain = nil; sharing = false
             default: break
@@ -1170,8 +1178,8 @@ struct ProjectPage: View {
             }
             Button { previewing = true } label: {
                 Text("Branch Preview…")
-                if git == nil { Text("Needs a git repository") }
-            }.disabled(git == nil)
+                if git?.own != true { Text(git == nil ? "Needs a git repository" : "Needs a repository of its own") }
+            }.disabled(git?.own != true)
             if Module.databases.isOn {
                 Button { select(.snapshots); snapshotting = true } label: {
                     Text("Database Snapshot")
@@ -1204,7 +1212,7 @@ struct ProjectPage: View {
         ProjectTab.last[root] = t
     }
 
-    /// ⌥⌘1 to ⌥⌘7 pick the shown tabs in order: Overview, Health, Jobs, Tests, then Dumps, Traffic and Snapshots when
+    /// ⌥⌘1 to ⌥⌘8 pick the shown tabs in order: Overview, Git, Health, Jobs, Tests, then Dumps, Traffic and Snapshots when
     /// they show (a hidden tab moves the ones after it up a number). ⌘1 to ⌘9 are the sidebar's.
     private var tabShortcuts: some View {
         ForEach(Array(tabs.enumerated()), id: \.element) { i, t in

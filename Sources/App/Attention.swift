@@ -62,7 +62,7 @@ struct ProjectNote: Identifiable {
         }
         let roots = Set(procs.compactMap(\.projectRoot))
         for root in roots.sorted() {
-            guard let g = model.git.info[root], Checkpoint.worthSaving(g, since: CheckpointStore.shared.last(root)) else { continue }
+            guard let g = model.git.info[root], g.own, Checkpoint.worthSaving(g, since: CheckpointStore.shared.last(root)) else { continue }
             let n = g.changed + g.untracked
             out.append(ProjectNote(id: "dirty:\(root)", symbol: "tray.and.arrow.down", tone: .info,
                                    title: "\(n) uncommitted changes in \(ProjectName.short(root)) on \(g.branch)",

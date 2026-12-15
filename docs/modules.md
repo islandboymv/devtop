@@ -4,7 +4,7 @@ Devtop's core (Overview, Projects, Servers, Processes, Diagnose, the command pal
 
 | Group | Modules |
 |---|---|
-| Work | Stacks, Coding agents, Git status, Port registry |
+| Work | Stacks, Coding agents, Git, Port registry |
 | Running | Local domains and HTTPS, Docker, Laravel Herd, Databases, Homebrew services, Local model servers, Mail inbox, SSH servers |
 | This Mac | Network per process, History, Storage and cleanup, Alerts |
 

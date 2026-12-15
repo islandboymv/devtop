@@ -5,8 +5,8 @@ import SwiftUI
 
 enum Section: String, CaseIterable, Identifiable {
     case overview = "Overview", stacks = "Stacks", ports = "Servers", projects = "Projects", services = "Port Registry", databases = "Services", brew = "Homebrew", sites = "Sites", domains = "Domains", mail = "Mail", ssh = "SSH",
-         agents = "Agents", docker = "Docker", network = "Network", history = "History", storage = "Storage", processes = "Processes", tree = "Process Tree"
-    static let order: [Section] = [.overview, .projects, .agents, .ports, .domains, .databases, .mail, .ssh, .network, .storage, .history]
+         agents = "Agents", git = "Git", docker = "Docker", network = "Network", history = "History", storage = "Storage", processes = "Processes", tree = "Process Tree"
+    static let order: [Section] = [.overview, .projects, .git, .agents, .ports, .domains, .databases, .mail, .ssh, .network, .storage, .history]
     /// Screens folded into another: Stacks into Projects; Ports, the port registry, Sites and Docker into Servers;
     /// Databases and Homebrew into Services.
     var mergedInto: Section? {
@@ -52,6 +52,7 @@ enum Section: String, CaseIterable, Identifiable {
         case .ports: "network"
         case .projects: "folder"
         case .agents: "sparkles"
+        case .git: "arrow.triangle.branch"
         case .docker: "shippingbox"
         case .history: "chart.xyaxis.line"
         case .storage: "externaldrive"
@@ -68,7 +69,7 @@ enum SidebarGroup: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var sections: [Section] {
         switch self {
-        case .work: [.projects, .agents] // Stacks are part of Projects
+        case .work: [.projects, .git, .agents] // Stacks are part of Projects
         case .running: [.ports, .domains, .databases, .mail, .ssh] // Servers: ports, registry, containers, Herd sites. Domains: names with HTTPS. Services: databases and background services
         case .mac: [.network, .storage, .history, .processes] // Processes has a List and a Tree view
         }
@@ -245,6 +246,8 @@ struct Digest {
     }
     /// A tab for the project page to switch to, also when it is already open.
     @Published var tabRequest: ProjectTab?
+    /// The repository for the Git tab to show, for a project that has several.
+    @Published var repoRequest: String?
     @Published var diagnosing = false
     @Published var diagnoseSheet = false
     /// Text the command palette types in when it opens (demo tour only).
@@ -256,7 +259,7 @@ struct Digest {
     func open(_ url: URL) {
         guard url.scheme == "devtop" else { return }
         let screens: [String: Section] = ["overview": .overview, "projects": .projects, "agents": .agents, "servers": .ports, "domains": .domains,
-                                          "services": .databases, "mail": .mail, "ssh": .ssh, "network": .network, "storage": .storage, "history": .history, "processes": .processes]
+                                          "services": .databases, "mail": .mail, "git": .git, "ssh": .ssh, "network": .network, "storage": .storage, "history": .history, "processes": .processes]
         let q = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "q" }?.value
         if let s = screens[url.host ?? ""] { show(s, query: q ?? "") }
         // devtop://services?new=1 opens New Database Server.
@@ -370,7 +373,7 @@ struct Digest {
         objectWillChange.send()
         if !section.shown { section = .overview }
         if !Module.docker.isOn { docker.containers = []; docker.available = nil }
-        if !Module.git.isOn { git.info = [:] }
+        if !Module.git.isOn { git.info = [:]; GitWorkStore.shared.clear() }
         if !Module.agents.isOn { extras.leftovers = []; extras.records = [] }
         if !Module.registry.isOn { registry = nil }
         registryLoaded = ""; loadRegistry()

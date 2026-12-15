@@ -3,6 +3,8 @@ import Foundation
 public struct GitInfo: Sendable, Equatable {
     public var branch = "", changed = 0, untracked = 0, ahead = 0, behind = 0
     public var remote: URL?
+    /// False when these are the sums of several repositories in the folder, or of a bigger one it is part of.
+    public var own = true
     public init(branch: String = "", changed: Int = 0, untracked: Int = 0, ahead: Int = 0, behind: Int = 0, remote: URL? = nil) {
         self.branch = branch; self.changed = changed; self.untracked = untracked; self.ahead = ahead; self.behind = behind; self.remote = remote
     }
@@ -37,6 +39,24 @@ public enum Git {
         let p = out.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "\t", maxSplits: 1)
         guard p.count == 2, let t = Double(p[0]) else { return nil }
         return (Date(timeIntervalSince1970: t), String(p[1]))
+    }
+
+    /// A project's git in one line, also when its folder holds several repositories or is part of a bigger one.
+    public static func project(_ root: String) -> GitInfo? {
+        if let g = info(root) { return g }
+        let repos = GitRepo.find(root)
+        let all = repos.compactMap { r -> GitInfo? in
+            guard r.kind == .enclosing else { return info(r.root) }
+            return run(["-C", r.root, "-c", "core.fsmonitor=false", "status", "--porcelain=v2", "--branch", "--", r.scope]).map(parse)
+        }
+        guard let first = all.first else { return nil }
+        var g = first; g.own = false; g.remote = all.count == 1 ? first.remote : nil
+        if all.count > 1 {
+            g.branch = "\(all.count) repositories"
+            g.changed = all.reduce(0) { $0 + $1.changed }; g.untracked = all.reduce(0) { $0 + $1.untracked }
+            g.ahead = all.reduce(0) { $0 + $1.ahead }; g.behind = all.reduce(0) { $0 + $1.behind }
+        }
+        return g
     }
 
     public static func info(_ root: String) -> GitInfo? {
@@ -91,14 +111,15 @@ public enum Git {
 
     static func run(_ args: [String], timeout: Double = 4) -> String? {
         let p = Process(), out = Pipe()
-        p.executableURL = URL(fileURLWithPath: "/usr/bin/git"); p.arguments = args
+        p.executableURL = URL(fileURLWithPath: GitCLI.binary); p.arguments = args
         p.environment = ["GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0", "HOME": NSHomeDirectory(), "PATH": "/usr/bin:/bin:/opt/homebrew/bin"]
         p.standardOutput = out; p.standardError = FileHandle.nullDevice; p.standardInput = FileHandle.nullDevice
+        let ended = p.signalsEnd()
         guard (try? p.run()) != nil else { return nil }
         let kill = DispatchWorkItem { if p.isRunning { p.terminate() } }
         DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: kill)
         let d = out.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit(); kill.cancel()
+        ended.wait(); kill.cancel()
         return p.terminationStatus == 0 ? String(decoding: d, as: UTF8.self) : nil
     }
 }

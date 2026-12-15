@@ -53,7 +53,7 @@ Most screens open with a summary strip and notes worth knowing. **Overview** bri
 
 **Diagnose** (⇧⌘D) explains in plain language why your Mac feels slow. The **command palette** (⌘K, or **⌃⌥Space** from anywhere) finds anything: type `3000` to see what's on port 3000.
 
-**Modules.** Overview, Projects, Servers, Processes and Diagnose are always on. Everything else is a module: stacks, local domains, coding agents, git status, the port registry, Docker, Laravel Herd, databases, Homebrew services, local model servers (Ollama), network, history, storage and alerts. A module that is off has no screen and does **no background work**. Pick yours on first launch or in **Settings › Modules**. See [docs/modules.md](docs/modules.md).
+**Modules.** Overview, Projects, Servers, Processes and Diagnose are always on. Everything else is a module: stacks, local domains, coding agents, Git, the port registry, Docker, Laravel Herd, databases, Homebrew services, local model servers (Ollama), network, history, storage and alerts. A module that is off has no screen and does **no background work**. Pick yours on first launch or in **Settings › Modules**. See [docs/modules.md](docs/modules.md).
 
 **Command-line tool**
 
@@ -71,6 +71,8 @@ devtop mcp             # Devtop's tools for coding agents (MCP over stdio)
 **PHP, without the setup.** `dump()` lands on the project's Dumps tab with the request and line it came from; Xdebug switches on for one part at a time from its ⋯ menu. Neither changes a file in the project.
 
 **Tasks, servers and backups.** Scheduled tasks on each project's Jobs tab (with catch-up after sleep and the output of every run), the servers in `~/.ssh/config` with tunnels that start with your project, and one file with all your settings for another Mac.
+
+**Git without leaving.** Every project has a Git tab: see what changed, commit the files you tick, pull, push and switch branches, also when its folder holds several repositories or is one app of a monorepo. After a pull, Devtop lists the packages, migrations and settings the project now needs. The Git screen shows every repository with work not committed or pushed.
 
 **Coding agents run your projects.** On **Agents**, connect Claude Code, Codex, Cursor, Gemini CLI, Windsurf or VS Code to Devtop in one click. They can then start and stop your saved projects, read their logs, find problems, pick a free port from your registry, read the mail your projects send and save a git checkpoint, the way you set things up in Devtop. Each app asks you before anything that changes something.
 

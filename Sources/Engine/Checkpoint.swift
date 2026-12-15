@@ -82,14 +82,15 @@ public enum Checkpoint {
 
     static func git(_ root: String, _ args: [String], env extra: [String: String] = [:], timeout: Double = 20) -> String? {
         let p = Process(), out = Pipe()
-        p.executableURL = URL(fileURLWithPath: "/usr/bin/git"); p.arguments = ["-C", root, "-c", "core.fsmonitor=false"] + args
+        p.executableURL = URL(fileURLWithPath: GitCLI.binary); p.arguments = ["-C", root, "-c", "core.fsmonitor=false"] + args
         p.environment = ["GIT_TERMINAL_PROMPT": "0", "HOME": NSHomeDirectory(), "PATH": "/usr/bin:/bin:/opt/homebrew/bin"].merging(extra) { $1 }
         p.standardOutput = out; p.standardError = FileHandle.nullDevice; p.standardInput = FileHandle.nullDevice
+        let ended = p.signalsEnd()
         guard (try? p.run()) != nil else { return nil }
         let kill = DispatchWorkItem { if p.isRunning { p.terminate() } }
         DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: kill)
         let d = out.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit(); kill.cancel()
+        ended.wait(); kill.cancel()
         return p.terminationStatus == 0 ? String(decoding: d, as: UTF8.self) : nil
     }
 }

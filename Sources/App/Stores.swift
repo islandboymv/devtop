@@ -7,6 +7,16 @@ import UserNotifications
     private var checked: [String: Date] = [:]
     private let queue = DispatchQueue(label: "git", qos: .utility)
     private var busy = false
+    /// What the Git tab just read, so the project's card and header agree with it at once.
+    func set(_ root: String, _ states: [GitState]) {
+        guard !Demo.on, let first = states.first else { return }
+        func sum(_ f: (GitState) -> Int) -> Int { states.reduce(0) { $0 + f($1) } }
+        var g = GitInfo(branch: states.count > 1 ? "\(states.count) repositories" : first.place, changed: sum { $0.files.filter { $0.kind != .new }.count }, untracked: sum { $0.files.filter { $0.kind == .new }.count },
+                        ahead: sum(\.ahead), behind: sum(\.behind), remote: states.count > 1 ? nil : first.web)
+        g.own = states.count == 1 && first.repo.root == root
+        if info[root] != g { info[root] = g }
+        checked[root] = Date()
+    }
     func refresh(_ roots: [String]) {
         if Demo.on { if info != Demo.git { info = Demo.git }; return }
         guard !busy else { return }
@@ -15,7 +25,7 @@ import UserNotifications
         busy = true
         for r in due { checked[r] = Date() }
         queue.async {
-            let found = due.map { ($0, Git.info($0)) }
+            let found = due.map { ($0, Git.project($0)) }
             DispatchQueue.main.async { MainActor.assumeIsolated {
                 self.busy = false
                 var n = self.info

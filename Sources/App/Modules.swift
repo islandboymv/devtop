@@ -25,7 +25,7 @@ enum Module: String, CaseIterable, Identifiable {
         case .storage: "Storage and cleanup"
         case .mail: "Mail inbox"
         case .ssh: "SSH servers"
-        case .git: "Git status"
+        case .git: "Git"
         }
     }
     var summary: String {
@@ -45,7 +45,7 @@ enum Module: String, CaseIterable, Identifiable {
         case .storage: "What developer caches and build folders use, and what is safe to clean."
         case .mail: "Catches the email your projects send on 127.0.0.1, port 8135, so you can read it in Devtop and nothing reaches real inboxes."
         case .ssh: "The servers in your ~/.ssh/config: whether each answers, one click into a terminal, and tunnels to their databases that start and stop with your projects. Reads only the config and public keys."
-        case .git: "Branch and changed files for each project, refreshed every 20 seconds while visible."
+        case .git: "Commit, pull, push and switch branches from a project's Git tab, also when it holds several repositories, and see every project with unsaved or unpushed work on Git. Runs git on this Mac with the sign-in it already has."
         }
     }
     /// One line for the list; the full summary is the row's tooltip.
@@ -54,7 +54,7 @@ enum Module: String, CaseIterable, Identifiable {
         case .stacks: "Start a project's whole stack in one click"
         case .registry: "Give each project its own ports"
         case .agents: "Sessions, timeline and anything left running"
-        case .git: "Branch and changed files on each project"
+        case .git: "Commit, pull, push and branches for every project"
         case .domains: "shop.test with trusted HTTPS for any project"
         case .docker: "Containers by compose project"
         case .herd: "Herd sites with HTTPS and PHP version"
@@ -112,7 +112,8 @@ enum Module: String, CaseIterable, Identifiable {
         case .storage: [.storage]
         case .mail: [.mail]
         case .ssh: [.ssh]
-        case .alerts, .git, .models: []
+        case .git: [.git]
+        case .alerts, .models: []
         }
     }
     /// Why it can't do anything on this Mac, if so.
