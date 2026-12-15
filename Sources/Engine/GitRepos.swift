@@ -177,6 +177,58 @@ public struct GitRepo: Sendable, Hashable, Identifiable {
     }
 }
 
+/// One app of a monorepo: its share of the changes, and of the commits to push and to pull.
+public struct GitApp: Sendable, Equatable, Identifiable {
+    /// Relative to the repository.
+    public let folder: String
+    public var changed = 0, toPush = 0, toPull = 0
+    public var last: Date?, subject = ""
+    public var id: String { folder }
+    public init(folder: String, changed: Int = 0, toPush: Int = 0, toPull: Int = 0, last: Date? = nil, subject: String = "") { self.folder = folder; self.changed = changed; self.toPush = toPush; self.toPull = toPull; self.last = last; self.subject = subject }
+    public var quiet: Bool { changed + toPush + toPull == 0 }
+
+    /// The apps and packages in a folder that make it a monorepo: two or more, or one under workspace tooling. Empty otherwise.
+    public static func folders(_ root: String) -> [String] {
+        let fm = FileManager.default
+        func has(_ f: String) -> Bool { fm.fileExists(atPath: root + "/" + f) }
+        // Python, Java and Kotlin apps often have no manifest the rest of Devtop looks for.
+        let more = StackSuggest.subfolders(root).filter { d in ["requirements.txt", "pom.xml", "build.gradle", "build.gradle.kts"].contains { has(d + "/" + $0) } }
+        let all = Array(Set(ProjectPart.read(root).map(\.folder).filter { !$0.isEmpty } + more)).sorted()
+        // A main app at the root beside one helper in a folder isn't a monorepo.
+        let tooling = ["pnpm-workspace.yaml", "turbo.json", "nx.json", "lerna.json", "go.work", "rush.json"].contains(where: has)
+            || (try? String(contentsOfFile: root + "/package.json", encoding: .utf8))?.contains("\"workspaces\"") == true
+        return all.count > 1 || all.count == 1 && tooling ? all : []
+    }
+    /// The app a file belongs to: the deepest folder that holds it. Nil for what is shared.
+    public static func of(_ path: String, _ folders: [String]) -> String? {
+        folders.filter { path.hasPrefix($0 + "/") }.max { $0.count < $1.count }
+    }
+}
+
+/// How a project's folder is put together, for saying so on its page.
+public struct GitShape: Sendable, Equatable {
+    /// Repositories in it, not counting one it is part of.
+    public var repos = 0
+    /// The apps when one repository holds them all.
+    public var apps: [String] = []
+    /// Apps in no repository, beside others that are: nothing in them is kept or shared.
+    public var loose: [String] = []
+    public init(repos: Int = 0, apps: [String] = [], loose: [String] = []) { self.repos = repos; self.apps = apps; self.loose = loose }
+    public static func read(_ project: String, repos found: [GitRepo]? = nil) -> GitShape {
+        let repos = found ?? GitRepo.find(project), inside = repos.filter { !$0.folder.isEmpty }.map(\.folder)
+        let folders = GitApp.folders(project)
+        guard !repos.contains(where: { $0.folder.isEmpty }) else { return GitShape(repos: repos.filter { $0.kind != .enclosing }.count, apps: folders.filter { f in !inside.contains { f == $0 || f.hasPrefix($0 + "/") } }) }
+        guard !inside.isEmpty else { return GitShape() }
+        let apps = Set(folders + ProjectPart.read(project).map(\.folder).filter { !$0.isEmpty })
+        return GitShape(repos: repos.count, loose: apps.filter { f in !inside.contains { f == $0 || f.hasPrefix($0 + "/") || $0.hasPrefix(f + "/") } }.sorted())
+    }
+    /// "Monorepo · 3 apps", "11 repositories"; nil for a project that is simply one repository.
+    public var title: String? {
+        if repos > 1 || repos == 1 && !loose.isEmpty { return "\(repos) \(repos == 1 ? "repository" : "repositories")" + (loose.isEmpty ? "" : " · \(loose.count) not in git") }
+        return apps.isEmpty ? nil : "Monorepo · \(apps.count) \(apps.count == 1 ? "app" : "apps")"
+    }
+}
+
 /// One changed file, or a new folder git lists as one line.
 public struct GitFile: Sendable, Equatable, Identifiable {
     public enum Kind: String, Sendable { case modified, added, deleted, renamed, new, conflicted }
@@ -240,14 +292,18 @@ public struct GitState: Sendable, Equatable, Identifiable {
     public var remotes: [String] = []
     public var web: URL?
     public var fetched: Date?
+    /// The last fetch reached nothing, so the counts may be old.
+    public var unreached = false
     public var stashes = 0
+    /// The apps when this repository is a monorepo.
+    public var apps: [GitApp] = []
     public var last: (date: Date, subject: String)?
     public var id: String { repo.root }
     public init(repo: GitRepo, branch: String? = nil, head: String? = nil) { self.repo = repo; self.branch = branch; self.head = head }
     public static func == (a: GitState, b: GitState) -> Bool {
         a.repo == b.repo && a.branch == b.branch && a.head == b.head && a.upstream == b.upstream && a.gone == b.gone && a.ahead == b.ahead && a.behind == b.behind
             && a.unpublished == b.unpublished && a.files == b.files && a.elsewhere == b.elsewhere && a.operation == b.operation && a.remotes == b.remotes && a.web == b.web
-            && a.fetched == b.fetched && a.stashes == b.stashes && a.last?.date == b.last?.date && a.last?.subject == b.last?.subject
+            && a.fetched == b.fetched && a.unreached == b.unreached && a.stashes == b.stashes && a.apps == b.apps && a.last?.date == b.last?.date && a.last?.subject == b.last?.subject
     }
     public var conflicts: [GitFile] { files.filter { $0.kind == .conflicted } }
     public var toPush: Int { upstream == nil || gone ? unpublished : ahead }
@@ -302,11 +358,30 @@ public struct GitState: Sendable, Equatable, Identifiable {
         where s.operation == nil && fm.fileExists(atPath: dir + "/" + f) { s.operation = o }
         s.remotes = (GitCLI.read(root, ["remote"]) ?? "").split(separator: "\n").map(String.init)
         if let main = defaultRemote(s.remotes, root: root), let u = GitCLI.read(root, ["remote", "get-url", main]) { s.web = Git.web(u.trimmingCharacters(in: .whitespacesAndNewlines)) }
-        s.fetched = (try? fm.attributesOfItem(atPath: dir + "/FETCH_HEAD"))?[.modificationDate] as? Date
+        // Git empties this file when a fetch starts and fills it when it worked.
+        if let f = try? fm.attributesOfItem(atPath: dir + "/FETCH_HEAD") {
+            if (f[.size] as? Int ?? 0) > 0 { s.fetched = f[.modificationDate] as? Date } else { s.unreached = true }
+        }
         s.stashes = (GitCLI.read(root, ["stash", "list", "--format=%H"]) ?? "").split(separator: "\n").count
         if s.head != nil {
             s.last = Git.lastCommit(root)
             if s.upstream == nil || s.gone, !s.remotes.isEmpty { s.unpublished = Int(GitCLI.run(root, ["rev-list", "--count", "HEAD", "--not", "--remotes"]).line) ?? 0 }
+        }
+        if repo.kind != .enclosing {
+            let folders = GitApp.folders(root).filter { f in !nested.contains { f == $0 || f.hasPrefix($0 + "/") } }
+            s.apps = folders.map { f in
+                let path = ["--", ":(top,literal)" + f]
+                func count(_ range: [String]) -> Int { Int(GitCLI.run(root, ["rev-list", "--count"] + range + path).line) ?? 0 }
+                var a = GitApp(folder: f)
+                // A new folder may hold a whole app, or be inside one.
+                a.changed = s.files.filter { GitApp.of($0.path, folders) == f || $0.folder && (f + "/").hasPrefix($0.path) }.count
+                guard s.head != nil else { return a }
+                if s.toPush > 0 { a.toPush = count(s.upstream == nil || s.gone ? ["HEAD", "--not", "--remotes"] : ["@{upstream}..HEAD"]) }
+                if s.behind > 0 { a.toPull = count(["HEAD..@{upstream}"]) }
+                let p = GitCLI.run(root, ["log", "-1", "--format=%ct%x09%s"] + path).line.split(separator: "\t", maxSplits: 1)
+                if p.count == 2, let t = Double(p[0]) { a.last = Date(timeIntervalSince1970: t); a.subject = String(p[1]) }
+                return a
+            }
         }
         return s
     }

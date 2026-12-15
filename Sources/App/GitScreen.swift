@@ -11,7 +11,10 @@ struct GitScreen: View {
     @State private var loaded = false
     @State private var allQuiet = false
     @State private var picked = Pick.all
+    @State private var unfolded: Set<String> = []
     enum Pick: String { case all, changed, push, pull }
+    /// A project's repositories that match; `of` is how many it has.
+    struct Family: Identifiable { let project: String, entries: [Entry], of: Int; var id: String { project }; var name: String { (project as NSString).lastPathComponent } }
     struct Entry: Identifiable { let project: String, state: GitState; var id: String { state.id } }
 
     var body: some View {
@@ -20,14 +23,17 @@ struct GitScreen: View {
             (q.isEmpty || GitWorkStore.name(e.project, e.state).lowercased().contains(q) || e.state.place.lowercased().contains(q)) &&
             (picked == .all || picked == .changed && !e.state.files.isEmpty || picked == .push && e.state.toPush > 0 || picked == .pull && e.state.behind > 0)
         }
-        let busy = hits.filter(\.state.needsAttention), quiet = hits.filter { !$0.state.needsAttention }
+        // A folder of repositories is one line that opens; it's work to finish when any of them is.
+        let groups = Dictionary(grouping: hits, by: \.project).map { k, v in Family(project: k, entries: v, of: all.filter { $0.project == k }.count) }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        let busy = groups.filter { $0.entries.contains(where: \.state.needsAttention) }, quiet = groups.filter { !$0.entries.contains(where: \.state.needsAttention) }
         Group {
             if !loaded && all.isEmpty { Loading(text: "Reading your repositories…") }
             else if all.isEmpty { Empty(title: "No repositories yet", icon: "arrow.triangle.branch", text: "Projects kept in git show here: saved ones, running ones, and those in \((folder as NSString).abbreviatingWithTildeInPath).") }
             else {
                 Screen {
                     summary(all)
-                    if let n = store.sweepNote {
+                    if let n = store.sweepNote, store.sweepProject == nil {
                         HStack(alignment: .top) {
                             Notice(symbol: n.tone == .good ? "checkmark.circle.fill" : "info.circle.fill", tone: n.tone, title: n.title, text: n.text)
                             IconButton("xmark", "Close") { store.sweepNote = nil }
@@ -101,23 +107,57 @@ struct GitScreen: View {
             Button("Fetch All") { store.fetchAll(all.map { ($0.project, $0.state) }) }.secondaryAction().help("Asks every remote what's new. Your files aren't changed.")
         }.controlSize(.small).disabled(store.sweep != nil)
     }
-    private func table(_ list: [Entry]) -> some View {
+    private func table(_ list: [Family]) -> some View {
         VStack(spacing: 0) {
-            ForEach(list) { e in
-                let s = e.state
-                HoverRow(last: e.id == list.last?.id, action: { open(e) }) {
-                    Image(systemName: s.repo.kind == .submodule ? "shippingbox" : s.repo.kind == .worktree ? "arrow.triangle.branch" : "folder").foregroundStyle(.secondary).frame(width: 18)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(GitWorkStore.name(e.project, s)).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
-                        Text(s.last.map { "\($0.subject) · \($0.date.formatted(.relative(presentation: .named)))" } ?? "No commits yet").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            ForEach(list) { g in
+                let last = g.id == list.last?.id
+                if g.of == 1, let e = g.entries.first { row(e, last: last) }
+                else {
+                    let open = unfolded.contains(g.id) || !model.query.isEmpty
+                    HoverRow(last: last && !open, action: { withAnimation(Motion.content) { if unfolded.remove(g.id) == nil { unfolded.insert(g.id) } } }) {
+                        Image(systemName: "square.stack").foregroundStyle(.secondary).frame(width: 18)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(g.name).fontWeight(.medium).lineLimit(1)
+                            Text(line(g)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                        Spacer(minLength: 8)
+                        let l = g.entries.map(\.state), files = l.reduce(0) { $0 + $1.files.count }, push = l.reduce(0) { $0 + $1.toPush }, pull = l.reduce(0) { $0 + $1.behind }
+                        if l.contains(where: { store.busy[$0.id] != nil }) { ProgressView().controlSize(.mini) }
+                        HStack(spacing: 6) {
+                            if files > 0 { StatusTag("\(files) changed", .warning) }
+                            if push > 0 { StatusTag("\(push) to push", .info) }
+                            if pull > 0 { StatusTag("\(pull) to pull", .info) }
+                            if !l.contains(where: \.needsAttention) { StatusTag("All in sync", .good) }
+                        }.fixedSize()
+                        Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary).rotationEffect(.degrees(open ? 90 : 0))
                     }
-                    Spacer(minLength: 8)
-                    Text(s.place).font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).frame(maxWidth: 190, alignment: .trailing)
-                    if store.busy[s.id] != nil { ProgressView().controlSize(.mini) }
-                    RepoTags(s: s)
-                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                    if open { ForEach(g.entries) { e in row(e, last: last && e.id == g.entries.last?.id, child: true) } }
                 }
             }
+        }
+    }
+    private func line(_ g: Family) -> String {
+        let loose = store.shapes[g.project]?.loose ?? [], waiting = g.entries.filter(\.state.needsAttention).count
+        return "\(g.of) repositories · " + (waiting == 0 ? "nothing waiting" : "\(waiting) with work to finish") + (loose.isEmpty ? "" : " · \(loose.joined(separator: ", ")) not in git")
+    }
+    private func row(_ e: Entry, last: Bool, child: Bool = false) -> some View {
+        let s = e.state, loose = child ? [] : store.shapes[e.project]?.loose ?? []
+        return HoverRow(last: last, action: { open(e) }) {
+            Image(systemName: s.repo.kind == .submodule ? "shippingbox" : s.repo.kind == .worktree ? "arrow.triangle.branch" : !s.apps.isEmpty ? "square.grid.2x2" : "folder").foregroundStyle(.secondary).frame(width: 18)
+                .padding(.leading, child ? 30 : 0)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 8) {
+                    Text(child && !s.repo.folder.isEmpty ? s.repo.folder : GitWorkStore.name(e.project, s)).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
+                    if !s.apps.isEmpty { Chip("", "Monorepo · \(s.apps.count) \(s.apps.count == 1 ? "app" : "apps")", .neutral, help: s.apps.map { a in a.folder + (a.quiet ? "" : ": " + [a.changed > 0 ? "\(a.changed) changed" : nil, a.toPush > 0 ? "\(a.toPush) to push" : nil, a.toPull > 0 ? "\(a.toPull) to pull" : nil].compactMap { $0 }.joined(separator: ", ")) }.joined(separator: "\n")).fixedSize() }
+                    if !loose.isEmpty { Chip("", "\(loose.joined(separator: ", ")) not in git", .warning, help: "Beside a repository but in none itself: its changes aren't kept or shared") }
+                }
+                Text(s.last.map { "\($0.subject) · \($0.date.formatted(.relative(presentation: .named)))" } ?? "No commits yet").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            SyncMark(id: s.id)
+            Text(s.place).font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).frame(maxWidth: 170, alignment: .trailing)
+            RepoTags(s: s)
+            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
         }
     }
     private func open(_ e: Entry) { model.repoRequest = e.id; model.openProject(e.project, tab: .git) }

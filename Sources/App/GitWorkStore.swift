@@ -15,7 +15,12 @@ import SwiftUI
         struct Item: Identifiable { let what: GitFollowUp; var state = State.waiting; var id: String { what.id } }
         enum State: Equatable { case waiting, working, done, failed(String) } }
 
+    /// What syncing last did to a repository, shown on its row: "Nothing new", "Pulled 3 commits", or why it didn't work.
+    struct Synced { let text: String, tone: Tone, at = Date() }
+
     @Published private(set) var states: [String: [GitState]] = [:]   // by project
+    @Published private(set) var shapes: [String: GitShape] = [:]     // by project
+    @Published private(set) var synced: [String: Synced] = [:]
     @Published private(set) var busy: [String: Busy] = [:]           // by repository, like the rest
     @Published private(set) var notes: [String: Note] = [:]
     @Published private(set) var after: [String: After] = [:]
@@ -28,6 +33,8 @@ import SwiftUI
     /// Fetching or pulling everything: how far along.
     @Published private(set) var sweep: (done: Int, of: Int)?
     @Published var sweepNote: Note?
+    /// The project the last "everything" was about; nil when it was all of them.
+    @Published private(set) var sweepProject: String?
 
     /// Blocking work off the main thread and off Swift's small pool, which a slow remote would hold up.
     nonisolated static func away<T: Sendable>(_ body: @escaping @Sendable () -> T) async -> T {
@@ -37,11 +44,12 @@ import SwiftUI
     // MARK: Reading
 
     func refresh(_ project: String) async {
-        if Demo.on { if states[project] == nil { states[project] = GitDemo.states(project) }; return }
+        if Demo.on { if states[project] == nil { states[project] = GitDemo.states(project); shapes[project] = GitDemo.shape(project) }; return }
         guard !reading.contains(project) else { return }
         reading.insert(project); defer { reading.remove(project) }
         let was = turns
-        let s = await Self.away { let repos = GitRepo.find(project); return repos.compactMap { GitState.read($0, inner: repos) } }
+        let (s, shape) = await Self.away { let repos = GitRepo.find(project); return (repos.compactMap { GitState.read($0, inner: repos) }, GitShape.read(project, repos: repos)) }
+        if shapes[project] != shape { shapes[project] = shape }
         // A repository something was changing meanwhile keeps what was known: the action reads it again when it's done.
         let old = states[project] ?? []
         let now = s.compactMap { n in busy[n.id] == nil && turns[n.id] == was[n.id] ? n : old.first { $0.id == n.id } ?? n }
@@ -55,15 +63,16 @@ import SwiftUI
             while await g.next() != nil { if let p = rest.popFirst() { g.addTask { await self.refresh(p) } } }
         }
     }
-    func clear() { states = [:]; notes = [:]; after = [:]; choices = [:]; sweepNote = nil }
+    func clear() { states = [:]; shapes = [:]; synced = [:]; notes = [:]; after = [:]; choices = [:]; sweepNote = nil }
     func state(_ repo: String) -> GitState? { states.values.lazy.flatMap { $0 }.first { $0.id == repo } }
 
     // MARK: What will be committed
 
     /// Everything changed, except what looks private or can't be committed here. When some files are already staged, those.
-    func ticked(_ s: GitState) -> [GitFile] {
+    /// `app` keeps to one app of a monorepo.
+    func ticked(_ s: GitState, app: String? = nil) -> [GitFile] {
         let staged = s.files.contains(where: \.staged), by = choices[s.id] ?? [:]
-        return s.files.filter { f in f.blocked == nil && f.kind != .conflicted && (by[f.path] ?? (staged ? f.staged : f.warning == nil)) }
+        return s.files.filter { f in (app == nil || GitApp.of(f.path, s.apps.map(\.folder)) == app) && f.blocked == nil && f.kind != .conflicted && (by[f.path] ?? (staged ? f.staged : f.warning == nil)) }
     }
     func tick(_ s: GitState, _ files: [GitFile], _ on: Bool) { for f in files where f.blocked == nil { choices[s.id, default: [:]][f.path] = on } }
 
@@ -76,12 +85,13 @@ import SwiftUI
         let cancel = GitCancel()
         busy[s.id] = Busy(label: label, cancel: cancel); turns[s.id, default: 0] += 1; notes[s.id] = nil
         let r = await Self.away { Result { try body(cancel) } }
-        busy[s.id] = nil
+        busy[s.id] = nil; synced[s.id] = nil
         var ok = false
         switch r {
         case .success(let v):
             ok = true
             if let n = v.note, !quiet { notes[s.id] = Note(tone: .good, title: n.0, text: n.1) }
+            if let n = v.note, ["Pulling…", "Pushing…", "Merging…"].contains(label) { synced[s.id] = Synced(text: n.0, tone: .good) }
             if case .moved(let from, let to, _)? = v.moved {
                 let repo = s.repo
                 after[s.id] = After(title: label, items: await Self.away { GitFollowUp.find(repo, from: from, to: to) }.map { After.Item(what: $0) }, restart: [])
@@ -89,9 +99,11 @@ import SwiftUI
         case .failure(let e):
             let p = e as? GitProblem ?? GitProblem(.other, "It didn't work.", e.localizedDescription)
             notes[s.id] = Note(tone: p.kind == .cancelled ? .neutral : .warning, title: p.title, text: p.detail, problem: p)
+            if ["Fetching…", "Pulling…", "Pushing…", "Merging…"].contains(label) { synced[s.id] = Synced(text: Self.short(p), tone: .warning) }
         }
         while reading.contains(project) { try? await Task.sleep(for: .milliseconds(30)) } // one begun before this ended is out of date
         await refresh(project)
+        if ok, label == "Fetching…" { synced[s.id] = Self.news(state(s.id)) }
         return ok
     }
     func stop(_ repo: String) { busy[repo]?.cancel.cancel() }
@@ -99,8 +111,8 @@ import SwiftUI
     func dismissAfter(_ repo: String) { after[repo] = nil }
     private func plural(_ n: Int, _ one: String, _ many: String? = nil) -> String { "\(n) \(n == 1 ? one : many ?? one + "s")" }
 
-    func commit(_ s: GitState, _ project: String, staged: Bool, push: Bool) {
-        let files = ticked(s), message = (drafts[s.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines), repo = s.repo
+    func commit(_ s: GitState, _ project: String, staged: Bool, push: Bool, app: String? = nil) {
+        let files = ticked(s, app: app), message = (drafts[s.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines), repo = s.repo
         guard !message.isEmpty else { return }
         let n = staged ? s.files.filter(\.staged).count : files.count, branch = s.branch ?? ""
         Task {
@@ -167,16 +179,24 @@ import SwiftUI
     // MARK: Everything at once
 
     /// Asks every repository's remote for news, a few at a time.
-    func fetchAll(_ list: [(project: String, state: GitState)]) {
-        sweepAll(list.filter { !$0.state.remotes.isEmpty && busy[$0.state.id] == nil }, verb: "Fetched") { r, c in _ = try GitWork.fetch(r, timeout: 45, cancel: c) }
+    func fetchAll(_ list: [(project: String, state: GitState)], of project: String? = nil) {
+        sweepAll(list.filter { !$0.state.remotes.isEmpty && busy[$0.state.id] == nil }, verb: "Fetched", of: project) { r, c in _ = try GitWork.fetch(r, timeout: 45, cancel: c) }
     }
     /// Pulls the ones that only need to move up: nothing changed here, no commits of their own.
-    func pullAll(_ list: [(project: String, state: GitState)]) {
-        sweepAll(list.filter { Self.pullable($0.state) && busy[$0.state.id] == nil }, verb: "Pulled") { r, c in _ = try GitWork.pull(r, cancel: c) }
+    func pullAll(_ list: [(project: String, state: GitState)], of project: String? = nil) {
+        sweepAll(list.filter { Self.pullable($0.state) && busy[$0.state.id] == nil }, verb: "Pulled", of: project) { r, c in _ = try GitWork.pull(r, cancel: c) }
     }
     static func pullable(_ s: GitState) -> Bool { s.behind > 0 && s.ahead == 0 && s.files.isEmpty && s.elsewhere == 0 && s.operation == nil && s.branch != nil }
-    private func sweepAll(_ list: [(project: String, state: GitState)], verb: String, _ body: @escaping @Sendable (GitRepo, GitCancel) throws -> Void) {
+    /// Pushes the ones whose branch is already on the remote and only has commits to add.
+    func pushAll(_ list: [(project: String, state: GitState)], of project: String?) {
+        sweepAll(list.filter { Self.pushable($0.state) && busy[$0.state.id] == nil }, verb: "Pushed", of: project) { r, c in try GitWork.push(r, cancel: c) }
+    }
+    static func pushable(_ s: GitState) -> Bool { s.ahead > 0 && s.behind == 0 && s.upstream != nil && !s.gone && s.operation == nil && s.branch != nil }
+    private static func short(_ p: GitProblem) -> String { p.title.trimmingCharacters(in: CharacterSet(charactersIn: ".")) }
+    private static func news(_ s: GitState?) -> Synced { Synced(text: s.map { $0.behind > 0 ? "\($0.behind) new to pull" : "Nothing new" } ?? "Checked", tone: (s?.behind ?? 0) > 0 ? .info : .good) }
+    private func sweepAll(_ list: [(project: String, state: GitState)], verb: String, of project: String?, _ body: @escaping @Sendable (GitRepo, GitCancel) throws -> Void) {
         guard sweep == nil, !list.isEmpty else { return }
+        sweepProject = project
         if Demo.on { sweepNote = Note(tone: .info, title: "Demo mode", text: "Nothing is fetched here."); return }
         sweep = (0, list.count); sweepNote = nil
         Task {
@@ -188,8 +208,12 @@ import SwiftUI
             sweep = nil
             let ok = list.count - failed.count
             sweepNote = Note(tone: failed.isEmpty ? .good : .warning, title: "\(verb) \(plural(ok, "repository", "repositories"))" + (failed.isEmpty ? "" : ", \(failed.count) didn't work"),
-                             text: failed.isEmpty ? (verb == "Pulled" ? "Open a project's Git tab to see what changed." : "The counts below are up to date. Nothing in your files changed.") : failed.sorted().joined(separator: "\n"))
+                             text: failed.isEmpty ? (verb == "Pulled" ? "Each one's new commits are in its History." : verb == "Pushed" ? "Their remotes have everything you committed." : self.newsLine(list)) : failed.sorted().joined(separator: "\n"))
         }
+    }
+    private func newsLine(_ list: [(project: String, state: GitState)]) -> String {
+        let new = list.compactMap { state($0.state.id) }.filter { $0.behind > 0 }
+        return new.isEmpty ? "Nothing new on any remote." : "\(plural(new.reduce(0) { $0 + $1.behind }, "new commit")) to pull in \(new.count == 1 ? "one of them" : "\(new.count) of them"). Nothing in your files changed."
     }
     @MainActor private final class Lanes {
         var rest: ArraySlice<(project: String, state: GitState)>, failed: [String] = []
@@ -200,10 +224,13 @@ import SwiftUI
         while let x = l.rest.popFirst() {
             let cancel = GitCancel(), repo = x.state.repo
             turns[repo.root, default: 0] += 1
-            busy[repo.root] = Busy(label: verb == "Pulled" ? "Pulling…" : "Fetching…", cancel: cancel)
+            busy[repo.root] = Busy(label: verb == "Pulled" ? "Pulling…" : verb == "Pushed" ? "Pushing…" : "Fetching…", cancel: cancel)
             let p: GitProblem? = await Self.away { do { try body(repo, cancel); return nil } catch { return error as? GitProblem ?? GitProblem(.other, "It didn't work.", "\(error)") } }
             if let p { l.failed.append(Self.name(x.project, x.state) + ": " + p.title.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))) }
+            let before = x.state
             await swept(x.project, repo.root)
+            synced[repo.root] = p.map { Synced(text: Self.short($0), tone: .warning) }
+                ?? (verb == "Fetched" ? Self.news(state(repo.root)) : verb == "Pulled" ? Synced(text: "Pulled \(plural(before.behind, "commit"))", tone: .good) : Synced(text: "Pushed \(plural(before.ahead, "commit"))", tone: .good))
         }
     }
     private func swept(_ project: String, _ repo: String) async {
@@ -230,9 +257,17 @@ import SwiftUI
         }
         guard let g = Demo.git[project] else { return project == Demo.dev + "/docs" ? [one("site", GitInfo(branch: "main")), one("guides", GitInfo(branch: "main", changed: 2, ahead: 1))] : [] }
         var env = GitFile(path: ".env.local", kind: .new); env.warning = .secret(".env.local")
-        return [one("", g, files: project == Demo.shop ? [
+        var main = one("", g, files: project == Demo.shop ? [
             GitFile(path: "apps/web/src/checkout/Delivery.tsx", kind: .modified, added: 24, removed: 6), GitFile(path: "apps/web/src/checkout/Total.tsx", kind: .modified, added: 8, removed: 2),
-            GitFile(path: "apps/web/src/checkout/OldTotal.tsx", kind: .deleted, added: 0, removed: 41), GitFile(path: "packages/prices/round.ts", kind: .modified, added: 3, removed: 3), env] : nil)]
+            GitFile(path: "apps/web/src/checkout/OldTotal.tsx", kind: .deleted, added: 0, removed: 41), GitFile(path: "packages/prices/round.ts", kind: .modified, added: 3, removed: 3), env] : nil)
+        if project == Demo.shop {
+            main.apps = [GitApp(folder: "apps/web", changed: 3, toPush: 2, last: Date().addingTimeInterval(-5400), subject: "Show the delivery time at checkout"),
+                         GitApp(folder: "packages/prices", changed: 1, toPush: 1, last: Date().addingTimeInterval(-45400), subject: "Round prices the way the invoice does")]
+        }
+        return [main]
+    }
+    static func shape(_ project: String) -> GitShape {
+        project == Demo.shop ? GitShape(repos: 1, apps: ["apps/web", "packages/prices"]) : project == Demo.dev + "/docs" ? GitShape(repos: 2, loose: ["examples"]) : GitShape(repos: 1)
     }
     static let diff: GitWork.Diff = {
         let l: [(GitWork.Line.Kind, String)] = [

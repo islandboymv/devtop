@@ -14,6 +14,8 @@ struct GitTab: View {
     @State private var loaded = false
     @State private var allRepos = false
     @State private var startProblem: String?
+    /// The app of a monorepo everything below keeps to; nil for the whole repository.
+    @State private var app: String?
     enum Part: String, CaseIterable { case changes = "Changes", history = "History", branches = "Branches", saved = "Set Aside" }
 
     var body: some View {
@@ -22,9 +24,17 @@ struct GitTab: View {
             if states.isEmpty {
                 if loaded { notInGit } else { Loading(text: "Reading the repository…") }
             } else {
-                if states.count > 1 { repositories(states) }
+                let loose = store.shapes[project]?.loose ?? []
+                if states.count > 1 || !loose.isEmpty { repositories(states, loose) }
+                if let n = store.sweepNote, store.sweepProject == project {
+                    HStack(alignment: .top) {
+                        Notice(symbol: n.tone == .good ? "checkmark.circle.fill" : "exclamationmark.triangle.fill", tone: n.tone, title: n.title, text: n.text)
+                        IconButton("xmark", "Close") { store.sweepNote = nil }
+                    }.padding(Metrics.cardPadding).contentPanel(cornerRadius: Metrics.radius)
+                }
                 if let s = current(states) {
                     RepoHeader(s: s, project: project, model: model, stacks: stacks, several: states.count > 1)
+                    if !s.apps.isEmpty { AppsCard(s: s, app: $app) }
                     if let n = store.notes[s.id] { NoteCard(s: s, project: project, note: n, model: model) { view = $0 } }
                     if store.after[s.id] != nil { AfterCard(s: s, project: project, model: model, stacks: stacks) }
                     if let o = s.operation { OperationCard(s: s, project: project, operation: o, model: model) }
@@ -32,22 +42,23 @@ struct GitTab: View {
                     Segments(options: Part.allCases, selection: $view, width: 96) { p, on in
                         HStack(spacing: 5) {
                             Text(p.rawValue).font(.callout.weight(on ? .semibold : .regular)).foregroundStyle(on ? Color.primary : .secondary)
-                            let n = p == .changes ? s.files.count : p == .saved ? s.stashes : 0
+                            let n = p == .changes ? s.apps.first { $0.folder == app }?.changed ?? s.files.count : p == .saved ? s.stashes : 0
                             if n > 0 { Text("\(n)").font(.caption2.weight(.semibold)).monospacedDigit().foregroundStyle(.secondary) }
                         }
                     }
                     Group {
                         switch view {
-                        case .changes: ChangesView(s: s, project: project, model: model)
-                        case .history: HistoryView(s: s, project: project)
+                        case .changes: ChangesView(s: s, project: project, model: model, app: s.apps.contains { $0.folder == app } ? app : nil)
+                        case .history: HistoryView(s: s, project: project, app: app ?? "")
                         case .branches: BranchesView(s: s, project: project, model: model)
                         case .saved: SetAsideView(s: s, project: project, model: model)
                         }
                     }
-                    .id(s.id + view.rawValue)
+                    .id(s.id + view.rawValue + (app ?? ""))
                 }
             }
         }
+        .onChange(of: current(states)?.id) { app = nil }
         .onChange(of: states, initial: true) { _, s in model.git.set(project, s) }
         .task(id: project) {
             if let p = UserDefaults.standard.string(forKey: "demoGitPart").flatMap(Part.init(rawValue:)) { view = p }
@@ -67,46 +78,71 @@ struct GitTab: View {
     }
     private func current(_ l: [GitState]) -> GitState? { l.first { $0.id == chosen } ?? l.first(where: \.needsAttention) ?? l.first }
 
+    private func start(_ folder: String) {
+        guard !Demo.on else { startProblem = "Demo mode: nothing is changed."; return }
+        let p = project
+        Task {
+            startProblem = await GitWorkStore.away { do { try GitWork.start(folder); return nil } catch { return error.localizedDescription } }
+            await store.refresh(p)
+        }
+    }
     private var notInGit: some View {
         ProjectTabEmpty(symbol: "arrow.triangle.branch", title: "Not in git yet",
                         text: "Git keeps every version of your files, so you can go back and work with others. Starting adds a .git folder and, if there's none, a .gitignore that leaves out packages, builds and .env files. Nothing is committed or sent anywhere.") {
             VStack(spacing: 8) {
-                Button("Start Using Git") {
-                    guard !Demo.on else { startProblem = "Demo mode: nothing is changed."; return }
-                    let p = project
-                    Task {
-                        startProblem = await GitWorkStore.away { do { try GitWork.start(p); return nil } catch { return error.localizedDescription } }
-                        await store.refresh(p)
-                    }
-                }.primaryAction()
+                Button("Start Using Git") { start(project) }.primaryAction()
                 if let startProblem { Text(startProblem).font(.caption).foregroundStyle(Color(nsColor: Tone.warning.color)) }
             }
         }
     }
 
-    private func repositories(_ all: [GitState]) -> some View {
+    private func repositories(_ all: [GitState], _ loose: [String]) -> some View {
         let sorted = all.enumerated().sorted { (($0.element.needsAttention ? 0 : 1), $0.offset) < (($1.element.needsAttention ? 0 : 1), $1.offset) }.map(\.element)
-        let shown = allRepos ? sorted : Array(sorted.prefix(6)), pull = all.filter(GitWorkStore.pullable).count
-        return SectionCard(title: "Repositories", detail: "\(all.count)") {
+        let shown = allRepos ? sorted : Array(sorted.prefix(6)), pull = all.filter(GitWorkStore.pullable).count, push = all.filter(GitWorkStore.pushable), waiting = all.filter(\.needsAttention).count
+        return SectionCard(title: "Repositories", detail: "\(all.count) · " + (waiting == 0 ? "nothing waiting" : "\(waiting) with work to finish")) {
             HStack(spacing: 8) {
                 if let w = store.sweep { ProgressView().controlSize(.small); Text("\(w.done) of \(w.of)").font(.caption).monospacedDigit().foregroundStyle(.secondary) }
-                if pull > 0 { Button("Pull \(pull)") { store.pullAll(all.map { (project, $0) }) }.secondaryAction().help("Brings in the remote's commits for the repositories with nothing changed here") }
-                Button("Fetch All") { store.fetchAll(all.map { (project, $0) }) }.secondaryAction().help("Asks each remote what's new. Your files aren't changed.")
+                if pull > 0 { Button("Pull \(pull)") { store.pullAll(all.map { (project, $0) }, of: project) }.secondaryAction().help("Brings in the remote's commits for the repositories with nothing changed here") }
+                if !push.isEmpty {
+                    Button("Push \(push.count)…") {
+                        let a = NSAlert(); a.messageText = "Push \(push.count == 1 ? push[0].repo.name : "\(push.count) repositories")?"
+                        a.informativeText = push.map { "\($0.repo.name): \($0.ahead) \($0.ahead == 1 ? "commit" : "commits") to \($0.upstream ?? "")" }.joined(separator: "\n")
+                        a.addButton(withTitle: "Push"); a.addButton(withTitle: "Cancel")
+                        if model.ask(a) { store.pushAll(push.map { (project, $0) }, of: project) }
+                    }.secondaryAction().help("Pushes every repository that has commits for a branch already on its remote")
+                }
+                Button("Fetch All") { store.fetchAll(all.map { (project, $0) }, of: project) }.secondaryAction().help("Asks each remote what's new. Your files aren't changed.")
             }.controlSize(.small).disabled(store.sweep != nil)
         } content: {
             VStack(spacing: 0) {
                 ForEach(shown) { s in
-                    HoverRow(selected: s.id == current(all)?.id, last: s.id == shown.last?.id && shown.count == sorted.count, action: { chosen = s.id }) {
+                    HoverRow(selected: s.id == current(all)?.id, last: s.id == shown.last?.id && sorted.count <= 6 && loose.isEmpty, action: { chosen = s.id }) {
                         Image(systemName: s.repo.kind == .submodule ? "shippingbox" : "folder").foregroundStyle(.secondary).frame(width: 18)
                             .help(s.repo.kind == .submodule ? "A submodule: a repository this project keeps at a chosen commit" : "")
-                        Text(s.repo.name).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
-                        Text(s.place).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 8) {
+                                Text(s.repo.name).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
+                                Text(s.place).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                            Text((s.apps.isEmpty ? "" : "Monorepo, \(s.apps.count) apps · ") + RepoTags.standing(s)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        }
                         Spacer(minLength: 8)
-                        if store.busy[s.id] != nil { ProgressView().controlSize(.mini) }
+                        SyncMark(id: s.id)
                         RepoTags(s: s)
                     }
                 }
-                if sorted.count > 6 { ShowAllButton(count: sorted.count, expanded: allRepos) { allRepos.toggle() } }
+                if sorted.count > 6 { ShowAllButton(count: sorted.count, expanded: allRepos) { allRepos.toggle() }; if !loose.isEmpty { RowDivider() } }
+                ForEach(loose, id: \.self) { f in
+                    HoverRow(last: f == loose.last) {
+                        Image(systemName: "folder.badge.questionmark").foregroundStyle(Color(nsColor: Tone.warning.color)).frame(width: 18)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(f).fontWeight(.medium).lineLimit(1)
+                            Text(startProblem ?? "Not in git, unlike the others: its changes aren't kept or shared").font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                        }
+                        Spacer(minLength: 8)
+                        Button("Start Using Git") { start(project + "/" + f) }.secondaryAction().controlSize(.small).help("Makes \(f) a repository of its own. Nothing is committed or sent anywhere.")
+                    }
+                }
             }
         }
     }
@@ -115,14 +151,87 @@ struct GitTab: View {
 /// What a repository has waiting, as tags: changed files, commits to push and to pull, or "In sync".
 struct RepoTags: View {
     let s: GitState
+    /// How it compares with its remote, and when that was last asked: "Same as origin/main · checked 5 minutes ago".
+    static func standing(_ s: GitState) -> String {
+        var p: [String] = []
+        if s.remotes.isEmpty { p.append("Only on this Mac") }
+        else if s.head == nil { p.append("No commits yet") }
+        else if s.gone { p.append("Its branch on the remote was deleted") }
+        else if s.upstream == nil, s.branch != nil { p.append("Not published yet") }
+        else if s.ahead == 0, s.behind == 0, s.branch != nil { p.append("Same as \(s.upstream ?? "the remote")") }
+        else if s.branch != nil { p.append([s.ahead > 0 ? "\(s.ahead) to push" : nil, s.behind > 0 ? "\(s.behind) to pull" : nil].compactMap { $0 }.joined(separator: ", ") + " · " + (s.upstream ?? "")) }
+        if !s.remotes.isEmpty { p.append(s.fetched.map { "checked \($0.formatted(.relative(presentation: .named)))" } ?? (s.unreached ? "the last check didn't reach it" : "never checked")) }
+        return p.joined(separator: " · ")
+    }
     var body: some View {
         HStack(spacing: 6) {
             if let o = s.operation { StatusTag(o == .merge ? "Merging" : o.rawValue.capitalized, .critical) }
             if !s.files.isEmpty { StatusTag("\(s.files.count) changed", .warning) }
             if s.toPush > 0 { StatusTag(s.unpublishedBranch ? "\(s.toPush) not published" : "\(s.toPush) to push", .info) }
             if s.behind > 0 { StatusTag("\(s.behind) to pull", .info) }
-            if !s.needsAttention { StatusTag(s.remotes.isEmpty ? "Only on this Mac" : "In sync", s.remotes.isEmpty ? .neutral : .good) }
+            if !s.needsAttention { StatusTag(s.remotes.isEmpty ? "Only on this Mac" : s.unreached ? "Not checked" : "In sync", s.remotes.isEmpty || s.unreached ? .neutral : .good) }
         }.fixedSize()
+    }
+}
+
+/// What the last fetch, pull or push did to a repository, on its row: a spinner, then a tick and the result.
+struct SyncMark: View {
+    let id: String
+    @ObservedObject private var store = GitWorkStore.shared
+    var body: some View {
+        if let b = store.busy[id] { HStack(spacing: 6) { ProgressView().controlSize(.mini); Text(b.label).font(.caption).foregroundStyle(.secondary) }.fixedSize() }
+        else if let r = store.synced[id] {
+            Label(r.text, systemImage: r.tone == .warning ? "exclamationmark.triangle.fill" : "checkmark").font(.caption.weight(.medium)).lineLimit(1)
+                .foregroundStyle(Color(nsColor: r.tone.color)).help("\(r.text), \(r.at.formatted(date: .omitted, time: .shortened))")
+        }
+    }
+}
+
+/// The apps of a monorepo, each with its share of the changes and commits. Picking one narrows the lists below to it.
+private struct AppsCard: View {
+    let s: GitState
+    @Binding var app: String?
+    @State private var all = false
+    var body: some View {
+        let sorted = s.apps.filter { !$0.quiet } + s.apps.filter(\.quiet), shown = all ? sorted : Array(sorted.prefix(8))
+        let shared = s.files.filter { GitApp.of($0.path, s.apps.map(\.folder)) == nil }.count
+        SectionCard(title: "Monorepo", detail: "\(s.apps.count) \(s.apps.count == 1 ? "app" : "apps"), one repository") {
+            if app != nil { Button("Show Everything") { app = nil }.buttonStyle(.link) }
+            Image(systemName: "info.circle").foregroundStyle(.tertiary).help("All of them share one branch, so pulling, pushing and switching are for all at once. Commits can be for one app: pick it, and Changes and History keep to it.")
+        } content: {
+            VStack(spacing: 0) {
+                ForEach(shown) { a in
+                    HoverRow(selected: app == a.folder, last: a.id == shown.last?.id && sorted.count <= 8 && shared == 0, action: { app = app == a.folder ? nil : a.folder }) {
+                        logo(a.folder).frame(width: 22, height: 22)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(a.folder).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
+                            Text(a.last.map { "\(a.subject) · \($0.formatted(.relative(presentation: .named)))" } ?? "No commits yet").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                        Spacer(minLength: 8)
+                        HStack(spacing: 6) {
+                            if a.changed > 0 { StatusTag("\(a.changed) changed", .warning) }
+                            if a.toPush > 0 { StatusTag("\(a.toPush) to push", .info) }
+                            if a.toPull > 0 { StatusTag("\(a.toPull) to pull", .info) }
+                            if a.quiet { StatusTag(s.remotes.isEmpty ? "Committed" : "In sync", .good) }
+                        }.fixedSize()
+                    }
+                }
+                if sorted.count > 8 { ShowAllButton(count: sorted.count, expanded: all) { all.toggle() } }
+                if shared > 0 {
+                    if sorted.count > 8 { RowDivider() }
+                    HStack(spacing: 12) {
+                        Image(systemName: "square.stack.3d.up").foregroundStyle(.secondary).frame(width: 22)
+                        Text("Shared files").foregroundStyle(.secondary)
+                        Spacer(minLength: 8)
+                        StatusTag("\(shared) changed", .warning)
+                    }.padding(.horizontal, Metrics.cardPadding).padding(.vertical, Metrics.rowPadding)
+                }
+            }
+        }
+    }
+    @ViewBuilder private func logo(_ f: String) -> some View {
+        if let l = Frameworks.project(s.repo.root + "/" + f)?.logo.flatMap({ Icons.logoTile($0, side: 22) }) { Image(nsImage: l).resizable().interpolation(.high) }
+        else { Image(systemName: "folder").foregroundStyle(.secondary) }
     }
 }
 
@@ -158,18 +267,7 @@ private struct RepoHeader: View {
         .padding(Metrics.cardPadding).frame(maxWidth: .infinity, alignment: .leading).contentPanel(cornerRadius: Metrics.radius)
         .sheet(isPresented: $addingRemote) { RemoteSheet(s: s, project: project) }
     }
-    private var line: String {
-        var p: [String] = []
-        if several { p.append(s.repo.name) }
-        if s.remotes.isEmpty { p.append("Only on this Mac") }
-        else if s.head == nil { p.append("No commits yet") }
-        else if s.gone { p.append("Its branch on the remote was deleted") }
-        else if s.upstream == nil, s.branch != nil { p.append("Not published yet") }
-        else if s.ahead == 0, s.behind == 0, s.branch != nil { p.append("Same as \(s.upstream ?? "the remote")") }
-        else if s.branch != nil { p.append([s.ahead > 0 ? "\(s.ahead) to push" : nil, s.behind > 0 ? "\(s.behind) to pull" : nil].compactMap { $0 }.joined(separator: ", ") + " · " + (s.upstream ?? "")) }
-        if !s.remotes.isEmpty { p.append(s.fetched.map { "checked \($0.formatted(.relative(presentation: .named)))" } ?? "never checked") }
-        return p.joined(separator: " · ")
-    }
+    private var line: String { (several ? s.repo.name + " · " : "") + RepoTags.standing(s) }
     @ViewBuilder private func buttons(_ locked: Bool) -> some View {
         HStack(spacing: 6) {
             if s.remotes.isEmpty {
@@ -395,31 +493,38 @@ private struct DetachedCard: View {
 
 private struct ChangesView: View {
     let s: GitState, project: String, model: Model
+    /// Keeps to one app of a monorepo.
+    let app: String?
     @ObservedObject private var store = GitWorkStore.shared
     @State private var open: String?
-    @State private var apps: [String] = []
+    private var apps: [String] { s.apps.map(\.folder) }
+    /// What is staged is committed as it is, whichever app is picked.
+    private var only: String? { staged ? nil : app }
+    private var files: [GitFile] { only == nil ? s.files : s.files.filter { GitApp.of($0.path, apps) == only } }
     /// Some files are staged piece by piece: commit exactly that, or whole files.
     @State private var asStaged = true
     @State private var all = false
     private var pieces: Bool { s.files.contains(where: \.partly) }
     private var staged: Bool { pieces && asStaged }
-    private var ticked: [GitFile] { staged ? s.files.filter(\.staged) : store.ticked(s) }
+    private var ticked: [GitFile] { staged ? s.files.filter(\.staged) : store.ticked(s, app: app) }
 
     var body: some View {
-        if s.files.isEmpty {
+        if files.isEmpty, !s.files.isEmpty, let only {
+            ProjectTabEmpty(symbol: "checkmark.circle", title: "Nothing to commit in \(only)", text: "\(s.files.count) \(s.files.count == 1 ? "file" : "files") changed elsewhere in the monorepo.") { EmptyView() }
+        } else if s.files.isEmpty {
             ProjectTabEmpty(symbol: "checkmark.circle", title: "Nothing to commit", text: s.repo.kind == .enclosing && s.elsewhere > 0 ? "Nothing changed in this project. \(s.elsewhere) \(s.elsewhere == 1 ? "file" : "files") changed elsewhere in the repository." : "Every file is as the last commit has it.") { EmptyView() }
         } else {
-            let on = Set(ticked.map(\.path)), n = s.files.count, groups = grouped
-            SectionCard(title: "Changed files", detail: "\(on.count) of \(n) ticked") {
+            let on = Set(ticked.map(\.path)), n = files.count, groups = grouped
+            SectionCard(title: only.map { "Changed in \($0)" } ?? "Changed files", detail: "\(on.count) of \(n) ticked") {
                 HStack(spacing: 8) {
                     if pieces { MenuPicker(options: [true, false], selection: $asStaged) { $0 ? "What's staged" : "Whole files" }.help("Some files are staged piece by piece. Commit just those pieces, or every change in the files you tick.") }
-                    if !staged { Button(on.count == n ? "Untick All" : "Tick All") { store.tick(s, s.files, on.count != n) }.buttonStyle(.link) }
+                    if !staged { Button(on.count == n ? "Untick All" : "Tick All") { store.tick(s, files, on.count != n) }.buttonStyle(.link) }
                     MoreMenu(help: "More") { Button("Discard Ticked…") { GitAsk.discard(s, project, ticked, model) }.disabled(on.isEmpty || staged || locked) }.controlSize(.small)
                 }
             } content: {
                 LazyVStack(spacing: 0) {
                     ForEach(groups, id: \.name) { g in
-                        if groups.count > 1 {
+                        if groups.count > 1 || !apps.isEmpty && only == nil {
                             HStack(spacing: 8) {
                                 Text(g.name).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                                 Text("\(g.files.count)").font(.caption).monospacedDigit().foregroundStyle(.tertiary)
@@ -440,27 +545,19 @@ private struct ChangesView: View {
                     if n > 200 { ShowAllButton(count: n, expanded: all) { all.toggle() } }
                 }
             }
-            .task(id: s.id) {
-                let r = s.repo
-                if Demo.on { apps = project == Demo.shop ? ["apps/web"] : []; return }
-                apps = await GitWorkStore.away {
-                    let top = r.scope.isEmpty ? "" : r.scope + "/"
-                    return ProjectPart.read(r.root + (r.scope.isEmpty ? "" : "/" + r.scope)).map(\.folder).filter { !$0.isEmpty }.map { top + $0 }
-                }
-            }
-            if s.operation == nil { CommitBox(s: s, project: project, files: ticked, staged: staged) }
+            if s.operation == nil { CommitBox(s: s, project: project, files: ticked, staged: staged, app: only) }
         }
     }
     private var locked: Bool { store.busy[s.id] != nil || s.operation != nil }
-    private func limit(_ g: [Group]) -> Int { s.files.count > 200 ? max(20, 200 / g.count) : .max }
+    private func limit(_ g: [Group]) -> Int { files.count > 200 ? max(20, 200 / g.count) : .max }
 
     struct Group { let name: String, folder: String; var files: [GitFile] }
     /// By app in a monorepo, so one app's work can be committed on its own.
     private var grouped: [Group] {
-        guard !apps.isEmpty else { return [Group(name: "", folder: s.repo.scope, files: s.files)] }
+        guard !apps.isEmpty else { return [Group(name: "", folder: s.repo.scope, files: files)] }
         var by: [String: [GitFile]] = [:]
-        for f in s.files { by[apps.first { f.path.hasPrefix($0 + "/") } ?? "", default: []].append(f) }
-        return by.sorted { ($0.key.isEmpty ? 1 : 0, $0.key) < ($1.key.isEmpty ? 1 : 0, $1.key) }.map { Group(name: $0.key.isEmpty ? "Everything else" : $0.key, folder: $0.key, files: $0.value) }
+        for f in files { by[GitApp.of(f.path, apps) ?? "", default: []].append(f) }
+        return by.sorted { ($0.key.isEmpty ? 1 : 0, $0.key) < ($1.key.isEmpty ? 1 : 0, $1.key) }.map { Group(name: $0.key.isEmpty ? "Shared files" : $0.key, folder: $0.key, files: $0.value) }
     }
 
     private func row(_ f: GitFile, _ on: Bool, strip: String, last: Bool) -> some View {
@@ -521,7 +618,7 @@ private struct PlusMinus: View {
 }
 
 private struct CommitBox: View {
-    let s: GitState, project: String, files: [GitFile], staged: Bool
+    let s: GitState, project: String, files: [GitFile], staged: Bool, app: String?
     @ObservedObject private var store = GitWorkStore.shared
     var body: some View {
         let text = Binding(get: { store.drafts[s.id] ?? "" }, set: { store.drafts[s.id] = $0 }), first = text.wrappedValue.split(separator: "\n", omittingEmptySubsequences: false).first ?? ""
@@ -533,10 +630,10 @@ private struct CommitBox: View {
                 else if let f = files.first(where: { $0.warning != nil }) { Label("\((f.path as NSString).lastPathComponent) is included", systemImage: "eye.slash").font(.caption).foregroundStyle(Color(nsColor: Tone.warning.color)) }
                 Spacer(minLength: 8)
                 if !s.remotes.isEmpty, s.behind == 0, !(s.unpublishedBranch && s.remotes.count > 1) {
-                    Button("Commit and Push") { store.commit(s, project, staged: staged, push: true) }.secondaryAction().disabled(!can)
+                    Button("Commit and Push") { store.commit(s, project, staged: staged, push: true, app: app) }.secondaryAction().disabled(!can)
                         .help(s.unpublishedBranch ? "Commits, then publishes \(s.branch ?? "") as a new branch" : "Commits, then pushes to \(s.upstream ?? "the remote")")
                 }
-                Button(files.isEmpty ? "Commit" : "Commit \(files.count) \(files.count == 1 ? "File" : "Files")") { store.commit(s, project, staged: staged, push: false) }.primaryAction().disabled(!can)
+                Button(files.isEmpty ? "Commit" : "Commit \(files.count) \(files.count == 1 ? "File" : "Files")") { store.commit(s, project, staged: staged, push: false, app: app) }.primaryAction().disabled(!can)
                     .keyboardShortcut(.return, modifiers: .command).help("To \(s.branch ?? "this branch")  ⌘↩")
             }
         }
@@ -585,14 +682,14 @@ struct DiffBox: View {
 
 private struct HistoryView: View {
     let s: GitState, project: String
+    @State var app: String
     @ObservedObject private var store = GitWorkStore.shared
     @State private var commits: [GitWork.Commit]?
     @State private var limit = 50
     @State private var open: String?
     @State private var files: [GitFile] = []
     @State private var file: String?
-    @State private var apps: [String] = []
-    @State private var app = ""
+    private var apps: [String] { s.apps.map(\.folder) }
     var body: some View {
         if let commits {
             if commits.isEmpty { ProjectTabEmpty(symbol: "clock", title: "No commits yet", text: app.isEmpty ? "Your first commit will be here." : "Nothing here has touched \(app).") { if !app.isEmpty { Button("Show Every Commit") { app = "" }.secondaryAction() } } }
@@ -628,7 +725,6 @@ private struct HistoryView: View {
         Color.clear.frame(height: 0).task(id: "\(s.head ?? "")|\(s.toPush)|\(limit)|\(app)") {
             let r = s.repo, n = limit, a = app
             commits = Demo.on ? GitDemo.log : await GitWorkStore.away { GitWork.log(r, folder: a, limit: n) }
-            if apps.isEmpty, !Demo.on, r.scope.isEmpty { apps = await GitWorkStore.away { ProjectPart.read(r.root).map(\.folder).filter { !$0.isEmpty } } }
         }
     }
     private func show(_ c: GitWork.Commit) {

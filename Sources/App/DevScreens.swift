@@ -993,6 +993,8 @@ struct ProjectPage: View {
     @State private var databases: [ProjectDB] = []
     @State private var tab: ProjectTab = .overview
     @State private var jobs: JobsSummary?
+    /// Whether it is a monorepo or a folder of repositories.
+    @State private var shape: GitShape?
     @State private var previewing = false
     @State private var addingService = false
     @State private var newDomain: DomainRoute?
@@ -1039,6 +1041,12 @@ struct ProjectPage: View {
                          title: name, status: up > 0 || !servers.isEmpty ? ("Running", .good) : ("Stopped", .neutral)) {
                 if !fw.isEmpty { Chip("shippingbox", fw.prefix(3).map(\.name).joined(separator: " · "), .neutral) }
                 ForEach(routes.prefix(3)) { r in Chip(r.secure ? "lock.fill" : "link", r.sampleHost, .info, help: model.localDomains.url(r)) }
+                if let shape, let t = shape.title, shape.repos < 2 || !shape.loose.isEmpty || git == nil || !Module.git.isOn { // the git chip says "11 repositories" itself
+                    Button { if Module.git.isOn { select(.git) } } label: {
+                        Chip(shape.repos > 1 || !shape.loose.isEmpty ? "square.stack" : "square.grid.2x2", t, shape.loose.isEmpty ? .neutral : .warning,
+                             help: (shape.apps + shape.loose.map { $0 + " (not in git)" }).joined(separator: "\n"))
+                    }.buttonStyle(.plain)
+                }
                 if let git, Module.git.isOn {
                     Button { select(.git) } label: { Chip("arrow.triangle.branch", git.summary, git.dirty ? .warning : .neutral, help: "Open Git") }.buttonStyle(.plain)
                 }
@@ -1111,6 +1119,8 @@ struct ProjectPage: View {
             tab = UserDefaults.standard.string(forKey: "demoProjectTab").flatMap(ProjectTab.init(rawValue:)) ?? (Demo.on ? .overview : ProjectTab.last[root] ?? .overview)
             databases = Demo.on ? Demo.projectDBs.filter { $0.project == (root as NSString).lastPathComponent } : await Task.detached { [root] in ProjectDB.read(root) }.value
         }
+        .task(id: root) { shape = nil; shape = Demo.on ? GitDemo.shape(root) : await GitWorkStore.away { [root] in GitShape.read(root) } }
+        .onReceive(GitWorkStore.shared.$shapes) { if let s = $0[root], s != shape { shape = s } }
         .task(id: "\(root)|\(current == .overview)") {
             let apps = Demo.on ? (root == Demo.api ? [""] : []) : await Task.detached { [root] in LaravelJobs.folders(root) }.value
             if apps != laravelApps { laravelApps = apps }
