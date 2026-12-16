@@ -87,7 +87,7 @@ struct SettingsView: View {
                         login = SMAppService.mainApp.status == .enabled
                     }))
                 }
-                SwiftUI.Section("Notifications") {
+                Later { SwiftUI.Section("Notifications") {
                     Toggle("Port conflicts, runaway processes, leaks and leftovers", isOn: Binding(get: { notify }, set: { on in
                         if !on { notify = false } else { Notifier.enable { ok in notify = ok; problem = ok ? "" : "Allow notifications in System Settings first." } }
                     }))
@@ -107,7 +107,8 @@ struct SettingsView: View {
                             .help("Only a notification. Nothing is removed without asking.")
                     }
                     if !problem.isEmpty { Text(problem).font(.caption).foregroundStyle(Color(nsColor: Tone.critical.color)) }
-                }
+                } }
+                Later {
                 SwiftUI.Section("New Project") {
                     LabeledContent("Starters shown first") {
                         HStack {
@@ -123,9 +124,8 @@ struct SettingsView: View {
                     Toggle("Save a copy when the git branch changes", isOn: $snapshotOnBranchSwitch)
                         .help("Each branch keeps its own copy of the data. Switch back and the notification offers to restore it.")
                 }
-                WidgetSettings()
-                UpdateSettings()
-                AboutSettings()
+                }
+                Later { WidgetSettings(); UpdateSettings(); AboutSettings() }
             }.formStyle(.grouped)
             .sheet(isPresented: $choosingStarters) { StarterChooserSheet(model: model) }
         }

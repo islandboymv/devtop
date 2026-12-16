@@ -43,6 +43,14 @@ struct NewProjectSheet: View {
         case one, site, admin, phone
         var id: String { rawValue }
         var title: String { switch self { case .one: "One app"; case .site: "Website and API"; case .admin: "Website, admin and API"; case .phone: "Phone app and API" } }
+        var detail: String {
+            switch self {
+            case .one: "A website, an API or anything else, on its own"
+            case .site: "Pages people visit, and the API behind them"
+            case .admin: "A second site for your team, on the same API"
+            case .phone: "An iOS and Android app, and the API behind it"
+            }
+        }
         var apps: [(name: String, kind: ProjectTemplate.Kind)] {
             switch self { case .one: [("web", .web)]; case .site: [("web", .web), ("api", .api)]; case .admin: [("web", .web), ("admin", .web), ("api", .api)]; case .phone: [("mobile", .mobile), ("api", .api)] }
         }
@@ -116,11 +124,11 @@ struct NewProjectSheet: View {
                 while !Task.isCancelled, !Brew.installed { try? await Task.sleep(for: .seconds(4)) }
                 if !Task.isCancelled { tools = await Starters.checkTools() }
             }
-            if Demo.on { servers = []; return }
+            if Demo.on { servers = Demo.databases.map(\.0).filter { ["postgresql", "mysql"].contains($0.engine) }; return }
             let procs = model.live.snapshot?.procs ?? []
             servers = await Task.detached {
                 DBControl.all(procs: procs).databases
-                    .filter { $0.running && ["postgresql", "mysql", "mariadb"].contains($0.engine) }
+                    .filter { ($0.running || $0.managed) && ["postgresql", "mysql", "mariadb"].contains($0.engine) }
             }.value
         }
     }
@@ -136,7 +144,7 @@ struct NewProjectSheet: View {
         switch page {
         case 0: "Several apps share one folder and one repository, and start together."
         case 1: several ? "Pick an app, then its starter. These are the ones you use most." : "The ones you use most come first."
-        case 2: "The rest is filled in. Change what you like."
+        case 2: "Type a name. Everything else is ready, and you can change it."
         default: done.map { "In \(($0 as NSString).abbreviatingWithTildeInPath)" + (start ? ", and starting now." : ".") }
         }
     }
@@ -179,7 +187,8 @@ struct NewProjectSheet: View {
         let d = UserDefaults.standard
         guard d.bool(forKey: "demoNewProject"), let to = d.string(forKey: "demoNewStep").flatMap({ Int($0) }) else { return }
         if let s = d.string(forKey: "demoNewShape").flatMap(Shape.init) { apps = start(s); picked = apps.first?.id }
-        name = "shop"
+        name = d.string(forKey: "demoNewName") ?? "shop"
+        if d.bool(forKey: "demoNewDatabase") { database = Demo.databases[0].0.id }
         if to >= 2 { go(2) }
         page = min(to, 2)
         if to == 3, Demo.on { create() }
@@ -188,23 +197,26 @@ struct NewProjectSheet: View {
     // MARK: 1. What it is
 
     private var kinds: some View {
-        LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-            ForEach(Shape.allCases) { s in
-                let list = start(s)
-                ChoiceTile(on: shape == s, help: "") { fill(s) } content: {
-                    VStack(alignment: .leading, spacing: 12) {
-                        ProjectMap(apps: list).frame(maxWidth: .infinity, minHeight: 112)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(s.title).font(.headline)
-                            Text(s == .one ? "A website, an API or anything else, on its own" : names(list)).font(.callout).foregroundStyle(.secondary).lineLimit(1)
-                        }
-                    }.padding(14)
+        VStack(alignment: .leading, spacing: 16) {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                ForEach(Shape.allCases) { s in
+                    ChoiceTile(on: shape == s, help: "") { fill(s) } content: {
+                        VStack(alignment: .leading, spacing: 12) {
+                            // What each app is for. What it's built with is the next step's question.
+                            ProjectMap(apps: start(s), roles: true).frame(maxWidth: .infinity, minHeight: 112)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(s.title).font(.headline)
+                                Text(s.detail).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                        }.padding(14)
+                    }
                 }
             }
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Next, pick from \(ProjectTemplate.all.count) starters\(shape == .one ? ", or use your own command" : "")").font(.callout).foregroundStyle(.secondary)
+                HStack(spacing: 8) { ForEach(ProjectTemplate.all) { t in StarterLogo(template: t, side: 26).help(t.name).accessibilityLabel(t.name) } }
+            }
         }
-    }
-    private func names(_ l: [ProjectPlan.App]) -> String {
-        l.map(\.template.name).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }.joined(separator: " with ") + ", each in its own folder"
     }
 
     // MARK: 2. What it's built with
@@ -280,37 +292,33 @@ struct NewProjectSheet: View {
     // MARK: 3. Name and details
 
     private var details: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 8) {
-                    TextField("shop", text: $name).inputField().focused($naming).frame(width: 240)
-                    Text("in \((folder as NSString).abbreviatingWithTildeInPath)").foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                    Button("Change…") { choose() }.controlSize(.small).secondaryAction()
-                }
-                if let nameProblem { note(nameProblem) }
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 6) {
+                TextField("Project name", text: $name).textFieldStyle(.plain).font(.title3.weight(.semibold)).focused($naming)
+                    .padding(.horizontal, 12).frame(height: 42).modifier(ControlBox())
+                HStack(spacing: 6) {
+                    if let nameProblem { note(nameProblem) } else {
+                        Image(systemName: "folder").foregroundStyle(.secondary)
+                        Text((preview.root as NSString).abbreviatingWithTildeInPath).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                    }
+                    Button("Change Folder…") { choose() }.buttonStyle(.link)
+                }.font(.callout)
             }
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 16) {
+                    // The project as it will be, with its addresses following the name as it's typed.
+                    if several { ProjectMap(apps: apps, addresses: preview).frame(maxWidth: .infinity) }
                     VStack(spacing: 0) {
                         ForEach($apps) { $a in
                             row($a)
                             if a.id != apps.last?.id { RowDivider() }
                         }
                     }.modifier(ControlBox())
-                    VStack(alignment: .leading, spacing: 8) {
-                        if domains { Toggle(several ? "Give them https addresses on this Mac" : "Give it an https address on this Mac", isOn: $domain) }
-                        Toggle(several ? "Start them when they're ready" : "Start it when it's ready", isOn: $start)
-                        if !servers.isEmpty {
-                            HStack(spacing: 8) {
-                                Text("Database")
-                                MenuPicker(options: [""] + servers.map(\.id), selection: $database) { id in
-                                    guard let s = servers.first(where: { $0.id == id }) else { return "None" }
-                                    return "\(s.type) :\(String(s.port))"
-                                }.fixedSize()
-                                if !database.isEmpty { Text("creates \(DBTools.suggestedName(project: name.isEmpty ? "name" : name))" + (several ? " for \(holder.name)" : "")).foregroundStyle(.secondary) }
-                            }
-                        }
-                    }
+                    HStack(alignment: .top, spacing: 12) {
+                        if domains { option("lock", "HTTPS address", several ? "A .test address for each, on this Mac" : "A .test address, on this Mac", $domain) }
+                        option("play", "Start when ready", several ? "Run them as soon as they're made" : "Run it as soon as it's made", $start)
+                        if !servers.isEmpty { databaseOption.frame(width: 276) }
+                    }.fixedSize(horizontal: false, vertical: true)
                     if let install {
                         if install.needsHomebrew {
                             Notice(symbol: "shippingbox", tone: .info, title: "\(install.title) comes from Homebrew", text: "Homebrew isn't on this Mac yet. Install it once, and Devtop can set up the rest. This notices by itself when it's there.") {
@@ -324,6 +332,35 @@ struct NewProjectSheet: View {
             }
         }
     }
+    /// The plan under a stand-in name until there is one, so folders and addresses show from the start.
+    private var preview: ProjectPlan { var p = plan; if name.isEmpty { p.name = "project-name" }; return p }
+    private func option(_ symbol: String, _ title: String, _ text: String, _ on: Binding<Bool>) -> some View {
+        ChoiceTile(on: on.wrappedValue) { on.wrappedValue.toggle() } content: {
+            optionText(symbol, title, text) { Image(systemName: on.wrappedValue ? "checkmark.square.fill" : "square").foregroundStyle(on.wrappedValue ? Color.accentColor : .secondary) }
+        }
+    }
+    private func optionText<T: View>(_ symbol: String, _ title: String, _ text: String, @ViewBuilder trailing: () -> T) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 7) {
+                Image(systemName: symbol).foregroundStyle(Color.accentColor).frame(width: 16)
+                Text(title).fontWeight(.semibold).lineLimit(1)
+                Spacer(minLength: 4)
+                trailing()
+            }.frame(height: Metrics.smallControl)
+            Text(text).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }.padding(12).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+    private var databaseOption: some View {
+        let s = servers.first { $0.id == database }
+        let text = s.map { "Creates \(DBTools.suggestedName(project: preview.name))" + (several ? " for \(holder.name)" : "") + ($0.running ? "" : ", and starts \($0.type)") }
+        return optionText("cylinder.split.1x2", "Database", text ?? "Creates one and connects \(several ? holder.name : "your app") to it") {
+            MenuPicker(options: [""] + servers.map(\.id), selection: $database) { id in
+                servers.first { $0.id == id }.map { "\($0.type) :\(String($0.port))" } ?? "None"
+            }.controlSize(.small)
+        }
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(s != nil ? Color.accentColor : Color(nsColor: Theme.controlBorder), lineWidth: s != nil ? 2 : 1).allowsHitTesting(false))
+        .background(s != nil ? Color.accentColor.opacity(0.10) : .clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
     /// The app a database is for: the API, else the one there is.
     private var holder: ProjectPlan.App { plan.api ?? plan.front ?? apps[0] }
     private func row(_ a: Binding<ProjectPlan.App>) -> some View {
@@ -335,7 +372,7 @@ struct NewProjectSheet: View {
                 if several { TextField("web", text: a.name).inputField().frame(width: 110).help("Its folder in the project, and its name in Devtop") }
                 Text(app.template.name).foregroundStyle(several ? .secondary : .primary).lineLimit(1)
                 Spacer(minLength: 8)
-                Text(name.isEmpty ? "" : plan.domain(app) ?? "").font(.callout).foregroundStyle(Color.accentColor).lineLimit(1)
+                if !several, let d = preview.domain(app) { Text(d).font(.callout).foregroundStyle(name.isEmpty ? Color.secondary : Color.accentColor).lineLimit(1) }
                 Text("Port").foregroundStyle(.secondary)
                 TextField("4000", text: Binding(get: { app.port.map(String.init) ?? "" }, set: { a.wrappedValue.port = UInt16($0) })).inputField().frame(width: 70).monospacedDigit()
                     .help("Its own port, so it never meets another project's")
@@ -438,7 +475,13 @@ struct NewProjectSheet: View {
             if let s = server, !isDone("db") {
                 set("db", .working)
                 let db = DBTools.suggestedName(project: name), dir = plan.root(holder), laravel = holder.template.laravel
-                let err = await Task.detached { DBTools.create(s, db) }.value
+                let err = await Task.detached { () -> String? in
+                    if !s.running, !StackStore.answers(s.port) { // stopped: started first, then a moment to accept connections
+                        if let e = DBControl.start(s) { return "\(s.type) didn't start: \(e)" }
+                        for _ in 0..<40 where !StackStore.answers(s.port) { usleep(250_000) }
+                    }
+                    return DBTools.create(s, db)
+                }.value
                 if let err, !err.lowercased().contains("exists") { set("db", .failed); output.append(err) }
                 else {
                     try? DBTools.applyEnv(root: plan.root, lines: DBTools.envLines(s, database: db, style: laravel ? .laravel : .url), folder: dir)
@@ -467,7 +510,7 @@ struct NewProjectSheet: View {
             set("save", .done)
             if start {
                 set("start", .working)
-                stacks.start(stack, procs: model.live.snapshot?.procs ?? [])
+                LaunchStore.shared.start(stack, model: model)
                 set("start", .done)
             }
             done = plan.root
@@ -526,6 +569,8 @@ struct ProjectMap: View {
     let apps: [ProjectPlan.App]
     /// With its addresses under the names, once it is made.
     var addresses: ProjectPlan? = nil
+    /// What each app is for instead of what it's built with, before that has been chosen.
+    var roles = false
     var body: some View {
         let api = apps.count > 1 ? apps.first { $0.template.kind == .api } : nil
         let others = apps.filter { $0.id != api?.id }
@@ -539,15 +584,20 @@ struct ProjectMap: View {
     }
     private func node(_ a: ProjectPlan.App) -> some View {
         HStack(spacing: 8) {
-            StarterLogo(template: a.template, side: 24)
+            if roles { FeatureIcon(symbol: role(a).symbol, side: 24) } else { StarterLogo(template: a.template, side: 24) }
             VStack(alignment: .leading, spacing: 0) {
-                Text(apps.count > 1 ? a.name : addresses?.name ?? a.template.name).font(.callout.weight(.semibold))
+                Text(roles ? role(a).title : apps.count > 1 ? a.name : addresses?.name ?? a.template.name).font(.callout.weight(.semibold))
                 if let p = addresses { Text(p.domain(a) ?? "localhost:\(String(a.port ?? 0))").font(.caption).foregroundStyle(.secondary) }
             }
         }
         .padding(.horizontal, 10).frame(minWidth: 96, maxWidth: .infinity, minHeight: addresses == nil ? 40 : 46, maxHeight: addresses == nil ? 40 : 46, alignment: .leading)
         .background(Color(nsColor: Theme.card), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color(nsColor: Theme.controlBorder), lineWidth: 1))
+    }
+    private func role(_ a: ProjectPlan.App) -> (title: String, symbol: String) {
+        if apps.count == 1 { return ("Your app", "macwindow") }
+        if a.name == "admin" { return ("Admin", "person.badge.key") }
+        return switch a.template.kind { case .web: ("Website", "globe"); case .api: ("API", "server.rack"); case .mobile: ("Phone app", "iphone") }
     }
     /// From the middle of each row on the left to the middle on the right.
     private struct Lines: SwiftUI.Shape {

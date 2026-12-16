@@ -249,17 +249,14 @@ import SwiftUI
         model.section = .overview
         check(await until(10) { self.model.digests.digest.servers.contains { $0.port == 8192 } }, "overview: server card present")
         check(await until(30) { self.model.git.info.values.contains { $0.branch == "e2e-branch" } }, "overview: git branch found")
-        if model.registry != nil {
-            let used = Set((model.live.snapshot?.procs ?? []).flatMap { $0.listeners.map(\.port) })
-            if !used.contains(4018) {
-                let bad = spawn(py, ["-m", "http.server", "4018", "--bind", "127.0.0.1"], cwd: proj)
-                check(await until(14) { self.model.digests.digest.insights.contains { $0.kind == .conflict && $0.port == 4018 } }, "registry: conflict flagged")
-                check(model.digests.digest.insights.first?.kind == .conflict, "registry: conflict listed first")
-                bad.terminate(); bad.waitUntilExit()
-                check(await until(14) { !self.model.digests.digest.insights.contains { $0.port == 4018 } }, "registry: conflict clears when the server stops")
-            }
-        }
-        check(await until(14) { self.model.events.events.contains { $0.port == 8192 || $0.port == 4018 } }, "activity: starts and stops are recorded")
+        // e2e.sh writes a PORTS.md of its own that gives 8195 to a made-up project, so this doesn't depend on this Mac's list.
+        check(model.registry?.owner(8195) == "orchard", "registry: PORTS.md is read", model.registry?.owner(8195) ?? "no owner")
+        let bad = spawn(py, ["-m", "http.server", "8195", "--bind", "127.0.0.1"], cwd: proj)
+        check(await until(14) { self.model.digests.digest.insights.contains { $0.kind == .conflict && $0.port == 8195 } }, "registry: conflict flagged", "running: \(bad.isRunning)")
+        check(model.digests.digest.insights.first?.kind == .conflict, "registry: conflict listed first", "\(model.digests.digest.insights.map(\.title))")
+        bad.terminate(); bad.waitUntilExit()
+        check(await until(14) { !self.model.digests.digest.insights.contains { $0.port == 8195 } }, "registry: conflict clears when the server stops")
+        check(await until(14) { self.model.events.events.contains { $0.port == 8192 || $0.port == 8195 } }, "activity: starts and stops are recorded")
 
         // --- projects
         model.section = .projects
@@ -380,6 +377,33 @@ import SwiftUI
         Palette.items(model, "history").first?.run(); await wait(0.5)
         check(model.section == .history, "palette: runs an action")
         model.palette = true; await wait(0.6); _ = await shot("palette"); model.palette = false
+        // --- a project from ⌘K: typed, started with Return, ready only once it answers, then its actions with Tab
+        do {
+            let r = base + "/e2e-launch"; try? FileManager.default.createDirectory(atPath: r, withIntermediateDirectories: true)
+            let st = Stack(root: r, parts: [StackPart(name: "web", command: "sleep 2; exec \(py) -u -m http.server 8197 --bind 127.0.0.1", port: 8197)])
+            model.stacks.save(st); await wait(0.5)
+            let hit = Palette.items(model, "e2e-l").first
+            check(hit?.root == r && hit?.verb == "Start and open", "palette: a stopped project comes first, to start", "\(hit?.title ?? "") \(hit?.verb ?? "")")
+            LaunchStore.shared.start(st, model: model)
+            await wait(1); check(LaunchStore.shared.stage(r) == .starting, "launch: not ready before it answers", "\(String(describing: LaunchStore.shared.stage(r)))")
+            check(await until(20) { if case .ready? = LaunchStore.shared.stage(r) { true } else { false } }, "launch: ready once it answers", "\(String(describing: LaunchStore.shared.stage(r)))")
+            check(await until(10) { Palette.items(self.model, "e2e-l").first?.verb == "Open" }, "palette: a running project opens")
+            check(Palette.items(model, "", scope: r).contains { $0.title == "Restart" }, "palette: a project's actions", "\(Palette.items(model, "", scope: r).map(\.title))")
+            // A port that something else holds is a failure, not "ready".
+            let other = Stack(root: proj, parts: [StackPart(name: "web", command: "true", port: 8197)])
+            LaunchStore.shared.start(other, model: model)
+            check(await until(10) { if case .failed? = LaunchStore.shared.stage(proj) { true } else { false } }, "launch: a taken port is said, not taken for ready", "\(String(describing: LaunchStore.shared.stage(proj)))")
+            model.stacks.stop(st, model: model); await wait(1.5); model.stacks.remove(st)
+            LaunchStore.shared.launches.forEach(LaunchStore.shared.dismiss)
+            // The keys, as typed.
+            model.palette = true; await wait(0.8)
+            func key(_ chars: String, _ code: UInt16) { for t in [NSEvent.EventType.keyDown, .keyUp] {
+                if let w = NSApp.windows.first(where: { $0.identifier?.rawValue.hasPrefix("main") == true }), let e = NSEvent.keyEvent(with: t, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil, characters: chars, charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code) { NSApp.sendEvent(e) } } }
+            for (c, k) in [("h", 4), ("i", 34), ("s", 1), ("t", 17), ("o", 31)] { key(c, UInt16(k)); await wait(0.05) }
+            await wait(0.3); key("\r", 36); await wait(0.6)
+            check(model.section == .history && !model.palette, "palette: typing and Return go to the first match", "\(model.section)")
+            model.palette = false
+        }
 
         // --- history
         let now = Date()
@@ -412,7 +436,17 @@ import SwiftUI
             model.domains.refresh([], containers: model.docker.containers, force: true)
             check(await until { self.model.domains.on(8080).map(\.name) == ["shop.e2e.local"] }, "domains: Caddy label maps to the published port", "\(model.domains.all.map(\.id))")
             check(model.domains.on(8080).first?.container == "shop-web" && model.domains.on(8080).first?.url == "http://shop.e2e.local:8080", "domains: route names its container and URL (no proxy running, so with the port)")
-            if case .hosts = model.domains.plan("x.local", server: dockerPort, container: w, containers: model.docker.containers) {} else if !model.domains.caddyAPI { check(false, "domains: no proxy means a hosts-only plan") }
+            // Both ways, whatever this Mac is running: through Devtop's own proxy, and without it.
+            let ready = model.domains.devtopReady
+            func plan() -> DomainStore.Plan { model.domains.plan("x.local", server: dockerPort, container: w, containers: model.docker.containers) }
+            model.domains.devtopReady = { true }
+            if case .devtop = plan() { check(true, "domains: Devtop's proxy is used when it runs") } else { check(false, "domains: Devtop's proxy is used when it runs", "\(plan())") }
+            model.domains.devtopReady = { false }
+            switch plan() {
+            case .hosts where !model.domains.caddyAPI, .caddy where model.domains.caddyAPI: check(true, "domains: without it, Caddy if it runs, else a hosts-only plan")
+            default: check(false, "domains: without it, Caddy if it runs, else a hosts-only plan", "\(plan())")
+            }
+            model.domains.devtopReady = ready
             model.domainTarget = dockerPort; await wait(1)
             check(model.domainTarget?.port == 8080, "domains: sheet opens for a port")
             model.domainTarget = nil; await wait(0.5)
@@ -456,6 +490,7 @@ import SwiftUI
                     let file = "\(look)-\(w)-\(s.rawValue.replacingOccurrences(of: " ", with: ""))"
                     var n = await shot(file)
                     if n <= 12 { await wait(1.5); n = await shot(file) } // glass may still be appearing
+                    check(Frames.idle, "screen \(s.rawValue) \(look) \(w): everything on it is built")
                     check(n > 12, "screen \(s.rawValue) \(look) \(w)", "\(n) colours")
                     check((window?.frame.width ?? 0) >= CGFloat(min(w, 1400)), "  width kept", "\(window?.frame.width ?? 0)")
                 }
@@ -464,13 +499,17 @@ import SwiftUI
         srv2.terminate()
 
         // --- soak
-        let m0 = Self.footprint()
-        for i in 0..<90 { model.section = Section.allCases[i % Section.allCases.count]; model.query = i % 3 == 0 ? "node" : ""; await wait(0.25) }
-        model.query = ""; await wait(3); let m1 = Self.footprint()
-        for i in 0..<90 { model.section = Section.allCases[i % Section.allCases.count]; await wait(0.25) }
-        await wait(3); let m2 = Self.footprint()
-        print(String(format: "INFO  memory %.0f → %.0f → %.0f MB over 180 screen changes", m0, m1, m2))
-        check(m2 - m1 < 15, "soak: memory is steady on the second pass", "\(m2 - m1) MB")
+// Five passes over every screen, the early ones against the late ones: two readings alone differ by more than
+        // this from how the system happens to hand memory back.
+        var passes: [Double] = []
+        for _ in 0..<5 {
+            for i in 0..<90 { model.section = Section.allCases[i % Section.allCases.count]; model.query = i % 3 == 0 ? "node" : ""; await wait(0.25) }
+            model.query = ""; await wait(3); passes.append(Self.footprint())
+            print(String(format: "INFO  soak pass %d: %.0f MB", passes.count, passes.last!)); fflush(stdout)
+        }
+        print("INFO  memory " + passes.map { String(format: "%.0f", $0) }.joined(separator: " → ") + " MB over \(passes.count * 90) screen changes")
+        let grew = min(passes[3], passes[4]) - min(passes[0], passes[1])
+        check(grew < 15, "soak: memory stays level over 450 screen changes", String(format: "%.1f MB", grew))
 
         for c in children where c.isRunning { kill(c.processIdentifier, SIGKILL) }
         for pid in orphans { kill(pid, SIGKILL) }

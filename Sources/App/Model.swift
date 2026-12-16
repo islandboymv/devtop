@@ -170,7 +170,9 @@ struct Digest {
 /// Changes every tick. Kept apart from `Model` so only the views that show live numbers redraw.
 @MainActor final class Live: ObservableObject {
     var snapshot: Snapshot?
-    @Published var stats = SystemStats()
+    /// While no window shows, readings are kept but nothing is redrawn for them.
+    var quiet = false
+    var stats = SystemStats() { willSet { if !quiet { objectWillChange.send() } } }
     var cpu: [Float] = [], memory: [Float] = [], down: [Float] = [], up: [Float] = []
     /// Disk reads and writes across all processes, bytes per second: history and the latest value.
     var diskRead: [Float] = [], diskWrite: [Float] = []
@@ -205,9 +207,13 @@ struct Digest {
         let sameScreen = section != oldValue && section.isTable && oldValue.isTable
         if section != oldValue { if section.isTable { peek = nil } else { closePeek() } } // the panel belongs to the screen it was opened on
         if let q = linkQuery, !sameScreen { linkQuery = nil; if query == q { query = "" } }
-        if [.overview, .agents].contains(section) { tick(full: true) }
+        // What this screen shows may not have been worked out while another was open (a search on History needs no list
+        // of servers): do it now rather than at the next refresh, so nothing opens saying 0 processes.
+        if Self.readsDigest.contains(section), -digestRead.timeIntervalSinceNow > 4 { tick(full: true) }
         if section == .ports, Module.docker.isOn { docker.refresh(every: 0, force: true) }
     } }
+    private static let readsDigest: Set<Section> = [.overview, .projects, .ports, .agents, .services, .processes, .tree]
+    private var digestRead = Date.distantPast, fullWanted = false
     @Published var query = ""
     /// The details panel open beside the current screen (see `inspect`).
     @Published var peek: Peek?
@@ -241,6 +247,9 @@ struct Digest {
     @Published var pageRequest: String?
     /// "Add to a Group…" from a project card asks for the group sheet.
     @Published var groupRequest: StackGroup?
+    /// Opens New Project on Projects, from anywhere.
+    @Published var newProjectRequest = false
+    func newProject() { closePeek(); show(.projects); newProjectRequest = true }
     /// A stack to open in the stack editor on Projects (from another screen, such as a domain with nothing to start).
     @Published var stackRequest: Stack?
     /// The What's New sheet: after an update, or from Help › What's New in Devtop.
@@ -255,7 +264,7 @@ struct Digest {
     func openProject(_ root: String, tab: ProjectTab? = nil) {
         if let tab { ProjectTab.last[root] = tab; tabRequest = tab }
         closePeek() // also when already on Projects
-        show(.projects); pageRequest = root
+        pageRequest = root; show(.projects) // asked for first, so Projects opens on the page without building its list
     }
     /// A tab for the project page to switch to, also when it is already open.
     @Published var tabRequest: ProjectTab?
@@ -332,7 +341,7 @@ struct Digest {
     private(set) var registry: PortRegistry?
     private var registryDate: Date?
     var debugState: String { "visible=\(visible) menuOpen=\(menuOpen)" }
-    private var active: Bool { visible || menuOpen }
+    var active: Bool { visible || menuOpen }
 
     init() {
         domains.devtop = { [unowned self] in Module.domains.isOn ? localDomains.asLocalDomains : [] }
@@ -380,12 +389,20 @@ struct Digest {
         let v = v || alwaysVisible
         guard v != visible else { return }
         visible = v
+        wake()
         schedule()
         if v { tick(full: true) }
     }
 
+    private func wake() {
+        guard live.quiet == active else { return }
+        live.quiet = !active
+        if active { live.objectWillChange.send() } // what was read meanwhile
+    }
+
     func setMenuOpen(_ v: Bool) {
         menuOpen = v
+        wake()
         schedule()
         if v { tick(full: true) }
     }
@@ -442,7 +459,8 @@ struct Digest {
     }
 
     func tick(full: Bool = false) {
-        guard !paused, !busy else { return }
+        guard !paused else { return }
+        guard !busy else { fullWanted = fullWanted || full; return } // a reading is under way: the full one follows it
         // Hidden: cheap totals for the menu bar, and a full sample only every 30 seconds to keep insights going.
         if !active, !full, -lastFull.timeIntervalSinceNow < 30 {
             guard menuBar.enabled else { return }
@@ -458,7 +476,7 @@ struct Digest {
         // The digest feeds Overview, Projects, Servers, Agents and the menu panel, and refreshes every other tick.
         tickCount += 1
         stacks.reloadIfChanged() // one stat of stacks.json; reads it only when someone else saved
-        let wantDigest = full || menuOpen || peek != nil && tickCount % 2 == 0 || ([.overview, .projects, .ports, .agents, .services, .processes, .tree].contains(section) && (tickCount % 2 == 0 || tickCount < 4))
+        let wantDigest = full || menuOpen || peek != nil && tickCount % 2 == 0 || (Self.readsDigest.contains(section) && (tickCount % 2 == 0 || tickCount < 4))
         queue.async { [sampler, watchers, history] in
             let snap = sampler.sample()
             let detail = key.flatMap { sampler.detail($0) }
@@ -470,7 +488,7 @@ struct Digest {
 
     private func apply(_ s: Snapshot, _ key: ProcKey?, _ d: Detail?, _ digest: Digest?) {
         busy = false
-        if let digest, digest.signature != digests.digest.signature { digests.digest = digest }
+        if let digest { digestRead = Date(); if digest.signature != digests.digest.signature { digests.digest = digest } }
         loadRegistry()
         live.snapshot = s
         record(s.system)
@@ -479,6 +497,7 @@ struct Digest {
         followPeek()
         WidgetFeed.update(s, digest: digests.digest, git: git.info)
         sideTasks(s, digest)
+        if fullWanted { fullWanted = false; if digest == nil { tick(full: true) } }
     }
 
     private func record(_ s: SystemStats) {
@@ -753,9 +772,20 @@ enum Format {
         }
         return symbolTile(["zsh", "bash", "fish", "sh", "login", "tmux"].contains(n) ? "terminal" : "gearshape", side: side)
     }
+    /// A colour as it looks in light and in dark, for a cache's key. Not the object: a colour made again is another
+    /// object, and a cache keyed by it would grow by one more picture each time.
+    static func inks(_ c: NSColor) -> String {
+        [NSAppearance.Name.aqua, .darkAqua].map { look in
+            var s = ""
+            NSAppearance(named: look)?.performAsCurrentDrawingAppearance {
+                if let x = c.usingColorSpace(.sRGB) { s = String(format: "%.3f,%.3f,%.3f,%.3f", x.redComponent, x.greenComponent, x.blueComponent, x.alphaComponent) }
+            }
+            return s
+        }.joined(separator: "/")
+    }
     /// A system symbol in the same tile as the logos, for processes with no logo or badge of their own.
     static func symbolTile(_ name: String, side: CGFloat, color: NSColor? = nil) -> NSImage {
-        let key = "symtile\(name)@\(Int(side))\(color.map { "\($0.hashValue)" } ?? "")"
+        let key = "symtile\(name)@\(Int(side))\(color.map(inks) ?? "")"
         if let i = cache[key] { return i }
         let k = side / 18
         let i = NSImage(size: NSSize(width: side, height: side), flipped: false) { r in

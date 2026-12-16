@@ -72,7 +72,7 @@ public enum LaravelJobs {
         p.arguments = Shell.userArgs("cd \(Shell.quote(root)) && " + Runtimes.shellPrefix(for: root) + "php artisan " + args + " --no-ansi --no-interaction 2>&1")
         p.standardOutput = out; p.standardInput = FileHandle.nullDevice
         guard (try? p.run()) != nil else { return "" }
-        let t = DispatchWorkItem { if p.isRunning { p.terminate() } }
+        let t = DispatchWorkItem { [weak p] in if let p, p.isRunning { p.terminate() } }
         DispatchQueue.global().asyncAfter(deadline: .now() + 30, execute: t)
         let d = out.fileHandleForReading.readDataToEndOfFile(); p.waitUntilExit(); t.cancel()
         return String(decoding: d, as: UTF8.self)

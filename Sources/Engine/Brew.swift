@@ -65,7 +65,7 @@ public enum Brew {
                          "HOMEBREW_NO_AUTO_UPDATE": "1", "HOMEBREW_NO_ANALYTICS": "1", "HOMEBREW_NO_ENV_HINTS": "1", "HOMEBREW_NO_COLOR": "1"].merging(extra) { $1 }
         p.standardOutput = out; p.standardError = err; p.standardInput = FileHandle.nullDevice
         guard (try? p.run()) != nil else { return nil }
-        let kill = DispatchWorkItem { if p.isRunning { p.terminate() } }
+        let kill = DispatchWorkItem { [weak p] in if let p, p.isRunning { p.terminate() } }
         DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: kill)
         // Read stderr alongside stdout so neither pipe fills up and blocks brew.
         final class Box: @unchecked Sendable { var data = Data() }

@@ -37,7 +37,7 @@ struct HealthCard: View {
                         .disabled(settingUp || working != nil)
                         .help("Runs every fix here in order: .env, packages, app key, database, addresses, versions")
                 } else if loaded && checks.allSatisfy(\.check.ok), let st = stacks.stacks.first(where: { $0.root == root }), !isRunning(st) {
-                    Button("Start Project") { stacks.start(st, procs: model.live.snapshot?.procs ?? []) }.primaryAction().controlSize(.small)
+                    Button("Start Project") { LaunchStore.shared.start(st, model: model) }.primaryAction().controlSize(.small)
                 }
                 Button { Task { await load() } } label: { Image(systemName: "arrow.clockwise") }.buttonStyle(.borderless).help("Check again")
                 MoreMenu(help: "Secrets") {

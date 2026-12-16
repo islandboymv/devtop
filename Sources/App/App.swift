@@ -118,6 +118,9 @@ struct AMPApp: App {
         NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: nil, queue: .main) { [model] _ in
             MainActor.assumeIsolated { model.setVisible(NSApp.windows.contains { $0.identifier?.rawValue.hasPrefix("main") == true && $0.occlusionState.contains(.visible) }) }
         }
+        #if DEBUG || BENCH
+        Bench.runIfAsked(model)
+        #endif
         #if DEBUG
         if ProcessInfo.processInfo.environment["DEVTOP_DEBUG"] != nil {
             Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [model] _ in MainActor.assumeIsolated {

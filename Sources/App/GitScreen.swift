@@ -13,6 +13,8 @@ struct GitScreen: View {
     @State private var allQuiet = false
     @State private var picked = Pick.all
     @State private var unfolded: Set<String> = []
+    /// The repository whose commit box is open.
+    @State private var committing: String?
     enum Pick: String { case all, changed, push, pull }
     /// A project's repositories that match; `of` is how many it has.
     struct Family: Identifiable { let project: String, entries: [Entry], of: Int; var id: String { project }; var name: String { (project as NSString).lastPathComponent } }
@@ -64,6 +66,7 @@ struct GitScreen: View {
                 }
             }
         }
+        .task { if Demo.on, let r = UserDefaults.standard.string(forKey: "demoCommit") { try? await Task.sleep(for: .seconds(1.5)); committing = r } }
         .task {
             while !Task.isCancelled {
                 let saved = stacks.stacks.map(\.root), running = model.digests.digest.projects.map(\.root), folder = folder
@@ -111,10 +114,11 @@ struct GitScreen: View {
         }.buttonStyle(.plain).padding(.horizontal, -8).padding(.vertical, -6).help(p == .all ? "Show every repository" : picked == p ? "Click to show every repository" : "Show only these")
     }
     private func actions(_ all: [Entry]) -> some View {
-        let pull = all.filter { GitWorkStore.pullable($0.state) }.count
+        let pull = all.filter { GitWorkStore.pullable($0.state) }.count, push = all.filter { GitWorkStore.pushable($0.state) }.count
         return HStack(spacing: 8) {
             if let w = store.sweep { ProgressView().controlSize(.small); Text("\(w.done) of \(w.of)").font(.caption).monospacedDigit().foregroundStyle(.secondary) }
             if pull > 0 { Button("Pull \(pull)") { store.pullAll(all.map { ($0.project, $0.state) }) }.secondaryAction().help("Brings in the remote's commits for the repositories with nothing changed here. The others are left for you.") }
+            if push > 0 { Button("Push \(push)") { store.pushAll(all.map { ($0.project, $0.state) }, of: nil) }.secondaryAction().help("Pushes the commits of every repository that only has some to add. Nothing is force-pushed.") }
             if let w = ci.sweep { ProgressView().controlSize(.small); Text("\(w.done) of \(w.of)").font(.caption).monospacedDigit().foregroundStyle(.secondary) }
             Button("Check CI/CD") { ci.check(all.map(\.state)) }.secondaryAction().disabled(ci.sweep != nil).help("Asks GitHub how the latest runs went for the branch each repository is on")
             Button("Fetch All") { store.fetchAll(all.map { ($0.project, $0.state) }) }.secondaryAction().help("Asks every remote what's new. Your files aren't changed.")
@@ -172,8 +176,56 @@ struct GitScreen: View {
             SyncMark(id: s.id)
             Text(s.place).font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).frame(maxWidth: 170, alignment: .trailing)
             RepoTags(s: s)
+            quick(e)
             Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
         }
     }
+    /// The next step for a repository, without opening it: commit what changed, else pull, else push.
+    @ViewBuilder private func quick(_ e: Entry) -> some View {
+        let s = e.state, files = store.ticked(s), free = store.busy[s.id] == nil && store.sweep == nil
+        Group {
+            if s.operation != nil || s.branch == nil { EmptyView() }
+            else if !files.isEmpty {
+                Button("Commit…") { committing = e.id }.secondaryAction().help("Write a message and commit from here")
+                    .popover(isPresented: Binding(get: { committing == e.id }, set: { if !$0, committing == e.id { committing = nil } }), arrowEdge: .bottom) { QuickCommit(id: s.id, project: e.project, name: GitWorkStore.name(e.project, s)) { committing = nil } }
+            }
+            else if GitWorkStore.pullable(s) { Button("Pull \(s.behind)") { store.pull(s, e.project) }.secondaryAction().help("Brings in the remote's commits") }
+            else if s.unpublishedBranch, s.toPush > 0, s.remotes.count == 1 { Button("Publish") { store.push(s, e.project) }.secondaryAction().help("Puts \(s.branch ?? "this branch") on \(s.remotes[0]) as a new branch") }
+            else if GitWorkStore.pushable(s) { Button("Push \(s.ahead)") { store.push(s, e.project) }.primaryAction().help("Pushes to \(s.upstream ?? "the remote")") }
+        }.controlSize(.small).disabled(!free).fixedSize()
+    }
     private func open(_ e: Entry) { model.repoRequest = e.id; model.openProject(e.project, tab: .git) }
+}
+
+/// Committing from the list: the files that go in, a message, and Commit or Commit and Push. It closes once that worked.
+struct QuickCommit: View {
+    let id: String, project: String, name: String, done: () -> Void
+    @ObservedObject private var store = GitWorkStore.shared
+    @State private var head: String?
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let s = store.state(id) {
+                // Staged piece by piece: exactly that is committed, as on the project's page.
+                let staged = s.files.contains(where: \.partly), files = staged ? s.files.filter(\.staged) : store.ticked(s)
+                HStack(spacing: 8) { Text(name).fontWeight(.semibold); Text(s.place).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle) }
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(files.prefix(6), id: \.path) { f in
+                        HStack(spacing: 8) {
+                            Text(f.path).font(.caption.monospaced()).lineLimit(1).truncationMode(.head)
+                            Spacer(minLength: 8)
+                            Text("+\(f.added ?? 0)").foregroundStyle(Color(nsColor: Tone.good.color)); Text("−\(f.removed ?? 0)").foregroundStyle(Color(nsColor: Tone.critical.color))
+                        }.font(.caption.monospacedDigit())
+                    }
+                    if files.count > 6 { Text("and \(files.count - 6) more").font(.caption).foregroundStyle(.secondary) }
+                    let left = s.files.count - files.count
+                    if left > 0 { Text(staged ? "Only what you staged goes in." : "\(left) left out. Open the project to choose.").font(.caption).foregroundStyle(.secondary) }
+                }
+                CommitBox(s: s, project: project, files: files, staged: staged, app: nil)
+                if let n = store.notes[id], n.tone != .good { Text(n.title).font(.caption).foregroundStyle(Color(nsColor: n.tone.color)) }
+            }
+        }
+        .padding(14).frame(width: 440).background(Color(nsColor: Theme.card))
+        .onAppear { head = store.state(id)?.head }
+        .onChange(of: store.state(id)?.head) { _, now in if now != head { done() } }
+    }
 }

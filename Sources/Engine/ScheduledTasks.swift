@@ -131,7 +131,7 @@ public enum TaskFile {
             h.write(Data("Couldn't start: \(error.localizedDescription)\n".utf8)); try? h.close()
             r.ended = Date(); r.tail = StackRunner.tail(log, lines: 20); return r
         }
-        let stop = DispatchWorkItem { if p.isRunning { p.terminate() } }
+        let stop = DispatchWorkItem { [weak p] in if let p, p.isRunning { p.terminate() } }
         DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: stop)
         p.waitUntilExit(); stop.cancel(); try? h.close()
         r.ended = Date(); r.status = p.terminationStatus; r.tail = StackRunner.tail(log, lines: 20)

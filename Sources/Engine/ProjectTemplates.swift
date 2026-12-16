@@ -139,7 +139,7 @@ public enum ToolCheck {
         p.executableURL = URL(fileURLWithPath: "/bin/zsh"); p.arguments = Shell.userArgs(probes)
         p.standardOutput = out; p.standardError = FileHandle.nullDevice; p.standardInput = FileHandle.nullDevice
         guard (try? p.run()) != nil else { return [] }
-        let stop = DispatchWorkItem { if p.isRunning { p.terminate() } }
+        let stop = DispatchWorkItem { [weak p] in if let p, p.isRunning { p.terminate() } }
         DispatchQueue.global().asyncAfter(deadline: .now() + 10, execute: stop)
         let d = out.fileHandleForReading.readDataToEndOfFile(); p.waitUntilExit(); stop.cancel()
         return Set(String(decoding: d, as: UTF8.self).split(separator: "\n").map(String.init)).intersection(tools)

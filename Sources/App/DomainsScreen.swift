@@ -128,7 +128,7 @@ struct DomainsScreen: View {
         } else {
             SectionCard("Domains", detail: "\(store.routes.count)") {
                 VStack(spacing: 0) {
-                    ForEach(store.routes) { r in
+                    InSteps(items: store.routes) { r in
                         DomainCard(route: r, store: store, procs: procs, edit: { editing = $0 }, delete: { deleting = $0 }, starter: starter(r),
                                    built: r.localPort.flatMap { Frameworks.of(port: $0, part: r.part, project: r.project, stacks: model.stacks.stacks) }, adder: adder(r), idle: idle(r))
                         if r.id != store.routes.last?.id { RowDivider() }
@@ -136,6 +136,9 @@ struct DomainsScreen: View {
                 }
             }
         }
+        Later { rest }
+    }
+    @ViewBuilder private var rest: some View {
         suggestions
         let others = found.all.filter { $0.via != .devtop }
         if !others.isEmpty {

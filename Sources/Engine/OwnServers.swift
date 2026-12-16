@@ -370,7 +370,7 @@ public enum OwnServers {
         var e = ProcessInfo.processInfo.environment; e.merge(env) { $1 }; p.environment = e
         p.standardOutput = pipe; p.standardError = pipe; p.standardInput = FileHandle.nullDevice
         guard (try? p.run()) != nil else { return (126, "\(exe) couldn't be run.") }
-        let kill = DispatchWorkItem { if p.isRunning { p.terminate() } }
+        let kill = DispatchWorkItem { [weak p] in if let p, p.isRunning { p.terminate() } }
         DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: kill)
         let d = pipe.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit(); kill.cancel()

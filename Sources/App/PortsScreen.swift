@@ -69,6 +69,7 @@ struct PortsScreen: View {
                 if !page.dev.isEmpty {
                     ServerTable(model: model, servers: page.dev, tunnels: d.tunnels, docker: docker, domains: domains, title: "Your servers", limit: .max, showLink: false)
                 }
+                Later {
                 // Databases and other background services have their own page (Services); here only their ports, once.
                 if !page.services.isEmpty {
                     SectionCard("Databases and services", detail: "\(PortsPage.byProcess(page.services).count)", link: Section.databases.shown ? "Services" : nil, go: { model.show(.databases) }) {
@@ -102,6 +103,7 @@ struct PortsScreen: View {
                             }
                         }
                     }
+                }
                 }
                 }
             }

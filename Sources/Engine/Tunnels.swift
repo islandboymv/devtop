@@ -39,6 +39,8 @@ public enum Tunnels {
         if name == "ngrok" { return ownedByDevtop(p) ? nil : .ngrok }
         if name == "cloudflared" { return args(p).contains("tunnel") && !ownedByDevtop(p) ? .cloudflared : nil }
         if name == "expose" { return .expose }
+        // Nearly every process is ruled out here, before its command line is taken apart.
+        guard name == "php" || RuntimeLabel.isRuntime(p.name) else { return nil }
         let a = args(p)
         // Expose is a PHP archive (also behind `herd share`); localtunnel's `lt` is a Node script.
         if name == "php", let script = a.dropFirst().first(where: { !$0.hasPrefix("-") }), (script as NSString).lastPathComponent == "expose" { return .expose }

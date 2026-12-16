@@ -322,10 +322,14 @@ final class Watchers: @unchecked Sendable {
 
     /// Projects in the dev folder that have something to run, and no saved stack yet.
     /// `running` adds projects found from what is running, wherever they live (a monorepo app two folders down).
+    private var suggestRead = Date.distantPast, suggestFor: Set<String> = []
     func suggest(scope: String?, registry: PortRegistry?, taken: Set<UInt16> = [], running: [String: [UInt16]] = [:]) {
         if Demo.on { suggestions = Demo.suggestions; return } // never scan real folders in demo mode
         guard let scope else { return }
         let saved = Set(stacks.map(\.root))
+        // Reading every folder takes a while, and new projects are rare: not again for each visit to Projects.
+        guard -suggestRead.timeIntervalSinceNow > 60 || suggestFor != saved else { return }
+        suggestRead = Date(); suggestFor = saved
         Task.detached {
             let names = ((try? FileManager.default.contentsOfDirectory(atPath: scope)) ?? []).filter { !$0.hasPrefix(".") }.sorted { $0.lowercased() < $1.lowercased() }
             // Each suggestion gets ports of its own, different from every other suggestion's.
@@ -337,7 +341,7 @@ final class Watchers: @unchecked Sendable {
                 used.formUnion(p.compactMap(\.port))
                 return p.isEmpty ? nil : Stack(root: root, parts: p)
             }
-            await MainActor.run { self.suggestions = found }
+            await MainActor.run { if found != self.suggestions { self.suggestions = found } }
         }
     }
 
@@ -462,6 +466,11 @@ final class Watchers: @unchecked Sendable {
         SystemLookup.connects(host: "127.0.0.1", port: port, timeout: 0.3) || SystemLookup.connects(host: "::1", port: port, timeout: 0.3)
     }
 
+    /// Who listens on a port, as a message says it: "next dev in shop-web".
+    private static func holder(of port: UInt16, _ procs: [Proc]) -> String {
+        procs.first { $0.listeners.contains { $0.port == port } }.map { "\($0.label)\($0.project.map { " in \($0)" } ?? "")" } ?? "another process"
+    }
+
     /// Parts waiting for what they start after: "root|part" → "Waiting for logto…".
     @Published var waiting: [String: String] = [:]
 
@@ -490,6 +499,11 @@ final class Watchers: @unchecked Sendable {
                 if let port = part.port, !Self.answers(port) { st = .stopped }
             default: break
             }
+            // Another program holds its port: said at once, not passed over.
+            if case .blocked = st, let port = part.port {
+                problems[k] = "Port \(port) is already used by \(Self.holder(of: port, procs))."; clashes[k] = port
+                continue
+            }
             if case .stopped = st {} else { continue }
             crashes[k] = nil; clashes[k] = nil; logErrors[k] = nil; restarting[k] = nil
             Notifier.askOnce() // crash alerts need permission, asked the first time something is started
@@ -498,7 +512,7 @@ final class Watchers: @unchecked Sendable {
                     // Asked of the port itself: the snapshot can be seconds old (longer while the window is closed),
                     // and still show a server that has just stopped.
                     guard Self.answers(port) else { return nil }
-                    return procs.first { $0.listeners.contains { $0.port == port } }.map { "\($0.label)\($0.project.map { " in \($0)" } ?? "")" } ?? "another process"
+                    return Self.holder(of: port, procs)
                 }
                 problems[k] = nil
             } catch StackRunner.Failure.portTaken(let p, let o) { problems[k] = "Port \(p) is already used by \(o)."; clashes[k] = p }
@@ -1220,6 +1234,8 @@ struct QuickPanel: View {
 /// names, and lets it carry on. The migration resumes even when the backup fails or takes too long.
 @MainActor final class MigrationGuard {
     private var seen = Set<Int32>()
+    /// Commands already looked at and found harmless: most processes never change theirs.
+    private var harmless: [Int32: String] = [:]
     private var branches: [String: String] = [:]
     private var lastBranchCheck = Date.distantPast
     static var branchOn: Bool { UserDefaults.standard.object(forKey: "snapshotOnBranchSwitch") as? Bool ?? true }
@@ -1260,8 +1276,11 @@ struct QuickPanel: View {
         guard !Demo.on, Self.on, Module.databases.isOn else { return }
         let live = Set(procs.map(\.pid))
         seen.formIntersection(live)
+        if harmless.count > live.count { harmless = harmless.filter { live.contains($0.key) } }
         for p in procs where !seen.contains(p.pid) {
-            guard let kind = Migrations.kind(p.command), let root = p.projectRoot else { continue }
+            // Only a project's processes matter, and each command is read once.
+            guard let root = p.projectRoot, harmless[p.pid] != p.command else { continue }
+            guard let kind = Migrations.kind(p.command) else { harmless[p.pid] = p.command; continue }
             seen.insert(p.pid)
             // Its parent may be the same migration (`php artisan migrate` under composer or npm); pause the process itself.
             let pid = p.pid, name = (root as NSString).lastPathComponent

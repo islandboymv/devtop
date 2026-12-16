@@ -624,7 +624,7 @@ private struct PlusMinus: View {
     }
 }
 
-private struct CommitBox: View {
+struct CommitBox: View {
     let s: GitState, project: String, files: [GitFile], staged: Bool, app: String?
     @ObservedObject private var store = GitWorkStore.shared
     var body: some View {

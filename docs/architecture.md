@@ -19,7 +19,8 @@ Devtop is a Swift package with these targets:
 2. On a background queue, `Sampler.sample()` (`Engine/Sampler.swift`) lists processes with `sysctl`, reads CPU, memory and disk with `proc_pid_rusage`, and finds listening ports with `proc_pidfdinfo`. Expensive details (command line, working folder, ports) are cached per process and refreshed on a staggered schedule.
 3. `Watchers` (`App/DevStores.swift`) feeds the same snapshot to the trackers of the modules that are on: agent sessions, alerts, build timing.
 4. `Digest` builds what Overview and the menu bar show. It is republished only when its visible text changes, so unchanged data causes no redraw.
-5. Back on the main thread, stores publish changes and only the views showing them redraw.
+5. Back on the main thread, stores publish changes and only the views showing them redraw. With no window showing, readings are kept but nothing is redrawn.
+6. Movement between refreshes (bars, the map's dots) is Core Animation's, never SwiftUI's: an animated SwiftUI value lays out and draws the whole screen for every frame. Pages build in steps (`Sections`, `Later` and `InSteps` in `DesignSystem.swift`), so a long one shows its top at once.
 
 A process is identified by `ProcKey`, its PID **plus start time**, so a recycled PID is never mistaken for the original. Stopping always re-checks this (`Engine/Stop.swift`).
 
@@ -73,7 +74,10 @@ A process is identified by `ProcKey`, its PID **plus start time**, so a recycled
 | `DevScreens.swift` | Projects (with stacks), the log viewer, Diagnose. |
 | `PortsScreen.swift`, `DomainScreens.swift` | Servers: ports, containers, Herd sites, the port registry, local domains. |
 | `ServiceScreens.swift` | Services (databases and Homebrew services) and Network. |
-| `Screens.swift` | Agents, History, Storage, the ⌘K palette. |
+| `Screens.swift` | Agents, History, Storage. |
+| `Palette.swift` | The ⌘K palette: what it offers, how matches are ranked, its keys. |
+| `Bench.swift` | Benchmark builds only: times every page and what each costs while open (`scripts/bench.sh`). |
+| `Launch.swift` | Starting a project and knowing when it answers, the launch cards, Overview's projects. |
 | `*Analysis.swift` | The summary strip and "Worth knowing" notes for each screen. Pure functions, unit-tested. |
 | `Frameworks.swift`, `Logos.swift` | Naming a server by its framework or service, with its logo. |
 | `GlassWindows.swift` | The About and Software Update windows. |

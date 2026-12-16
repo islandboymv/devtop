@@ -31,7 +31,7 @@ struct JobsCard: View {
                         runner("Scheduler", words: LaravelJobs.schedulerWords, name: "scheduler", command: "php artisan schedule:work")
                         Spacer()
                         if working { ProgressView().controlSize(.small) }
-                        Button("Refresh") { Task { await load() } }.controlSize(.small).secondaryAction()
+                        IconButton("arrow.clockwise", "Read the jobs again") { Task { await load() } }.controlSize(.small)
                     }
                     Divider()
                     HStack(alignment: .firstTextBaseline) {
@@ -54,7 +54,7 @@ struct JobsCard: View {
                     if failed.count > 6 { Text("and \(failed.count - 6) more").font(.caption).foregroundStyle(.secondary) }
                     if !tasks.isEmpty {
                         Divider()
-                        Text("Scheduled").font(.callout.weight(.semibold))
+                        Text("In Laravel's schedule").font(.callout.weight(.semibold))
                         ForEach(tasks.prefix(12)) { t in
                             HStack(spacing: 8) {
                                 Text(t.cron).font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary).frame(width: 90, alignment: .leading)

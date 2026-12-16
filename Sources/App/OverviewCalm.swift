@@ -317,50 +317,6 @@ struct AgentsList: View {
     }
 }
 
-/// Saved projects at a glance, to start or stop one without leaving Overview. Running first, then by name.
-struct OverviewProjects: View {
-    let model: Model
-    @ObservedObject var stacks: StackStore
-    @ObservedObject var live: Live
-    var body: some View {
-        let procs = live.snapshot?.procs ?? []
-        let list = stacks.stacks.map { s in (s, s.parts.filter { if case .stopped = stacks.state($0, s.root, procs: procs) { false } else { true } }.count) }
-            .sorted { ($0.1 > 0 ? 0 : 1, $0.0.name.lowercased()) < ($1.1 > 0 ? 0 : 1, $1.0.name.lowercased()) }
-        if !list.isEmpty {
-            let running = list.filter { $0.1 > 0 }.count
-            SectionCard("Projects", detail: running > 0 ? "\(running) running" : "\(list.count)", link: "All projects", go: { model.show(.projects) }) {
-                VStack(spacing: 0) {
-                    let shown = Array(list.prefix(6))
-                    ForEach(shown, id: \.0.root) { stack, up in row(stack, up, procs, last: stack.root == shown.last?.0.root && list.count <= 6) }
-                    if list.count > 6 { ShowAllButton(count: list.count) { model.show(.projects) } }
-                }
-            }
-        }
-    }
-    private func row(_ stack: Stack, _ up: Int, _ procs: [Proc], last: Bool) -> some View {
-        let f = Frameworks.of(stack).first
-        let crashed = stack.parts.contains { stacks.crashes[stack.root + "|" + $0.name] != nil }
-        return HoverRow(last: last, action: { model.openProject(stack.root) }) {
-            Group {
-                if let logo = f?.logo.flatMap({ Icons.logoTile($0, side: 20) }) { Image(nsImage: logo).resizable().interpolation(.high) }
-                else { Image(systemName: "folder").foregroundStyle(.secondary) }
-            }.frame(width: 20, height: 20)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(stack.name).lineLimit(1)
-                Text(f?.name ?? "\(stack.parts.count) \(stack.parts.count == 1 ? "part" : "parts")").font(.caption).foregroundStyle(.secondary).lineLimit(1)
-            }.frame(maxWidth: .infinity, alignment: .leading)
-            if crashed { StatusTag("Crashed", .critical) }
-            else if up > 0 { StatusTag(up < stack.parts.count ? "\(up)/\(stack.parts.count)" : "Running", .good) }
-            if up > 0 {
-                SquareIconButton("stop.fill", "Stop \(stack.name)", tone: .critical) { stacks.stop(stack, model: model) }
-            } else {
-                SquareIconButton("play.fill", "Start \(stack.name)") { stacks.start(stack, procs: procs) }
-            }
-        }
-        .help(stack.root)
-    }
-}
-
 /// The last few builds, installs and test runs, each against its usual time, so a slow one shows without opening History.
 struct OverviewBuilds: View {
     let model: Model

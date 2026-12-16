@@ -51,7 +51,7 @@ Most screens open with a summary strip and notes worth knowing. **Overview** bri
 
 **Widgets** put your servers, projects, coding agents, CPU and memory, and anything worth a look on the desktop, in every size; click one to jump to it in Devtop.
 
-**Diagnose** (⇧⌘D) explains in plain language why your Mac feels slow. The **command palette** (⌘K, or **⌃⌥Space** from anywhere) finds anything: type `3000` to see what's on port 3000.
+**Diagnose** (⇧⌘D) explains in plain language why your Mac feels slow. The **command palette** (⌘K, or **⌃⌥Space** from anywhere) starts, opens or finds anything: type a project's first letters and press Return to start it and open it when it's ready, or `3000` to see what's on port 3000.
 
 **Modules.** Overview, Projects, Servers, Processes and Diagnose are always on. Everything else is a module: stacks, local domains, coding agents, Git, the port registry, Docker, Laravel Herd, databases, Homebrew services, local model servers (Ollama), network, history, storage and alerts. A module that is off has no screen and does **no background work**. Pick yours on first launch or in **Settings › Modules**. See [docs/modules.md](docs/modules.md).
 

@@ -54,7 +54,9 @@ enum GitCLI {
             DispatchQueue.global().async { try? stdin.fileHandleForWriting.write(contentsOf: Data(input.utf8)); try? stdin.fileHandleForWriting.close() }
         }
         let late = Box()
-        let stop = DispatchWorkItem { if p.isRunning { late.set(Data([1])); p.terminate() } }
+        // Weakly: a cancelled timer is kept until its time comes, and with it would be the pipes, their open files and
+        // the environment of every command run in the last half minute.
+        let stop = DispatchWorkItem { [weak p] in if let p, p.isRunning { late.set(Data([1])); p.terminate() } }
         DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: stop)
         ended.wait(); stop.cancel()
         // A hook may leave something running that holds the pipe open: its output isn't waited for.

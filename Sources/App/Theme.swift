@@ -141,7 +141,6 @@ struct MemoryBar: View {
                     let share = CGFloat(Double(p.1) / total)
                     RoundedRectangle(cornerRadius: 2.5).fill(Color(nsColor: p.2))
                         .frame(width: room * share)
-                        .animation(Motion.value, value: share)
                         .help("\(p.0): \(Format.memory(p.1))")
                 }
             }
@@ -157,13 +156,14 @@ struct FillGrid<Content: View>: View {
     let count: Int, minimum: CGFloat
     var maximum: CGFloat = .infinity
     @ViewBuilder var content: Content
-    @State private var width: CGFloat = 0
+    @State private var measured: CGFloat = 0
     var body: some View {
+        let key = "grid \(Int(minimum))", width = measured > 0 ? measured : LastWidth.of[key] ?? 0
         let n = max(1, min(max(1, count), Int((width + Metrics.gap) / (minimum + Metrics.gap))))
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 0, maximum: maximum), spacing: Metrics.gap, alignment: .top), count: n), alignment: .leading, spacing: Metrics.gap) { content }
             .frame(maxWidth: maximum == .infinity ? .infinity : maximum * CGFloat(n) + Metrics.gap * CGFloat(n - 1), alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { measured = $0; LastWidth.of[key] = $0 }
     }
 }
 
@@ -192,7 +192,6 @@ struct GaugeBlock: View {
                 VStack(spacing: 0) {
                     Text(text).font(.system(size: size * 0.2, weight: .semibold, design: .rounded)).monospacedDigit()
                         .lineLimit(1).minimumScaleFactor(0.6)
-                        .contentTransition(.numericText()).animation(Motion.value, value: text)
                     Text(caption).font(.system(size: max(9, size * 0.115))).foregroundStyle(.secondary)
                         .lineLimit(1).minimumScaleFactor(0.75)
                 }

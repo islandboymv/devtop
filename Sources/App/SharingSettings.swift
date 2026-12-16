@@ -51,9 +51,10 @@ struct SharingSettings: View {
                 } label: {
                     VStack(alignment: .leading, spacing: 1) {
                         Text("Account")
-                        HStack(spacing: 3) {
-                            Text("ngrok needs an authtoken:").font(.caption).foregroundStyle(.secondary)
-                            Link("get yours", destination: URL(string: "https://dashboard.ngrok.com/get-started/your-authtoken")!).font(.caption)
+                        if shares.ngrokSignedIn && !changingToken {
+                            Text("Links open under this account.").font(.caption).foregroundStyle(.secondary)
+                        } else {
+                            Text("Needs an authtoken. [Get yours](https://dashboard.ngrok.com/get-started/your-authtoken)").font(.caption).foregroundStyle(.secondary)
                         }
                     }
                 }

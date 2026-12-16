@@ -225,6 +225,8 @@ struct SSHKeysCard: View {
 struct ProjectServerCard: View {
     let root: String, model: Model
     @ObservedObject var stacks: StackStore
+    /// Space under the card, only while there is one.
+    var gap: CGFloat = 0
     @ObservedObject private var store = SSHStore.shared
     @ObservedObject private var links = ServerLinks.shared
     @AppStorage("serverHintsHidden") private var hidden = ""
@@ -233,8 +235,8 @@ struct ProjectServerCard: View {
     @State private var adding: NewServer?
     var body: some View {
         VStack(spacing: 0) { // keeps the task going while there is nothing to show
-            if let l = links.links[root] { linked(l) }
-            else if let hint, !hidden.split(separator: "\n").contains(Substring(root)) { offer(hint) }
+            if let l = links.links[root] { linked(l).padding(.bottom, gap) }
+            else if let hint, !hidden.split(separator: "\n").contains(Substring(root)) { offer(hint).padding(.bottom, gap) }
         }
         .task(id: root) {
             if !store.loaded { store.load() }

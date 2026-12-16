@@ -155,7 +155,11 @@ enum Module: String, CaseIterable, Identifiable {
 struct ModuleList: View {
     @ObservedObject var store: ModuleStore
     var body: some View {
-        ForEach(Module.groups, id: \.0) { group in
+        groups(Module.groups.prefix(1))
+        Later { groups(Module.groups.dropFirst()) }
+    }
+    private func groups(_ list: ArraySlice<(String, [Module])>) -> some View {
+        ForEach(list, id: \.0) { group in
             SwiftUI.Section(group.0) {
                 ForEach(group.1) { m in
                     HStack(spacing: 10) {

@@ -479,12 +479,96 @@ enum ToolbarGap { case flexible, fixed }
 
 // MARK: Layout
 
+/// Runs small pieces of work one at a time, each in a frame of its own, so a page with a lot on it never holds up a click.
+@MainActor enum Frames {
+    private static var waiting: [() -> Void] = [], running = false
+    /// Placeholders on screen now. One left behind means a page stopped partway.
+    fileprivate static var placeholders = 0
+    /// Nothing left to build: the page is complete.
+    static var idle: Bool { waiting.isEmpty && !running && placeholders == 0 }
+    static func next(_ work: @escaping () -> Void) {
+        waiting.append(work)
+        guard !running else { return }
+        running = true; step()
+    }
+    /// Raises a count a step per frame until it covers `total`, and then for good: what is added later shows at once.
+    /// It carries on by itself, because a placeholder that moves down the page only reports appearing the first time.
+    static func grow(_ count: Binding<Int>, by step: Int, to total: Int) {
+        next {
+            let n = count.wrappedValue + step
+            count.wrappedValue = n < total ? n : .max
+            if n < total { grow(count, by: step, to: total) }
+        }
+    }
+    private static func step() {
+        // Once the main thread has finished the frame before and is about to rest. A timer alone can come due while
+        // that frame is still being drawn, and then both pieces end up in one long one.
+        let o = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, false, Int.max) { _, _ in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.004) {
+                guard !waiting.isEmpty else { running = false; return }
+                waiting.removeFirst()(); step()
+            }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), o, .commonModes)
+        CFRunLoopWakeUp(CFRunLoopGetMain()) // it may already be going to sleep, and nothing else might wake it for seconds
+    }
+}
+
+/// Holds the place of what a page builds next, and asks for it.
+private struct StillToCome: View {
+    let build: () -> Void
+    init(_ build: @escaping () -> Void) { self.build = build }
+    var body: some View { Color.clear.frame(height: 1).onAppear { Frames.placeholders += 1; build() }.onDisappear { Frames.placeholders -= 1 } }
+}
+
+/// The part of a page below what you look at first, built a frame or so after the rest: the page appears at once
+/// instead of waiting for everything on it.
+struct Later<Content: View>: View {
+    @ViewBuilder var content: Content
+    @State private var shown = false
+    var body: some View {
+        if shown { content } else { StillToCome { Frames.next { shown = true } } }
+    }
+}
+
+/// A page's sections: the first two in the first frame, then one more per frame, so every screen shows as soon as its
+/// top is ready. Before macOS 15 they all come at once.
+struct Sections<Content: View>: View {
+    @ViewBuilder var content: Content
+    @State private var count = 2
+    var body: some View {
+        if #available(macOS 15, *) {
+            Group(subviews: content) { all in
+                ForEach(all.prefix(count)) { $0 }
+                if count < all.count { StillToCome { Frames.grow($count, by: 1, to: all.count) } }
+            }
+        } else { content }
+    }
+}
+
+/// A list's rows, the first screenful at once and the rest a few per frame.
+struct InSteps<Item: Identifiable, Row: View>: View {
+    let items: [Item]
+    var first = 4, step = 3
+    @ViewBuilder let row: (Item) -> Row
+    @State private var count = 0
+    var body: some View {
+        let shown = max(first, count)
+        ForEach(items.prefix(shown)) { row($0) }
+        if shown < items.count { StillToCome { count = shown; Frames.grow($count, by: step, to: items.count) } }
+    }
+}
+
+/// The width a layout had when it last showed, by name: a page opens in its final shape instead of being laid out
+/// for an unknown width first and then again.
+@MainActor enum LastWidth { static var of: [String: CGFloat] = [:] }
+
 /// Every scrolling screen: same edge padding, same space between sections.
 struct Screen<Content: View>: View {
     @ViewBuilder var content: Content
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: Metrics.section) { content }
+            VStack(alignment: .leading, spacing: Metrics.section) { Sections { content } }
                 .padding(Metrics.page)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -589,13 +673,18 @@ typealias CardGrid = FillGrid
 /// grey is idle. Deep, saturated shades on white and bright ones on dark, so no state ever reads washed out.
 enum Tone {
     case good, neutral, info, warning, critical
+    /// One object each, made once: they are asked for hundreds of times a second, and caches can be keyed by them.
+    private static let goodColor = Theme.dyn(0x13823A, 0x34D17A),
+        infoColor = Theme.dyn(0x1D5FD6, 0x5B9BFF),
+        warningColor = Theme.dyn(0xC24A06, 0xFF9F40),
+        criticalColor = Theme.dyn(0xC9241B, 0xFF5F57)
     var color: NSColor {
         switch self {
-        case .good: Theme.dyn(0x13823A, 0x34D17A)
+        case .good: Self.goodColor
         case .neutral: .secondaryLabelColor
-        case .info: Theme.dyn(0x1D5FD6, 0x5B9BFF)
-        case .warning: Theme.dyn(0xC24A06, 0xFF9F40)
-        case .critical: Theme.dyn(0xC9241B, 0xFF5F57)
+        case .info: Self.infoColor
+        case .warning: Self.warningColor
+        case .critical: Self.criticalColor
         }
     }
     /// The fill behind a tag in this tone.
@@ -792,7 +881,6 @@ struct SummaryFigure: View {
             Label(title, systemImage: icon).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             Text(value).font(.system(size: 20, weight: .semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
                 .foregroundStyle(alarm ? Color(nsColor: color) : .primary)
-                .contentTransition(.numericText()).animation(Motion.value, value: value)
             Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -832,16 +920,55 @@ private struct FilterFigure: View {
 /// A thin bar for how much of the largest one this is, as wide as the room it's given.
 struct FillBar: View {
     let fraction: Double, color: NSColor
-    var body: some View {
-        GeometryReader { g in
-            ZStack(alignment: .leading) {
-                Capsule().fill(Color.primary.opacity(0.06))
-                Capsule().fill(Color(nsColor: color)).frame(width: max(3, g.size.width * min(1, max(0, fraction))))
-                    .animation(Motion.value, value: fraction)
-            }
+    var body: some View { FillBarLayer(fraction: fraction, color: color).frame(height: 4).accessibilityHidden(true) }
+}
+/// Drawn with layers, so the bar easing to its new length costs the app nothing: SwiftUI would lay out and draw the
+/// whole screen again for each frame of it.
+private struct FillBarLayer: NSViewRepresentable {
+    let fraction: Double, color: NSColor
+    func makeNSView(context: Context) -> FillBarView { FillBarView() }
+    func updateNSView(_ v: FillBarView, context: Context) { v.set(fraction, color) }
+}
+final class FillBarView: NSView {
+    private let track = CALayer(), fill = CALayer()
+    private var fraction = 0.0, color = NSColor.controlAccentColor
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        fill.anchorPoint = .zero
+        layer?.addSublayer(track); layer?.addSublayer(fill)
+        setAccessibilityElement(false)
+    }
+    required init?(coder: NSCoder) { nil }
+    override func hitTest(_ p: NSPoint) -> NSView? { nil } // a row's click goes to the row
+    func set(_ f: Double, _ c: NSColor) {
+        let f = f.isFinite ? min(1, max(0, f)) : 0
+        if c != color { color = c; paint() }
+        guard f != fraction else { return }
+        fraction = f
+        let from = fill.presentation()?.bounds.width ?? fill.bounds.width
+        place()
+        guard window != nil, !Motion.reduced, abs(from - fill.bounds.width) > 0.5 else { return }
+        let a = CABasicAnimation(keyPath: "bounds.size.width")
+        a.fromValue = from; a.duration = 0.4; a.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        fill.add(a, forKey: "length")
+    }
+    override func layout() { super.layout(); place() }
+    override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); paint() }
+    override func viewDidChangeEffectiveAppearance() { paint() }
+    private func place() {
+        CATransaction.begin(); CATransaction.setDisableActions(true); defer { CATransaction.commit() }
+        track.frame = bounds; track.cornerRadius = bounds.height / 2
+        fill.position = .zero
+        fill.bounds = CGRect(x: 0, y: 0, width: min(bounds.width, max(3, bounds.width * fraction)), height: bounds.height)
+        fill.cornerRadius = min(fill.bounds.width, bounds.height) / 2
+    }
+    private func paint() {
+        CATransaction.begin(); CATransaction.setDisableActions(true); defer { CATransaction.commit() }
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            track.backgroundColor = NSColor.labelColor.withAlphaComponent(0.06).cgColor
+            fill.backgroundColor = color.cgColor
         }
-        .frame(height: 4)
-        .accessibilityHidden(true)
     }
 }
 
@@ -1482,28 +1609,34 @@ struct SideColumn: Layout {
     var minMain: CGFloat = 520
     var spacing: CGFloat = Metrics.gap
     private func wide(_ width: CGFloat) -> Bool { width >= minMain + side + spacing }
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        guard subviews.count == 2 else { return .zero }
-        let width = proposal.width ?? (minMain + side + spacing)
-        if wide(width) {
-            let m = subviews[0].sizeThatFits(.init(width: width - side - spacing, height: nil))
-            let s = subviews[1].sizeThatFits(.init(width: side, height: nil))
-            return CGSize(width: width, height: max(m.height, s.height))
-        }
-        let m = subviews[0].sizeThatFits(.init(width: width, height: nil))
-        let s = subviews[1].sizeThatFits(.init(width: width, height: nil))
-        return CGSize(width: width, height: m.height + spacing + s.height)
+    /// Heights of the two by the page's width. The stacks around this ask for the same width several times over (at no
+    /// height, any height and the real one), and each answer means laying out everything in both columns.
+    struct Cache { var heights: [CGFloat: (main: CGFloat, side: CGFloat)] = [:] }
+    func makeCache(subviews: Subviews) -> Cache { Cache() }
+    func updateCache(_ c: inout Cache, subviews: Subviews) { c = Cache() }
+    private func heights(_ width: CGFloat, _ v: Subviews, _ c: inout Cache) -> (main: CGFloat, side: CGFloat) {
+        if let h = c.heights[width] { return h }
+        let w = wide(width)
+        let h = (main: v[0].sizeThatFits(.init(width: w ? width - side - spacing : width, height: nil)).height,
+                 side: v[1].sizeThatFits(.init(width: w ? side : width, height: nil)).height)
+        c.heights[width] = h
+        return h
     }
-    func placeSubviews(in b: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
+        guard subviews.count == 2 else { return .zero }
+        let width = proposal.width ?? (minMain + side + spacing), h = heights(width, subviews, &cache)
+        return CGSize(width: width, height: wide(width) ? max(h.main, h.side) : h.main + spacing + h.side)
+    }
+    func placeSubviews(in b: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
         guard subviews.count == 2 else { return }
         if wide(b.width) {
             let mw = b.width - side - spacing
             subviews[0].place(at: b.origin, proposal: .init(width: mw, height: nil))
             subviews[1].place(at: CGPoint(x: b.minX + mw + spacing, y: b.minY), proposal: .init(width: side, height: nil))
         } else {
-            let m = subviews[0].sizeThatFits(.init(width: b.width, height: nil))
+            let main = heights(b.width, subviews, &cache).main
             subviews[0].place(at: b.origin, proposal: .init(width: b.width, height: nil))
-            subviews[1].place(at: CGPoint(x: b.minX, y: b.minY + m.height + spacing), proposal: .init(width: b.width, height: nil))
+            subviews[1].place(at: CGPoint(x: b.minX, y: b.minY + main + spacing), proposal: .init(width: b.width, height: nil))
         }
     }
 }

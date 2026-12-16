@@ -27,7 +27,9 @@ import SwiftUI
     @Published var drafts: [String: String] = [:]
     /// Files ticked or unticked by hand; the rest follow `ticked`.
     @Published var choices: [String: [String: Bool]] = [:]
-    @Published private(set) var reading: Set<String> = []
+    /// Not published: nothing shows it, and it changes twice for every project in the list.
+    private(set) var reading: Set<String> = []
+    private var readAt: [String: Date] = [:]
     /// Counts each repository's actions, to tell whether one ran while it was being read.
     private var turns: [String: Int] = [:]
     /// Fetching or pulling everything: how far along.
@@ -49,6 +51,7 @@ import SwiftUI
         reading.insert(project); defer { reading.remove(project) }
         let was = turns
         let (s, shape) = await Self.away { let repos = GitRepo.find(project); return (repos.compactMap { GitState.read($0, inner: repos) }, GitShape.read(project, repos: repos)) }
+        readAt[project] = Date()
         if shapes[project] != shape { shapes[project] = shape }
         // A repository something was changing meanwhile keeps what was known: the action reads it again when it's done.
         let old = states[project] ?? []
@@ -57,13 +60,15 @@ import SwiftUI
     }
     /// Reads many projects a few at a time. Each shows as soon as it is known.
     func refresh(all projects: [String]) async {
+        // Coming straight back to the list: what was read seconds ago still stands.
+        let projects = projects.filter { p in readAt[p].map { -$0.timeIntervalSinceNow > 5 } ?? true }
         await withTaskGroup(of: Void.self) { g in
             var rest = projects[...]
             for _ in 0..<6 { if let p = rest.popFirst() { g.addTask { await self.refresh(p) } } }
             while await g.next() != nil { if let p = rest.popFirst() { g.addTask { await self.refresh(p) } } }
         }
     }
-    func clear() { states = [:]; shapes = [:]; synced = [:]; notes = [:]; after = [:]; choices = [:]; sweepNote = nil }
+    func clear() { readAt = [:]; states = [:]; shapes = [:]; synced = [:]; notes = [:]; after = [:]; choices = [:]; sweepNote = nil }
     func state(_ repo: String) -> GitState? { states.values.lazy.flatMap { $0 }.first { $0.id == repo } }
 
     // MARK: What will be committed

@@ -307,6 +307,7 @@ struct ProjectsScreen: View {
     @State private var creating = false
     @State private var groupEditing: StackGroup?
     @State private var allIdeas = false
+    private struct Root: Identifiable { let id: String }
     @State private var opened: String? // the project whose page is showing
     /// Opened by a link, such as from Git: shown even when it is neither running nor saved.
     @State private var linked: String?
@@ -324,7 +325,7 @@ struct ProjectsScreen: View {
         let ready = saved.filter { !runningRoots.contains($0.root) && match($0.root) }.sorted { (pinned.contains($0.root) ? 0 : 1, $0.name.lowercased()) < (pinned.contains($1.root) ? 0 : 1, $1.name.lowercased()) }
         let ideas = suggested.filter { !runningRoots.contains($0.root) && match($0.root) }
         Group {
-            if let root = opened, d.projects.contains(where: { $0.root == root }) || saved.contains(where: { $0.root == root }) || linked == root {
+            if let root = opened ?? model.pageRequest, d.projects.contains(where: { $0.root == root }) || saved.contains(where: { $0.root == root }) || linked == root || opened == nil {
                 let stack = saved.first { $0.root == root }
                 ProjectPage(root: root, usage: d.projects.first { $0.root == root }, model: model, git: git.info[root], stacks: stacks,
                             stack: stack ?? suggested.first { $0.root == root }, suggested: stack == nil, procs: procs,
@@ -348,14 +349,15 @@ struct ProjectsScreen: View {
                         Block(title: "Your projects", count: running.count + ready.count, link: add, go: { creating = true }) {
                             FillGrid(count: running.count + ready.count, minimum: 320) {
                                 // One list: with one for each kind, a card that changed from running to stopped kept its old contents.
-                                ForEach(running.map(\.root) + ready.map(\.root), id: \.self) { root in
+                                InSteps(items: (running.map(\.root) + ready.map(\.root)).map(Root.init), first: 3, step: 3) { r in
+                                    let root = r.id
                                     let stack = saved.first { $0.root == root }
                                     tile(root: root, usage: running.first { $0.root == root }, stack: stack ?? suggested.first { $0.root == root }, suggested: stack == nil, d: d, procs: procs)
                                 }
                             }
                         }
                     }
-                    if !ideas.isEmpty {
+                    if !ideas.isEmpty { Later {
                         // Suggestions are a compact list, not cards: many projects can have one, and each needs only
                         // a glance and one click.
                         SectionCard("Suggested stacks", detail: "\(ideas.count)", link: running.isEmpty && ready.isEmpty ? add : nil, go: { creating = true }) {
@@ -370,7 +372,7 @@ struct ProjectsScreen: View {
                                 if shown.count < ideas.count { ShowAllButton(count: ideas.count) { allIdeas = true } }
                             }
                         }
-                    }
+                    } }
                 }
             }
         }
@@ -380,6 +382,7 @@ struct ProjectsScreen: View {
             NewProjectSheet(model: model, stacks: stacks, opened: { r in withAnimation(Motion.content) { opened = r } }, existing: addFolder)
         }
         .onAppear { if UserDefaults.standard.bool(forKey: "demoNewProject") { creating = true } }
+        .onReceive(model.$newProjectRequest) { n in if n { creating = true; DispatchQueue.main.async { model.newProjectRequest = false } } }
         .onReceive(model.$groupRequest) { g in if let g { groupEditing = g; model.groupRequest = nil } }
         .onReceive(model.$stackRequest) { s in if let s { editing = s; model.stackRequest = nil } }
         .sheet(item: $groupEditing) { g in GroupSheet(model: model, groups: model.groups, stacks: stacks, group: g) }
@@ -732,7 +735,7 @@ struct ProjectCard: View {
                     Button("Use Stack") { stacks.save(stack) }.secondaryAction()
                 } else {
                     if up > 0 { Button("Stop All") { stacks.stop(stack, model: model) }.destructiveAction() }
-                    if up < stack.parts.count { Button(up == 0 ? "Start" : "Start the Rest") { stacks.start(stack, procs: procs); refresh() }.startAction() }
+                    if up < stack.parts.count { Button(up == 0 ? "Start" : "Start the Rest") { LaunchStore.shared.start(stack, model: model); refresh() }.startAction() }
                 }
             }
             if let usage, stack == nil || suggested { IconButton("stop.circle", "Stop \(name)'s processes") { model.stopProject(usage) } }
@@ -1061,7 +1064,7 @@ struct ProjectPage: View {
                 addMenu(routes: routes)
                 if let stack, !stack.parts.isEmpty, !suggested {
                     if up > 0 { ActionButton("Stop All", symbol: "stop.fill", role: .destructive) { stacks.stop(stack, model: model) } }
-                    if up < stack.parts.count { ActionButton(up == 0 ? "Start" : "Start the Rest", symbol: "play.fill", role: .start) { stacks.start(stack, procs: procs) } }
+                    if up < stack.parts.count { ActionButton(up == 0 ? "Start" : "Start the Rest", symbol: "play.fill", role: .start) { LaunchStore.shared.start(stack, model: model) } }
                 } else if let stack, suggested {
                     ActionButton("Use Stack", symbol: "checkmark") { stacks.save(stack) }
                 }
@@ -1081,14 +1084,16 @@ struct ProjectPage: View {
             // The tab's content beside "At a glance" on every tab, so the page keeps one shape; on a narrow
             // window the column goes underneath.
             SideColumn {
-                Group {
+                VStack(spacing: 0) { Later { Group {
                     switch current {
                     case .overview:
                         VStack(alignment: .leading, spacing: Metrics.section) {
                             if Module.git.isOn { ProjectCICard(root: root, model: model) }
-                            if Module.ssh.isOn { ProjectServerCard(root: root, model: model, stacks: stacks) }
-                            ProjectCard(root: root, usage: usage, model: model, git: git, stacks: stacks, stack: stack, suggested: suggested, procs: procs,
-                                        servers: servers, agents: agents, insights: insights, cores: cores, ram: ram, onPage: true, edit: edit)
+                            VStack(spacing: 0) { // the server's card brings its own gap, so there is none while it has nothing to show
+                                if Module.ssh.isOn { ProjectServerCard(root: root, model: model, stacks: stacks, gap: Metrics.section) }
+                                ProjectCard(root: root, usage: usage, model: model, git: git, stacks: stacks, stack: stack, suggested: suggested, procs: procs,
+                                            servers: servers, agents: agents, insights: insights, cores: cores, ram: ram, onPage: true, edit: edit)
+                            }
                             BranchPreviewsRow(model: model, stacks: stacks, root: root)
                         }
                     case .git: GitTab(project: root, model: model, stacks: stacks)
@@ -1105,13 +1110,13 @@ struct ProjectPage: View {
                     }
                 }
                 .id(current)
-                .transition(.opacity)
+                .transition(.opacity) } }
                 .frame(maxWidth: .infinity, alignment: .topLeading)
-                VStack(spacing: Metrics.gap) {
+                VStack(spacing: Metrics.gap) { Later {
                     ProjectGlance(root: root, model: model, tabs: tabs, health: model.healthSummary, traffic: model.traffic, jobs: jobs, routes: routes,
                                   databases: databases, agents: agents, git: git, processes: usage?.procs.count ?? 0, ports: projectPorts) { select($0) }
                     if Module.databases.isOn { ProjectDatabases(root: root, usage: databases, model: model) }
-                }
+                } }
             }
             .background { tabShortcuts }
         }
@@ -1393,6 +1398,7 @@ struct LogViewer: View {
         lines = []; jump = nil
         var next = 0
         while !Task.isCancelled {
+            var fresh: [Line] = [] // every source's, shown together: one layout, not one for each
             for (i, tail) in tails {
                 let r = await Task.detached { tail.read() }.value
                 if r.reset { lines.removeAll { $0.source == i } }
@@ -1404,8 +1410,12 @@ struct LogViewer: View {
                 let parsed = await Task.detached {
                     add.enumerated().map { n, t in Line(id: base + n, source: i, text: t, level: LogText.level(t[...]), refs: LogText.fileRefs(t, root: root, folders: folders, exists: exists)) }
                 }.value
-                lines.append(contentsOf: parsed)
-                if lines.count > 6000 { lines.removeFirst(lines.count - 6000) }
+                fresh += parsed
+            }
+            if Task.isCancelled { return } // another source was picked meanwhile
+            if !fresh.isEmpty {
+                let all = lines + fresh
+                lines = all.count > 6000 ? Array(all.suffix(6000)) : all
             }
             try? await Task.sleep(for: .seconds(1))
         }

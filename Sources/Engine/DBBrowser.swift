@@ -192,7 +192,7 @@ public enum DBBrowser {
         p.environment = env
         let out = Pipe(), err = Pipe(); p.standardOutput = out; p.standardError = err; p.standardInput = FileHandle.nullDevice
         try p.run()
-        let t = DispatchWorkItem { if p.isRunning { p.terminate() } }
+        let t = DispatchWorkItem { [weak p] in if let p, p.isRunning { p.terminate() } }
         DispatchQueue.global().asyncAfter(deadline: .now() + 30, execute: t)
         // Read both pipes at once, so a large result can't fill one while the other waits.
         var errData = Data()

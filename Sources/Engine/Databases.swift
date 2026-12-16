@@ -140,7 +140,7 @@ public enum DBProbe {
         var env = ProcessInfo.processInfo.environment; env["PGCONNECT_TIMEOUT"] = "3"; env["MYSQL_PWD"] = nil; p.environment = env
         let out = Pipe(); p.standardOutput = out; p.standardError = FileHandle.nullDevice; p.standardInput = FileHandle.nullDevice
         do { try p.run() } catch { return nil }
-        let t = DispatchWorkItem { if p.isRunning { p.terminate() } }
+        let t = DispatchWorkItem { [weak p] in if let p, p.isRunning { p.terminate() } }
         DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: t)
         let d = out.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit(); t.cancel()

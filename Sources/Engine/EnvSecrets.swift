@@ -486,7 +486,7 @@ public enum EnvSecrets {
             p.standardOutput = out; p.standardError = err; p.standardInput = FileHandle.nullDevice
             guard (try? p.run()) != nil else { return (127, "", "couldn't start \(tool)") }
             // Touch ID waits for the person; give up after a few minutes so nothing hangs for ever.
-            let t = DispatchWorkItem { if p.isRunning { p.terminate() } }
+            let t = DispatchWorkItem { [weak p] in if let p, p.isRunning { p.terminate() } }
             DispatchQueue.global().asyncAfter(deadline: .now() + 180, execute: t)
             let o = out.fileHandleForReading.readDataToEndOfFile(), e = err.fileHandleForReading.readDataToEndOfFile()
             p.waitUntilExit(); t.cancel()

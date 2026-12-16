@@ -215,7 +215,7 @@ public enum DBTools {
         let err = Pipe(); p.standardError = err; p.standardOutput = FileHandle.nullDevice
         p.standardInput = stdin.flatMap { FileHandle(forReadingAtPath: $0) } ?? FileHandle.nullDevice
         do { try p.run() } catch { return (false, error.localizedDescription) }
-        let t = DispatchWorkItem { if p.isRunning { p.terminate() } }
+        let t = DispatchWorkItem { [weak p] in if let p, p.isRunning { p.terminate() } }
         DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: t)
         let e = err.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit(); t.cancel()

@@ -129,7 +129,7 @@ struct DumpsCard: View {
             .filter { filter.isEmpty || $0.text.localizedCaseInsensitiveContains(filter) || ($0.origin ?? "").localizedCaseInsensitiveContains(filter) || ($0.label ?? "").localizedCaseInsensitiveContains(filter) }
             .reversed()
         VStack(alignment: .leading, spacing: Metrics.section) {
-            SectionCard(title: "Dumps", detail: mine.isEmpty ? nil : "\(mine.count)") {
+            SectionCard(title: "Dumps", detail: mine.isEmpty || !store.on ? nil : "\(mine.count)") {
                 if store.on && !mine.isEmpty {
                     TextField("Filter", text: $filter).textFieldStyle(.roundedBorder).frame(width: 160).controlSize(.small)
                     ActionButton("Clear", symbol: "trash") { store.clear(root, roots: roots) }.controlSize(.small)

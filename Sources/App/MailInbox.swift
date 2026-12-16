@@ -277,7 +277,8 @@ struct MailScreen: View {
                 Group {
                     switch m.html != nil || (showing != .html && showing != .check) ? showing : .text {
                     case .html:
-                        let page = MailHTML(html: MailHTML.resolvingInline(m.html ?? "", m.inline), dark: dark, phone: phone)
+                        let page = Later { MailHTML(html: MailHTML.resolvingInline(m.html ?? "", m.inline), dark: dark, phone: phone) }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .background(dark ? Color(white: 0.12) : Color.white)
                         if phone {
                             // A phone's screen (390 points wide, at most an iPhone's height) in a plain bezel, centred.

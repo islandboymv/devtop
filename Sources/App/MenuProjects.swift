@@ -59,7 +59,7 @@ struct MenuProjects: View {
             if up > 0 {
                 IconButton("stop.fill", "Stop \(stack.name)") { stacks.stop(stack, model: model) }
             } else {
-                IconButton("play.fill", "Start \(stack.name)") { stacks.start(stack, procs: procs) }.foregroundStyle(Color(nsColor: Tone.good.color))
+                IconButton("play.fill", "Start \(stack.name) and open it when it's ready") { LaunchStore.shared.start(stack, model: model, open: true) }.foregroundStyle(Color(nsColor: Tone.good.color))
             }
         }.font(.callout)
     }

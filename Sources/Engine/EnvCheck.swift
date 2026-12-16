@@ -145,7 +145,7 @@ public enum EnvCheck {
         let p = Process(); p.executableURL = URL(fileURLWithPath: "/bin/zsh"); p.arguments = Shell.userArgs("cd \(Shell.quote(root)) && " + Runtimes.shellPrefix(for: root) + cmd)
         let out = Pipe(); p.standardOutput = out; p.standardError = FileHandle.nullDevice; p.standardInput = FileHandle.nullDevice
         guard (try? p.run()) != nil else { return nil }
-        let t = DispatchWorkItem { if p.isRunning { p.terminate() } }
+        let t = DispatchWorkItem { [weak p] in if let p, p.isRunning { p.terminate() } }
         DispatchQueue.global().asyncAfter(deadline: .now() + 5, execute: t)
         let d = out.fileHandleForReading.readDataToEndOfFile(); p.waitUntilExit(); t.cancel()
         guard p.terminationStatus == 0 else { return nil }

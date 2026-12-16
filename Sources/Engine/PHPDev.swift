@@ -148,7 +148,7 @@ public enum PHPDev {
         p.executableURL = URL(fileURLWithPath: "/bin/zsh"); p.arguments = Shell.userArgs(script)
         p.standardOutput = out; p.standardError = out; p.standardInput = FileHandle.nullDevice
         guard (try? p.run()) != nil else { return .failure(.init(message: "pecl couldn't be run.")) }
-        let kill = DispatchWorkItem { if p.isRunning { p.terminate() } }
+        let kill = DispatchWorkItem { [weak p] in if let p, p.isRunning { p.terminate() } }
         DispatchQueue.global().asyncAfter(deadline: .now() + 900, execute: kill)
         let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
         p.waitUntilExit(); kill.cancel()

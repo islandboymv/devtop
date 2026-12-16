@@ -416,39 +416,65 @@ private struct NodeAnchors: PreferenceKey {
     static func reduce(value: inout [String: Anchor<CGRect>], nextValue: () -> [String: Anchor<CGRect>]) { value.merge(nextValue()) { $1 } }
 }
 
-/// The connecting lines: soft curves, with dots travelling along the ones whose app is busy.
-private struct FlowLines: View {
+/// The connecting lines: soft curves, with dots travelling along the ones whose app is busy. Core Animation moves the
+/// dots, so the map costs the app nothing between refreshes.
+private struct FlowLines: NSViewRepresentable {
     let lines: [(CGPoint, CGPoint, Bool)]
     let animate: Bool
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30, paused: !animate || !lines.contains { $0.2 })) { t in
-            Canvas { ctx, _ in
-                let phase = t.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.4) / 2.4
-                for (a, b, busy) in lines {
-                    let a = CGPoint(x: a.x + 2, y: a.y), b = CGPoint(x: b.x - 2, y: b.y)
-                    let mid = (b.x - a.x) / 2
-                    var path = Path()
-                    path.move(to: a)
-                    path.addCurve(to: b, control1: CGPoint(x: a.x + mid, y: a.y), control2: CGPoint(x: b.x - mid, y: b.y))
-                    let tone = Color(nsColor: busy ? Tone.good.color : Tone.neutral.color)
-                    ctx.stroke(path, with: .color(tone.opacity(busy ? 0.55 : 0.3)), lineWidth: 1.5)
-                    ctx.fill(Path(ellipseIn: CGRect(x: a.x - 3, y: a.y - 3, width: 6, height: 6)), with: .color(tone.opacity(0.8)))
-                    ctx.fill(Path(ellipseIn: CGRect(x: b.x - 3, y: b.y - 3, width: 6, height: 6)), with: .color(tone.opacity(0.8)))
-                    guard busy, animate else { continue }
-                    // Two dots a half-cycle apart, so a busy line always shows movement.
-                    for offset in [0.0, 0.5] {
-                        let u = CGFloat((phase + offset).truncatingRemainder(dividingBy: 1))
-                        let p = Self.point(on: a, path.currentPoint ?? b, c1: CGPoint(x: a.x + mid, y: a.y), c2: CGPoint(x: b.x - mid, y: b.y), u)
-                        ctx.fill(Path(ellipseIn: CGRect(x: p.x - 2.5, y: p.y - 2.5, width: 5, height: 5)), with: .color(tone))
-                    }
+    func makeNSView(context: Context) -> FlowLinesView { FlowLinesView() }
+    func updateNSView(_ v: FlowLinesView, context: Context) { v.set(lines.map { .init(from: $0.0, to: $0.1, busy: $0.2) }, animate) }
+}
+
+final class FlowLinesView: NSView {
+    struct Line: Equatable { let from: CGPoint, to: CGPoint, busy: Bool }
+    private var lines: [Line] = [], animate = false
+    override init(frame: NSRect) { super.init(frame: frame); wantsLayer = true; setAccessibilityElement(false) }
+    required init?(coder: NSCoder) { nil }
+    override func hitTest(_ p: NSPoint) -> NSView? { nil }
+    func set(_ l: [Line], _ a: Bool) {
+        guard l != lines || a != animate else { return }
+        lines = l; animate = a; redraw()
+    }
+    private var drawn = CGSize.zero
+    override func layout() { super.layout(); if bounds.size != drawn { redraw() } }
+    override func viewDidChangeEffectiveAppearance() { redraw() }
+    override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); if window != nil { redraw() } }
+
+    private func redraw() {
+        guard let layer, bounds.height > 0 else { return }
+        drawn = bounds.size
+        CATransaction.begin(); CATransaction.setDisableActions(true); defer { CATransaction.commit() }
+        layer.sublayers?.forEach { $0.removeFromSuperlayer() }
+        let h = bounds.height
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            for l in lines {
+                // SwiftUI measures from the top, layers from the bottom.
+                let a = CGPoint(x: l.from.x + 2, y: h - l.from.y), b = CGPoint(x: l.to.x - 2, y: h - l.to.y), mid = (b.x - a.x) / 2
+                let tone = l.busy ? Tone.good.color : Tone.neutral.color
+                let path = CGMutablePath()
+                path.move(to: a)
+                path.addCurve(to: b, control1: CGPoint(x: a.x + mid, y: a.y), control2: CGPoint(x: b.x - mid, y: b.y))
+                let curve = CAShapeLayer()
+                curve.path = path; curve.fillColor = nil; curve.lineWidth = 1.5
+                curve.strokeColor = tone.withAlphaComponent(l.busy ? 0.55 : 0.3).cgColor
+                layer.addSublayer(curve)
+                for p in [a, b] { layer.addSublayer(dot(p, 6, tone.withAlphaComponent(0.8))) }
+                guard l.busy, animate, window != nil else { continue }
+                // Two dots a half-cycle apart, so a busy line always shows movement.
+                for offset in [0.0, 0.5] {
+                    let d = dot(a, 5, tone), m = CAKeyframeAnimation(keyPath: "position")
+                    m.path = path; m.duration = 2.4; m.repeatCount = .infinity; m.calculationMode = .paced
+                    m.beginTime = 0.001; m.timeOffset = offset * m.duration // counted from one fixed moment, so a redraw doesn't restart them
+                    m.isRemovedOnCompletion = false
+                    m.preferredFrameRateRange = CAFrameRateRange(minimum: 15, maximum: 30, preferred: 30)
+                    d.add(m, forKey: "travel"); layer.addSublayer(d)
                 }
             }
         }
     }
-    static func point(on a: CGPoint, _ b: CGPoint, c1: CGPoint, c2: CGPoint, _ t: CGFloat) -> CGPoint {
-        let m = 1 - t
-        let x = m * m * m * a.x + 3 * m * m * t * c1.x + 3 * m * t * t * c2.x + t * t * t * b.x
-        let y = m * m * m * a.y + 3 * m * m * t * c1.y + 3 * m * t * t * c2.y + t * t * t * b.y
-        return CGPoint(x: x, y: y)
+    private func dot(_ p: CGPoint, _ size: CGFloat, _ c: NSColor) -> CALayer {
+        let d = CALayer()
+        d.bounds = CGRect(x: 0, y: 0, width: size, height: size); d.position = p; d.cornerRadius = size / 2; d.backgroundColor = c.cgColor
+        return d
     }
 }

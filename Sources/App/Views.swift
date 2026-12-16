@@ -269,6 +269,7 @@ struct RootView: View {
                 }
             }
         }
+        .overlay(alignment: .bottomTrailing) { LaunchCards(model: model) }
         .frame(minWidth: 860, minHeight: 520)
         .onOpenURL { model.open($0) } // links from the widgets
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { windowWidth = $0 }
@@ -296,6 +297,11 @@ struct RootView: View {
         .modifier(PortMoveHost(stacks: model.stacks))
         .onReceive(NotificationCenter.default.publisher(for: Tour.open)) { n in
             if n.object as? String == "welcome" { welcome = true } else if n.object as? String == "close" { welcome = false; model.whatsNew = nil }
+            // Screenshots: "palette", "palette:shop", "launch".
+            if Demo.on, let o = n.object as? String {
+                if o.hasPrefix("palette") { model.paletteSeed = o.split(separator: ":").dropFirst().first.map(String.init); model.palette = true }
+                if o == "launch" { for s in model.stacks.stacks.suffix(2) { LaunchStore.shared.start(s, model: model) } }
+            }
             if n.object as? String == "whatsNew" { WhatsNew.show(model) }
             if (n.object as? String)?.hasPrefix("settings") == true { openSettings() }
             // Screenshots of the database browser: DEVTOP_SHOT_DB="<port> <database> <binaries folder> <type>" names a real server to read.
@@ -557,19 +563,22 @@ struct SidebarStats: View {
 
 struct Overview: View {
     let model: Model
-    @State private var width: CGFloat = 0
+    @State private var width: CGFloat = LastWidth.of["overview"] ?? 0
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Metrics.section) {
+                Sections {
                 GettingStartedCard(model: model, stacks: model.stacks, digests: model.digests, domains: model.localDomains, mail: model.mail, modules: model.modules)
                 ResumeBanner(model: model, stacks: model.stacks, live: model.live)
+                if Module.stacks.isOn { LaunchStrip(model: model, stacks: model.stacks, live: model.live) }
                 SystemStrip(model: model, live: model.live)
                 OverviewBody(model: model, store: model.digests, docker: model.docker, domains: model.domains, wide: width >= 1080, sideWidth: min(420, max(320, width * 0.28)))
+                }
             }.padding(Metrics.page)
         }
         .task { await MorningStore.shared.loop(model) }
         .headerEdge()
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0; LastWidth.of["overview"] = $0 }
     }
 }
 
@@ -585,6 +594,9 @@ struct OverviewBody: View {
         // The map only when something runs: its empty state is a paragraph, and Servers › Map explains it.
         MorningCard(model: model)
         if !FlowMap.apps(d).isEmpty { FlowMap(model: model, digest: d, domains: domains) }
+        Later { lists(d) }
+    }
+    @ViewBuilder private func lists(_ d: Digest) -> some View {
         if wide {
             HStack(alignment: .top, spacing: Metrics.section) {
                 VStack(spacing: Metrics.section) {
@@ -593,14 +605,12 @@ struct OverviewBody: View {
                 }.frame(maxWidth: .infinity)
                 VStack(spacing: Metrics.section) {
                     AttentionList(model: model, store: store, hideWhenEmpty: true)
-                    OverviewProjects(model: model, stacks: model.stacks, live: model.live)
                     AgentsList(model: model, store: store)
                 }.frame(width: sideWidth)
             }
         } else {
             AttentionList(model: model, store: store, hideWhenEmpty: true)
             ServerTable(model: model, servers: d.servers, tunnels: d.tunnels, docker: docker, domains: domains)
-            OverviewProjects(model: model, stacks: model.stacks, live: model.live)
             AgentsList(model: model, store: store)
             OverviewBuilds(model: model)
         }

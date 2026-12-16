@@ -19,16 +19,27 @@ struct Framework: Equatable {
     static func of(_ p: Proc, container: Container? = nil) -> Framework? {
         // A container's port is published by Docker's own process, so the image says what it really is.
         if let c = container { return image(c.image) }
-        let words = Self.words(p)
-        if let r = commandRules.first(where: { r in words.contains { matches($0, r.word) } }) {
-            return Framework(name: r.name, logo: r.logo, action: action(p))
-        }
+        let spoken = said(by: p)
+        if let f = spoken.specific { return f }
         // The app's own folder says more than the project around it: api/ of a project whose site is Next.js is FastAPI.
         if let root = p.projectRoot, p.cwd.hasPrefix(root + "/"), let f = project(p.cwd) { return Framework(name: f.name, logo: f.logo, action: action(p)) }
         if let root = p.projectRoot, let f = project(root) { return Framework(name: f.name, logo: f.logo, action: action(p)) }
-        if let r = runtimeRules.first(where: { r in words.contains { matches($0, r.word) } }) { return Framework(name: r.name, logo: r.logo) }
-        return nil
+        return spoken.runtime
     }
+    /// What a process's own words say, kept by those words: every visible row asks at every refresh, and the same words
+    /// always say the same. What a project's files say has its own, short-lived memory (`project`).
+    private static func said(by p: Proc) -> (specific: Framework?, runtime: Framework?) {
+        let key = p.label + "\n" + p.name + "\n" + p.command
+        if let k = spoken[key] { return k }
+        let words = Self.words(p)
+        func first(_ rules: [(word: String, name: String, logo: String?)]) -> (word: String, name: String, logo: String?)? { rules.first { r in words.contains { matches($0, r.word) } } }
+        let found = (specific: first(commandRules).map { Framework(name: $0.name, logo: $0.logo, action: action(p)) },
+                     runtime: first(runtimeRules).map { Framework(name: $0.name, logo: $0.logo) })
+        if spoken.count > 2000 { spoken = [:] }
+        spoken[key] = found
+        return found
+    }
+    private static var spoken: [String: (specific: Framework?, runtime: Framework?)] = [:]
 
     /// What a part of a project runs, known before it starts: its command, then the files in its folder.
     static func of(_ part: StackPart, in root: String) -> Framework? {

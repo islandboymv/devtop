@@ -89,9 +89,11 @@ struct ProjectTile: View {
             // What to do.
             HStack(spacing: 6) {
                 if let stack, !stack.parts.isEmpty, !suggested {
+                    let down = LaunchStore.crashed(stack, stacks)
+                    if !down.isEmpty { SquareIconButton("arrow.clockwise", "Restart \(down.map(\.name).joined(separator: ", "))", tone: .good) { stacks.start(stack, parts: down, procs: procs) } }
                     if up > 0 { SquareIconButton("stop.fill", "Stop \(name)", tone: .critical) { stacks.stop(stack, model: model) } }
                     else if let usage, !servers.isEmpty { SquareIconButton("stop.fill", "Stop \(name)'s processes", tone: .critical) { model.stopProject(usage) } }
-                    else { SquareIconButton("play.fill", "Start \(name)", tone: .good) { stacks.start(stack, procs: procs) } }
+                    else { SquareIconButton("play.fill", "Start \(name) and open it when it's ready", tone: .good) { LaunchStore.shared.start(stack, model: model, open: true) } }
                 } else if let usage {
                     SquareIconButton("stop.fill", "Stop \(name)'s processes", tone: .critical) { model.stopProject(usage) }
                 }

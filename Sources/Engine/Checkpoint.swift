@@ -87,7 +87,7 @@ public enum Checkpoint {
         p.standardOutput = out; p.standardError = FileHandle.nullDevice; p.standardInput = FileHandle.nullDevice
         let ended = p.signalsEnd()
         guard (try? p.run()) != nil else { return nil }
-        let kill = DispatchWorkItem { if p.isRunning { p.terminate() } }
+        let kill = DispatchWorkItem { [weak p] in if let p, p.isRunning { p.terminate() } }
         DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: kill)
         let d = out.fileHandleForReading.readDataToEndOfFile()
         ended.wait(); kill.cancel()

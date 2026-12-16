@@ -887,7 +887,7 @@ public struct LiveUpgradeRunner: UpgradeRunner {
         var env = ProcessInfo.processInfo.environment; env["PGCONNECT_TIMEOUT"] = "5"; env["MYSQL_PWD"] = nil; p.environment = env
         let out = Pipe(), err = Pipe(); p.standardOutput = out; p.standardError = err; p.standardInput = FileHandle.nullDevice
         do { try p.run() } catch { throw DBTools.Failure(error.localizedDescription) }
-        let t = DispatchWorkItem { if p.isRunning { p.terminate() } }
+        let t = DispatchWorkItem { [weak p] in if let p, p.isRunning { p.terminate() } }
         DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: t)
         final class Box: @unchecked Sendable { var data = Data() }
         let e = Box(), g = DispatchGroup()

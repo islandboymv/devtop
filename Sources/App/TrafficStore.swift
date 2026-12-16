@@ -14,6 +14,7 @@ import SwiftUI
     private var startedAt: [String: Date] = [:]
     private var timer: Timer?
     private var reading = false
+    private var lastRead = Date.distantPast
     private var lastSleepCheck = Date.distantPast
     weak var model: Model?
 
@@ -25,6 +26,9 @@ import SwiftUI
 
     private func poll() {
         guard let model, Module.domains.isOn, model.localDomains.running, !reading else { return }
+        // With no window showing, only stacks that wake on a request need following closely.
+        if !model.active, -lastRead.timeIntervalSinceNow < 15, !model.stacks.stacks.contains(where: { $0.sleepAfter != nil }) { return }
+        lastRead = Date()
         reading = true
         let client = model.localDomains.client
         Task {
