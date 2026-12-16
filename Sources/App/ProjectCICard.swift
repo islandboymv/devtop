@@ -9,6 +9,9 @@ struct ProjectCICard: View {
     @ObservedObject private var git = GitWorkStore.shared
     @AppStorage("ciOnPages") private var on = true
     @State private var all = false
+    /// Logs shown and put away by hand. One that runs shows by itself, and stays when it ends.
+    @State private var opened: Set<Int> = []
+    @State private var shut: Set<Int> = []
     private struct Row: Identifiable {
         let s: GitState, report: CIReport; var run: CIRun?; var check: CICheck?
         var id: String { s.id + (run.map { "#\($0.id)" } ?? check?.name ?? "") }
@@ -29,7 +32,7 @@ struct ProjectCICard: View {
             if on, !rows.isEmpty {
                 SectionCard("CI/CD", detail: busy > 0 ? "\(busy) running" : bad > 0 ? "\(bad) failed" : "latest runs", link: "All runs", go: { model.showBuilds(root, repo: rows[0].s.id) }) {
                     VStack(spacing: 0) {
-                        ForEach(shown) { r in row(r, several: several, last: r.id == shown.last?.id && rows.count <= 4) }
+                        ForEach(shown) { r in row(r, several: several, live: r.id == shown.first { $0.run?.state == .running }?.id, last: r.id == shown.last?.id && rows.count <= 4) }
                         if rows.count > 4 { ShowAllButton(count: rows.count, expanded: all) { all.toggle() } }
                     }
                 }
@@ -74,10 +77,11 @@ struct ProjectCICard: View {
         }
     }
 
-    @ViewBuilder private func row(_ r: Row, several: Bool, last: Bool) -> some View {
+    @ViewBuilder private func row(_ r: Row, several: Bool, live: Bool, last: Bool) -> some View {
         if let c = r.run {
             let jobs = ci.jobs[c.id] ?? [], now = c.state == .running ? jobs.now : nil, usual = r.report.usual(c.workflow)
-            HoverRow(last: last, action: { model.showBuilds(root, repo: r.s.id, run: c.id) }) {
+            let log = opened.contains(c.id) || live && !shut.contains(c.id)
+            HoverRow(last: last || log, action: { model.showBuilds(root, repo: r.s.id, run: c.id) }) {
                 CIMark(state: c.state)
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 8) {
@@ -102,8 +106,18 @@ struct ProjectCICard: View {
                         Text(c.state == .queued ? "not started" : CILook.span(c.took) + (c.state == .running ? usual.map { " of about \(CILook.span($0))" } ?? "" : "")).font(.caption).monospacedDigit().foregroundStyle(.secondary)
                     }
                 }.fixedSize()
+                if c.state != .queued, c.state != .waiting {
+                    SquareIconButton("text.alignleft", log ? "Hide the log" : "Show the log") {
+                        if log { opened.remove(c.id); shut.insert(c.id) } else { opened.insert(c.id); shut.remove(c.id) }
+                    }.controlSize(.small)
+                }
                 Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
-            }.help("Opens its jobs, steps and log")
+            }.help("Opens its jobs and steps")
+            if log {
+                CIRunLog(s: r.s, run: c).padding(.leading, Metrics.cardPadding + 28).padding(.trailing, Metrics.cardPadding).padding(.bottom, Metrics.cardPadding)
+                    .onAppear { opened.insert(c.id) }
+                if !last { RowDivider() }
+            }
         } else if let c = r.check {
             HoverRow(last: last, action: { if let u = c.url { NSWorkspace.shared.open(u) } }) {
                 CIMark(state: c.state)

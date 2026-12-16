@@ -202,8 +202,8 @@ private struct RunDetail: View {
                         if let t = j.took { Text(CILook.span(t)).font(.caption).monospacedDigit().foregroundStyle(.secondary) }
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain).help(open ? "Hide the steps" : "Show the steps")
+                if !j.begun.isEmpty { Button(log == j.id ? "Hide Log" : "Show Log") { log = log == j.id ? nil : j.id }.secondaryAction() }
                 if j.state == .failed {
-                    Button(log == j.id ? "Hide Log" : "Show Log") { if log == j.id { log = nil } else { log = j.id; Task { await store.loadLog(s, j) } } }.secondaryAction()
                     Button("Fix with Agent…") { fix(j, failed?.name) }.secondaryAction().help("Opens a sheet to hand this failure and its log to a coding agent, working on the files in this folder. Nothing starts until you press Fix there.")
                 }
                 if let u = j.url { IconButton("arrow.up.right", "Open on GitHub") { NSWorkspace.shared.open(u) } }
@@ -218,15 +218,9 @@ private struct RunDetail: View {
                     }.padding(.leading, 28)
                 }
             }
-            if log == j.id {
-                if let l = store.logs[j.id] {
-                    ScrollView { Text(l.joined(separator: "\n")).font(.system(size: 11.5, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(10) }
-                        .defaultScrollAnchor(.bottom).frame(height: min(320, CGFloat(l.count) * 16 + 24)).modifier(ControlBox())
-                        .overlay(alignment: .topTrailing) { IconButton("doc.on.doc", "Copy") { Format.copy(l.joined(separator: "\n")) }.padding(6) }
-                } else { ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(10) }
-            }
+            if log == j.id { CILog(s: s, run: run, job: j) }
         }
-        .onAppear { if Demo.on || UserDefaults.standard.bool(forKey: "demoOpenRun"), j.state == .failed, log == nil { log = j.id; Task { await store.loadLog(s, j) } } }
+        .onAppear { if Demo.on || UserDefaults.standard.bool(forKey: "demoOpenRun"), j.state == .failed, log == nil { log = j.id } }
     }
     private func fix(_ j: CIJob, _ step: String?) {
         Task {

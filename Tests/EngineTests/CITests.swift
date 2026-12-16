@@ -58,6 +58,25 @@ final class CITests: XCTestCase {
         answer("actions/jobs/70/logs", ["##[group]Run actions/checkout@v4", "fetching", "##[endgroup]", "##[group]Run npm test", "npm test", "##[endgroup]", "\u{1B}[31m✗ adds up\u{1B}[0m", "", "##[error]Process completed with exit code 1.", "Post job cleanup.", "tidy"].map { t + $0 }.joined(separator: "\r\n"))
         XCTAssertEqual(try CI.log(repo, job: 70), ["Run npm test", "npm test", "✗ adds up", "", "Error: Process completed with exit code 1."])
     }
+    func testARunningJobShowsWhatItsFinishedStepsPrinted() throws {
+        answer("actions/runs/7/jobs?per_page=100", #"{"jobs":[{"id":70,"name":"deploy","status":"in_progress","started_at":"2026-12-01T10:00:00Z","steps":[{"name":"Set up","number":1,"status":"completed","conclusion":"success"},{"name":"Lint","number":2,"status":"completed","conclusion":"skipped"},{"name":"Build","number":3,"status":"completed","conclusion":"success"},{"name":"Ship","number":4,"status":"in_progress","started_at":"2026-12-01T10:00:30Z"},{"name":"Tidy","number":5,"status":"queued"}]}]}"#)
+        let j = try CI.jobs(repo, run: 7)[0]
+        XCTAssertEqual(j.begun.map(\.name), ["Set up", "Build", "Ship"]); XCTAssertNotNil(j.begun[2].started)
+        XCTAssertEqual(j.unread([]).map(\.number), [1, 3]); XCTAssertEqual(j.unread([1]).map(\.number), [3]); XCTAssertEqual(j.unread([], last: 1).map(\.number), [3])
+        answer("actions/jobs/70/steps/3/logs", (["##[group]Run make", "##[endgroup]"] + (1...9).map { "line \($0)" }).map { "2026-12-01T10:00:00.1234567Z " + $0 }.joined(separator: "\n"))
+        XCTAssertEqual(try CI.log(repo, job: 70, step: 3), ["Run make"] + (1...9).map { "line \($0)" })
+        XCTAssertEqual(try CI.log(repo, job: 70, step: 3, limit: 2), ["… 8 earlier lines", "line 8", "line 9"])
+        XCTAssertThrowsError(try CI.log(repo, job: 70, step: 4), "still running")
+    }
+    func testAFailedStepIsReadBeforeTheWholeLogIsThere() throws {
+        let j = CIJob(id: 71, name: "t", state: .failed, steps: [.init(name: "Test", state: .failed, number: 2), .init(name: "Post", state: .passed, number: 3)])
+        XCTAssertEqual(j.begun.map(\.name), ["Test"])
+        answer("actions/jobs/71/steps/2/logs", "2026-12-01T10:00:00.1Z ##[error]No flour")
+        XCTAssertEqual(try CI.log(repo, failed: j), ["Error: No flour"])
+        try FileManager.default.removeItem(atPath: dir + "/repos_robin_orchard_actions_jobs_71_steps_2_logs")
+        answer("actions/jobs/71/logs", "2026-12-01T10:00:00.1Z ##[error]Whole log")
+        XCTAssertEqual(try CI.log(repo, failed: j), ["Error: Whole log"], "a server without logs by step")
+    }
     func testALogWithColoursThatGhHoldsBack() throws {
         let gh = dir + "/gh"
         try #"""

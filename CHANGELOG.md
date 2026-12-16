@@ -25,6 +25,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - **Saved projects are compared with their code.** When a Laravel app has come to need a scheduler, a queue worker or Reverb since you saved it, its Health tab says so and names what the scheduler would run, with Add Part and Not Needed. Nothing is added on its own.
 - **More for coding agents.** They can compare your projects with their code and add a missing part (review_projects, add_missing_parts), see what isn't committed or pushed (git_status), follow GitHub Actions after a push (ci_status) and read why a run failed (read_ci_log).
 - **Connected agents keep up by themselves.** After Devtop is updated, each agent's connection moves to the new version within seconds and tells the agent about new tools, without waiting for it to ask and without reconnecting.
+- **The log of a run while it runs.** On a project's Overview and its CI/CD page, a running workflow shows each step's output as soon as the step ends, with a clock on the one running now. GitHub doesn't share a step's output before it ends, so that one has a link to GitHub's page. Failed and passed runs have Show Log there too. Agents read the same with read_ci_log.
 
 ### Fixed
 

@@ -10,6 +10,7 @@ import SwiftUI
     @Published private(set) var problems: [String: CIProblem] = [:]
     @Published private(set) var jobs: [Int: [CIJob]] = [:]              // by run
     @Published private(set) var logs: [Int: [String]] = [:]             // by job
+    @Published private(set) var stepLogs: [Int: [Int: [String]]] = [:]  // by job, then step
     @Published private(set) var loading: Set<String> = []
     /// Runs being asked to run again or to stop.
     @Published private(set) var acting: Set<Int> = []
@@ -64,10 +65,27 @@ import SwiftUI
         if Demo.on { logs[job.id] = CIDemo.log; return CIDemo.log }
         guard let repo = Self.repo(s) else { return [] }
         let id = job.id
-        let l = await GitWorkStore.away { () -> (lines: [String], keep: Bool) in do { return (try CI.log(repo, job: id), true) } catch { return ([error.localizedDescription], false) } }
+        let l = await GitWorkStore.away { () -> (lines: [String], keep: Bool) in do { return (try CI.log(repo, failed: job), true) } catch { return ([error.localizedDescription], false) } }
         if l.keep || logs[id] == nil { logs[id] = l.lines.isEmpty ? ["The log is empty."] : l.lines }
         return l.keep ? l.lines : []
     }
+    /// The output of the steps that have ended since the last look. One GitHub hasn't put away yet is asked for next time.
+    func loadSteps(_ s: GitState, _ job: CIJob) async {
+        if Demo.on { stepLogs[job.id] = CIDemo.steps(job); return }
+        guard let repo = Self.repo(s) else { return }
+        let want = job.unread(Set((stepLogs[job.id] ?? [:]).keys)).map(\.number), id = job.id
+        // The newest first, a few at a time, each shown as it arrives.
+        await withTaskGroup(of: Void.self) { g in
+            var rest = want.reversed()[...]
+            func next() {
+                guard let n = rest.popFirst() else { return }
+                g.addTask { if let l = await GitWorkStore.away({ try? CI.log(repo, job: id, step: n) }) { await self.keep(l, id, n) } }
+            }
+            for _ in 0..<4 { next() }
+            while await g.next() != nil { next() }
+        }
+    }
+    private func keep(_ l: [String], _ job: Int, _ step: Int) { stepLogs[job, default: [:]][step] = l }
     func forgetLog(_ job: Int) { logs[job] = nil }
 
     func act(_ s: GitState, _ project: String, _ run: CIRun, _ a: CI.Action) async {
@@ -166,9 +184,12 @@ enum CILook {
         return r
     }
     static func jobs(_ r: CIRun) -> [CIJob] {
-        r.state == .running ? [CIJob(id: r.id * 10, name: "preview", state: .running, steps: [.init(name: "Check out the code", state: .passed, took: 2), .init(name: "Install packages", state: .passed, took: 38), .init(name: "Build the site", state: .running), .init(name: "Publish the preview", state: .queued)], url: URL(string: "https://example.com"))] :
+        r.state == .running ? [CIJob(id: r.id * 10, name: "preview", state: .running, steps: [.init(name: "Check out the code", state: .passed, took: 2, number: 1), .init(name: "Install packages", state: .passed, took: 38, number: 2), .init(name: "Build the site", state: .running, number: 3, started: Date().addingTimeInterval(-22)), .init(name: "Publish the preview", state: .queued)], url: URL(string: "https://example.com"))] :
         [CIJob(id: r.id * 10, name: "Unit tests", state: r.state, steps: [.init(name: "Check out the code", state: .passed, took: 2), .init(name: "Install packages", state: .passed, took: 38), .init(name: "Run npm test", state: r.state, took: 64), .init(name: "Upload the report", state: r.state == .failed ? .skipped : .passed, took: 1)], took: 105, url: URL(string: "https://example.com")),
          CIJob(id: r.id * 10 + 1, name: "Lint", state: .passed, steps: [.init(name: "Run npm run lint", state: .passed, took: 19)], took: 29, url: URL(string: "https://example.com"))]
+    }
+    static func steps(_ j: CIJob) -> [Int: [String]] {
+        j.name != "preview" ? [:] : [1: ["Syncing repository: robin/shop", "HEAD is now at 49f2a9c Show the delivery time at checkout"], 2: ["Run npm ci", "added 412 packages, and audited 413 packages in 36s", "found 0 vulnerabilities"]]
     }
     static let log = ["Run npm test", " FAIL  src/checkout/Delivery.test.tsx", "  ✕ says when there is no delivery (12 ms)", "", "    Expected: \"No delivery to this address yet\"", "    Received: undefined", "", "Tests: 1 failed, 86 passed, 87 total", "Error: Process completed with exit code 1."]
 }

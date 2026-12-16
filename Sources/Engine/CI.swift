@@ -47,9 +47,22 @@ public struct CICheck: Sendable, Equatable, Identifiable {
 }
 public struct CIJob: Sendable, Equatable, Identifiable {
     public struct Step: Sendable, Equatable { public let name: String, state: CIState; public let took: TimeInterval?
-        public init(name: String, state: CIState, took: TimeInterval? = nil) { self.name = name; self.state = state; self.took = took } }
+        /// GitHub's number for it, which its log is asked by; 0 when not known.
+        public let number: Int, started: Date?
+        public init(name: String, state: CIState, took: TimeInterval? = nil, number: Int = 0, started: Date? = nil) { self.name = name; self.state = state; self.took = took; self.number = number; self.started = started } }
     public let id: Int, name: String, state: CIState, steps: [Step], took: TimeInterval?, url: URL?
     public init(id: Int, name: String, state: CIState, steps: [Step] = [], took: TimeInterval? = nil, url: URL? = nil) { self.id = id; self.name = name; self.state = state; self.steps = steps; self.took = took; self.url = url }
+}
+extension CIJob {
+    /// The steps that have begun, up to the one that failed: what a log of the job shows.
+    public var begun: [Step] {
+        let l = steps.filter { ![.queued, .skipped, .waiting].contains($0.state) }
+        return l.firstIndex { $0.state == .failed }.map { Array(l[...$0]) } ?? l
+    }
+    /// Steps whose output can be read and hasn't been. GitHub shares a step's output when it ends, also while the job goes on.
+    public func unread(_ known: Set<Int>, last: Int = 8) -> [Step] {
+        begun.filter { $0.number > 0 && !$0.state.active }.suffix(last).filter { !known.contains($0.number) }
+    }
 }
 extension [CIJob] {
     /// What a run is doing: "Unit tests › Run npm test", and how many of its known steps are done.
@@ -193,10 +206,10 @@ public enum CI {
     public static func jobs(_ repo: CIRepo, run: Int) throws -> [CIJob] {
         struct Jobs: Decodable { let jobs: [Job] }
         struct Job: Decodable { let id: Int, name: String, status: String, conclusion: String?, startedAt: Date?, completedAt: Date?, htmlUrl: String?, steps: [Step]? }
-        struct Step: Decodable { let name: String, status: String, conclusion: String?, startedAt: Date?, completedAt: Date? }
+        struct Step: Decodable { let name: String, status: String, conclusion: String?, number: Int?, startedAt: Date?, completedAt: Date? }
         func took(_ a: Date?, _ b: Date?) -> TimeInterval? { a.flatMap { a in b.map { max(0, $0.timeIntervalSince(a)) } } }
         return try get(repo, "actions/runs/\(run)/jobs?per_page=100", Jobs.self).jobs.map { j in
-            CIJob(id: j.id, name: j.name, state: CIState(j.status, j.conclusion), steps: (j.steps ?? []).map { .init(name: $0.name, state: CIState($0.status, $0.conclusion), took: took($0.startedAt, $0.completedAt)) },
+            CIJob(id: j.id, name: j.name, state: CIState(j.status, j.conclusion), steps: (j.steps ?? []).map { .init(name: $0.name, state: CIState($0.status, $0.conclusion), took: took($0.startedAt, $0.completedAt), number: $0.number ?? 0, started: $0.startedAt) },
                   took: took(j.startedAt, j.completedAt), url: j.htmlUrl.flatMap(URL.init(string:)))
         }
     }
@@ -211,10 +224,22 @@ public enum CI {
             return ["GitHub no longer has the full log. It noted:", ""] + notes.flatMap { $0.components(separatedBy: "\n") }
         }
     }
+    /// Why a job failed, from its failed step, which is there before the job's whole log is.
+    public static func log(_ repo: CIRepo, failed j: CIJob) throws -> [String] {
+        if let n = j.steps.first(where: { $0.state == .failed })?.number, n > 0, let t = try? stepText(repo, j.id, n) { let l = failing(t); if !l.isEmpty { return l } }
+        return try log(repo, job: j.id)
+    }
+    /// What one finished step printed, also while its job is still running. Its last lines when it is long.
+    public static func log(_ repo: CIRepo, job: Int, step: Int, limit: Int = 200) throws -> [String] {
+        let l = plain(clean(try stepText(repo, job, step))[...]).trimmed
+        return l.count > limit ? ["… \(l.count - limit) earlier lines"] + l.suffix(limit) : l
+    }
+    private static func stepText(_ repo: CIRepo, _ job: Int, _ step: Int) throws -> String {
+        String(decoding: try call(repo, ["repos/\(repo.path)/actions/jobs/\(job)/steps/\(step)/logs"], timeout: 40), as: UTF8.self)
+    }
     /// From the start of the step that failed to its error, without timestamps, colours and GitHub's markers.
     static func failing(_ log: String, limit: Int = 200) -> [String] {
-        let stamp = #/^\x{FEFF}?\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d+Z ?/#, colour = #/\x{1B}(?:\[[0-?]*[ -\/]*[@-~]|\][^\x{07}\x{1B}]*(?:\x{07}|\x{1B}\\)?|.)|[\x{00}-\x{08}\x{0B}-\x{1F}\x{7F}]/#
-        let lines = log.split(omittingEmptySubsequences: false) { $0.isNewline }.map { String($0).replacing(stamp, with: "").replacing(colour, with: "") }
+        let lines = clean(log)
         var from = 0, to = lines.count
         if let first = lines.firstIndex(where: { $0.hasPrefix("##[error]") }) {
             // A step's errors may be many; the ones after its last belong to the cleaning up.
@@ -222,11 +247,18 @@ public enum CI {
             while to < lines.count, !lines[to].hasPrefix("##[group]Run "), !lines[to].hasPrefix("Post job cleanup"), to - first < 60 { to += 1 }
             from = lines[..<first].lastIndex { $0.hasPrefix("##[group]Run ") } ?? 0
         }
-        return lines[from..<to].compactMap { l -> String? in
+        return plain(lines[from..<to]).suffix(limit).map { $0 }.trimmed
+    }
+    private static func clean(_ log: String) -> [String] {
+        let stamp = #/^\x{FEFF}?\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d+Z ?/#, colour = #/\x{1B}(?:\[[0-?]*[ -\/]*[@-~]|\][^\x{07}\x{1B}]*(?:\x{07}|\x{1B}\\)?|.)|[\x{00}-\x{08}\x{0B}-\x{1F}\x{7F}]/#
+        return log.split(omittingEmptySubsequences: false) { $0.isNewline }.map { String($0).replacing(stamp, with: "").replacing(colour, with: "") }
+    }
+    private static func plain(_ lines: ArraySlice<String>) -> [String] {
+        lines.compactMap { l -> String? in
             if l.hasPrefix("##[endgroup]") { return nil }
             for (a, b) in [("##[error]", "Error: "), ("##[warning]", "Warning: "), ("##[group]", ""), ("##[command]", "$ "), ("##[debug]", "")] where l.hasPrefix(a) { return b + l.dropFirst(a.count) }
             return l
-        }.suffix(limit).map { $0 }.trimmed
+        }
     }
 
     // MARK: Doing
@@ -249,11 +281,20 @@ public enum CI {
         guard let gh = binary else { throw CIProblem(.noTool, "GitHub's command line tool isn't installed.", "Devtop reads GitHub through gh, so it never handles your password or a token.") }
         var env = GitCLI.environment(reading: true)
         env["GH_PROMPT_DISABLED"] = "1"; env["GH_NO_UPDATE_NOTIFIER"] = "1"; env["NO_COLOR"] = "1"; env["GH_PAGER"] = "cat"; env["GH_REPO"] = nil; env["GH_HOST"] = nil; env["GH_DEBUG"] = nil
+        let colours = "--allow-escape-sequences", isLog = args.last?.hasSuffix("/logs") == true
+        // Once this gh is known to want the word, a log isn't asked for twice.
+        if isLog, wantsWord.has(gh) { let r = GitCLI.launch(gh, ["api", "--hostname", repo.host, colours] + args, environment: env, timeout: timeout); if r.ok { return r.data }; throw problem(r, repo) }
         var r = GitCLI.launch(gh, ["api", "--hostname", repo.host] + args, environment: env, timeout: timeout)
         // Newer versions of gh hold back a log with colours in it unless told it's wanted; older ones don't know the word.
-        if !r.ok, r.err.contains("--allow-escape-sequences") { r = GitCLI.launch(gh, ["api", "--hostname", repo.host, "--allow-escape-sequences"] + args, environment: env, timeout: timeout) }
+        if !r.ok, r.err.contains(colours) { wantsWord.add(gh); r = GitCLI.launch(gh, ["api", "--hostname", repo.host, colours] + args, environment: env, timeout: timeout) }
         guard !r.ok else { return r.data }
         throw problem(r, repo)
+    }
+    private static let wantsWord = Tools()
+    private final class Tools: @unchecked Sendable {
+        private let lock = NSLock(); private var known = Set<String>()
+        func has(_ t: String) -> Bool { lock.withLock { known.contains(t) } }
+        func add(_ t: String) { lock.withLock { _ = known.insert(t) } }
     }
     static func problem(_ r: GitCLI.Output, _ repo: CIRepo) -> CIProblem {
         let e = r.err.lowercased()

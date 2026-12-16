@@ -17,9 +17,9 @@ extension DevtopTools {
                     properties: ["project": project, "folder": folder]) { a in try gitStatus(a, env) },
             MCPTool("ci_status", "A project's CI/CD on GitHub: what runs now and the step it is on, how each workflow's latest run ended and where a failed one stopped, what other services (Vercel) said, and the branch's pull request. Use it after a push. Asks GitHub through the developer's gh.",
                     properties: ["project": project, "folder": folder, "repository": repo]) { a in try ciStatus(a, env) },
-            MCPTool("read_ci_log", "The lines of a failed GitHub Actions run around what went wrong, for each job that failed.",
+            MCPTool("read_ci_log", "What a GitHub Actions run printed: for a failed one the lines around what went wrong, for one still running the output of the steps that have ended so far (GitHub shares a step's output when it ends).",
                     properties: ["project": project, "folder": folder, "repository": repo,
-                                 "run": ["type": "integer", "description": "The run's id from ci_status. Leave out for the latest failed run."]]) { a in try ciLog(a, env) },
+                                 "run": ["type": "integer", "description": "The run's id from ci_status. Leave out for the latest failed run, or the one running now."]]) { a in try ciLog(a, env) },
         ]
     }
 
@@ -140,11 +140,23 @@ extension DevtopTools {
             do {
                 let id: Int
                 if let run = a.int("run") { id = run }
-                else if let run = try CI.read(repo, branch: s.remoteBranch).latest.first(where: { $0.state == .failed }) { id = run.id }
-                else { continue }
-                let bad = try CI.jobs(repo, run: id).filter { $0.state == .failed }
+                else {
+                    let l = try CI.read(repo, branch: s.remoteBranch).latest
+                    guard let run = l.first(where: { $0.state == .failed }) ?? l.first(where: { $0.state == .running }) else { continue }
+                    id = run.id
+                }
+                let jobs = try CI.jobs(repo, run: id), bad = jobs.filter { $0.state == .failed }, going = jobs.filter { $0.state == .running }
+                if bad.isEmpty, !going.isEmpty {
+                    return "\(repo.path), run \(id), still running\n" + going.prefix(3).map { j in
+                        "\n\(j.name):\n" + j.begun.suffix(5).map { x in
+                            if x.state.active { return "— \(x.name): running\(x.started.map { " for \(span(max(0, -$0.timeIntervalSinceNow)))" } ?? "")" }
+                            let l = x.number > 0 ? (try? CI.log(repo, job: j.id, step: x.number, limit: 40)) ?? [] : []
+                            return (["— \(x.name): \(x.state)"] + l).joined(separator: "\n")
+                        }.joined(separator: "\n")
+                    }.joined(separator: "\n")
+                }
                 guard !bad.isEmpty else { return "No job of run \(id) failed." }
-                return "\(repo.path), run \(id)\n" + (try bad.prefix(3).map { j in "\n\(j.name)" + ([j].stopped.map { ", at \($0)" } ?? "") + ":\n" + (try CI.log(repo, job: j.id)).suffix(120).joined(separator: "\n") }.joined(separator: "\n"))
+                return "\(repo.path), run \(id)\n" + (try bad.prefix(3).map { j in "\n\(j.name)" + ([j].stopped.map { ", at \($0)" } ?? "") + ":\n" + (try CI.log(repo, failed: j)).suffix(120).joined(separator: "\n") }.joined(separator: "\n"))
                     + (bad.count > 3 ? "\n\n\(bad.count - 3) more jobs failed." : "")
             } catch { problem = error } // the run may be another repository's
         }
