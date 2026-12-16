@@ -39,8 +39,11 @@ struct CIView: View {
         let commands = p.kind == .noTool ? "brew install gh && gh auth login" : p.kind == .signIn ? "gh auth login" : p.kind == .notFound ? "gh auth switch" : nil
         Notice(symbol: "exclamationmark.triangle.fill", tone: p.kind == .unsupported ? .info : .warning, title: p.title, text: p.detail + (commands.map { "\n\($0)" } ?? "")) {
             HStack(spacing: 8) {
-                if let commands { Button("Copy Command") { Format.copy(commands) } }
-                if commands != nil, let t = Integrations.terminal { Button("Open \(t.name)") { Integrations.open(s.repo.root, in: t) } }
+                if let commands {
+                    // gh asks a question or two, so it runs where you can answer.
+                    Button(p.kind == .noTool ? "Set Up GitHub" : p.kind == .signIn ? "Sign In" : "Switch Account") { Integrations.run(commands, in: Integrations.terminal, name: "github") }
+                        .help("Runs in \(Integrations.terminal?.name ?? "Terminal"): \(commands)")
+                }
                 if p.kind != .unsupported { Button("Try Again") { Task { await store.load(s) } }.disabled(store.loading.contains(s.id)) }
                 if let w = s.web { Button("Open in Browser") { NSWorkspace.shared.open(CIRepo.page(w)) } }
             }

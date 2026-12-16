@@ -45,12 +45,14 @@ import SwiftUI
     /// The tools every starter needs that this Mac has. Kept for the session; nil until first checked.
     private(set) static var tools: Set<String>?
     static func checkTools() async -> Set<String> {
-        if Demo.on { return Set(ProjectTemplate.all.flatMap(\.needs)) }
-        let needs = Set(ProjectTemplate.all.flatMap(\.needs))
+        let needs = Set(ProjectTemplate.all.flatMap(\.needs) + ["ruby"])
+        if Demo.on { return needs }
         let found = await Task.detached { ToolCheck.available(needs) }.value
         tools = found
         return found
     }
+    /// "Installs Rails first", for a starter whose tools aren't here yet.
+    static func first(_ missing: [String]) -> String? { missing.isEmpty ? nil : "Devtop installs \(missing.map(ToolInstall.name).joined(separator: " and ")) first" }
     /// What a starter needs that this Mac doesn't have; empty while still checking.
     static func missing(_ t: ProjectTemplate, _ tools: Set<String>?) -> [String] {
         guard let tools else { return [] }
@@ -63,24 +65,23 @@ struct StarterTile: View {
     let template: ProjectTemplate
     let on: Bool
     var caption: String? = nil
-    var warning = false
     var checkbox = false
     let action: () -> Void
     var body: some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
-                    Label(template.name, systemImage: template.icon).fontWeight(.semibold)
+                    StarterLogo(template: template, side: 22)
+                    Text(template.name).fontWeight(.semibold)
                     Spacer(minLength: 4)
                     if checkbox { Image(systemName: on ? "checkmark.square.fill" : "square").foregroundStyle(on ? Color.accentColor : .secondary) }
                 }
                 Text(caption ?? template.detail).font(.caption)
-                    .foregroundStyle(warning ? Color(nsColor: Tone.warning.color) : .secondary)
+                    .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(10).frame(maxWidth: .infinity, minHeight: 66, alignment: .topLeading).contentShape(Rectangle())
+            .padding(10).frame(maxWidth: .infinity, minHeight: 78, alignment: .topLeading).contentShape(Rectangle())
             .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(on ? Color.accentColor : Color.secondary.opacity(0.35), lineWidth: on ? 2 : 1))
-            .opacity(warning && !on ? 0.7 : 1)
         }
         .buttonStyle(.plain)
     }
@@ -103,9 +104,7 @@ struct StarterPicker: View {
                             ForEach(list) { t in
                                 let missing = Starters.missing(t, tools), n = Starters.uses(t, used)
                                 StarterTile(template: t, on: selection.contains(t.id),
-                                            caption: !missing.isEmpty ? "Needs \(missing.joined(separator: " and "))"
-                                                : n > 0 ? "In \(n) of your projects" : nil,
-                                            warning: !missing.isEmpty, checkbox: true) {
+                                            caption: n > 0 ? "In \(n) of your projects" : Starters.first(missing), checkbox: true) {
                                     if selection.contains(t.id) { selection.remove(t.id) } else { selection.insert(t.id) }
                                 }
                             }

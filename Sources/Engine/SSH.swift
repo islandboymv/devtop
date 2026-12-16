@@ -121,13 +121,22 @@ public enum SSHConfig {
         return ((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []).sorted().filter { matches($0, glob) }.map { dir + "/" + $0 }
     }
 
-    /// Whether the server answers on its SSH port, and how fast. Opens a TCP connection and closes it: no login.
-    public static func reach(_ h: SSHHost, timeout: TimeInterval = 3) -> TimeInterval? {
-        guard h.jump == nil else { return nil } // behind another server: only ssh itself can tell
+    /// Whether a server's SSH port answers.
+    public enum Reach: Sendable, Equatable {
+        case answers(TimeInterval)
+        /// The machine is up and said no: nothing listens there.
+        case refused
+        case silent, noSuchName, noRoute
+        public var time: TimeInterval? { if case .answers(let t) = self { t } else { nil } }
+    }
+    /// Whether the server answers on its SSH port, and how fast. Opens a TCP connection and closes it: no login. Nil behind another server.
+    public static func reach(_ h: SSHHost, timeout: TimeInterval = 3) -> Reach? {
+        guard h.jump == nil else { return nil } // only ssh itself can tell
+        var why = Reach.silent
         let start = Date()
         var hints = addrinfo(ai_flags: 0, ai_family: AF_UNSPEC, ai_socktype: SOCK_STREAM, ai_protocol: 0, ai_addrlen: 0, ai_canonname: nil, ai_addr: nil, ai_next: nil)
         var res: UnsafeMutablePointer<addrinfo>?
-        guard getaddrinfo(h.address, String(h.port ?? 22), &hints, &res) == 0, let first = res else { return nil }
+        guard getaddrinfo(h.address, String(h.port ?? 22), &hints, &res) == 0, let first = res else { return .noSuchName }
         defer { freeaddrinfo(res) }
         var ai: UnsafeMutablePointer<addrinfo>? = first
         while let a = ai {
@@ -136,19 +145,22 @@ public enum SSHConfig {
                 defer { close(fd) }
                 _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
                 let r = connect(fd, a.pointee.ai_addr, a.pointee.ai_addrlen)
-                if r == 0 { return Date().timeIntervalSince(start) }
-                if errno == EINPROGRESS {
+                if r == 0 { return .answers(Date().timeIntervalSince(start)) }
+                if errno == ENETUNREACH || errno == EHOSTUNREACH || errno == ENETDOWN { why = .noRoute }
+                else if errno == ECONNREFUSED { why = .refused }
+                else if errno == EINPROGRESS {
                     var p = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
                     if poll(&p, 1, Int32(timeout * 1000)) == 1 {
                         var err: Int32 = 0; var len = socklen_t(MemoryLayout<Int32>.size)
                         getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len)
-                        if err == 0 { return Date().timeIntervalSince(start) }
+                        if err == 0 { return .answers(Date().timeIntervalSince(start)) }
+                        why = err == ECONNREFUSED ? .refused : err == EHOSTUNREACH || err == ENETUNREACH ? .noRoute : .silent
                     }
                 }
             }
             ai = a.pointee.ai_next
         }
-        return nil
+        return why
     }
 
     /// The command for a stack part that keeps a tunnel open: it fails at once when the local port is taken, notices

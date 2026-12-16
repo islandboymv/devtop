@@ -54,6 +54,8 @@ A process is identified by `ProcKey`, its PID **plus start time**, so a recycled
 | `Paths.swift` | Where data and logs live. |
 | `LocalDomainModels.swift`, `LocalDomainsClient.swift`, `LocalDomainsInstaller.swift` | Local domains: routes, settings, the devtopd and helper clients, installing and removing. |
 | `DNSMessage.swift`, `SystemLookup.swift` | DNS messages, and lookups the way macOS does them (for Setup's checks). |
+| `ProjectPlan.swift`, `ProjectTemplates.swift`, `ToolInstall.swift` | A new project: its apps, their starters, ports and addresses, and the tools they need. |
+| `SSH.swift`, `SSHServers.swift` | SSH config, servers used before, what is wrong with one, how it is doing, keys and tunnels. |
 | `ProjectConfig.swift` | A project's `.devtop.yaml` / `.localdock.yaml`. |
 | `Stop.swift` | Stopping a process safely. |
 

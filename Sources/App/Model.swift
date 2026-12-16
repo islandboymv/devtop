@@ -265,6 +265,9 @@ struct Digest {
     @Published var buildsRequest = false
     /// The run to open there.
     var runRequest: Int?
+    /// A server for the SSH page to open.
+    @Published var serverRequest: String?
+    func showServer(_ alias: String) { closePeek(); show(.ssh); serverRequest = alias }
     func showBuilds(_ project: String, repo: String, run: Int? = nil) { repoRequest = repo; runRequest = run; buildsRequest = true; openProject(project, tab: .git) }
     @Published var diagnosing = false
     @Published var diagnoseSheet = false
@@ -345,6 +348,10 @@ struct Digest {
         stacks.added = { [unowned self] stack, config in
             guard Module.domains.isOn, localDomains.running, !config.domains.isEmpty, localDomains.routes(for: stack.root).isEmpty,
                   let part = stack.parts.first(where: { $0.port != nil }), let port = part.port else { return }
+            if !config.apps.isEmpty { // each app's addresses to the port it has here
+                for a in config.addresses { localDomains.link(project: stack.root, part: a.part, port: stack.parts.first { $0.name == a.part }?.port ?? a.port, domains: a.domains, https: a.https) }
+                return
+            }
             localDomains.link(project: stack.root, part: part.name, port: port, domains: config.domains, https: config.https ?? true)
         }
         domains.addDevtop = { [unowned self] name, port, done in

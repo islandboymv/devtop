@@ -42,6 +42,25 @@ env:
   APP_ENV: local
 ```
 
+A project of several apps lists them, each with its folder. New Project writes this for you:
+
+```yaml
+name: shop
+https: true
+parts:
+  web:
+    folder: web
+    command: npm run dev
+    port: 4100
+    domain: shop.test
+    after: [api]
+  api:
+    folder: api
+    command: php artisan serve --port=8100
+    port: 8100
+    domain: api.shop.test
+```
+
 ### Names
 
 - `shop.test`: exactly that name.

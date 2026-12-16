@@ -379,7 +379,7 @@ struct ProjectsScreen: View {
         .sheet(isPresented: $creating) {
             NewProjectSheet(model: model, stacks: stacks, opened: { r in withAnimation(Motion.content) { opened = r } }, existing: addFolder)
         }
-        .onAppear { if Demo.on, UserDefaults.standard.bool(forKey: "demoNewProject") { creating = true } }
+        .onAppear { if UserDefaults.standard.bool(forKey: "demoNewProject") { creating = true } }
         .onReceive(model.$groupRequest) { g in if let g { groupEditing = g; model.groupRequest = nil } }
         .onReceive(model.$stackRequest) { s in if let s { editing = s; model.stackRequest = nil } }
         .sheet(item: $groupEditing) { g in GroupSheet(model: model, groups: model.groups, stacks: stacks, group: g) }
@@ -1086,6 +1086,7 @@ struct ProjectPage: View {
                     case .overview:
                         VStack(alignment: .leading, spacing: Metrics.section) {
                             if Module.git.isOn { ProjectCICard(root: root, model: model) }
+                            if Module.ssh.isOn { ProjectServerCard(root: root, model: model, stacks: stacks) }
                             ProjectCard(root: root, usage: usage, model: model, git: git, stacks: stacks, stack: stack, suggested: suggested, procs: procs,
                                         servers: servers, agents: agents, insights: insights, cores: cores, ram: ram, onPage: true, edit: edit)
                             BranchPreviewsRow(model: model, stacks: stacks, root: root)

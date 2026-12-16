@@ -15,7 +15,24 @@ import Foundation
 ///     secrets:                   # 1Password references for .env (Health > Fill from 1Password)
 ///       STRIPE_SECRET: op://Dev/Stripe/secret key
 ///
-/// Only this flat shape is read: scalars, `[inline, lists]`, `- block` lists and one level of `key: value` maps.
+/// A project of several apps lists them instead, each with the same settings and its folder:
+///
+///     name: shop
+///     https: true
+///     parts:
+///       api:
+///         folder: api
+///         command: php artisan serve --port=8100
+///         port: 8100
+///         domain: api.shop.test
+///       web:
+///         folder: web
+///         command: npm run dev
+///         port: 4000
+///         domain: shop.test
+///         after: [api]
+///
+/// Otherwise only this flat shape is read: scalars, `[inline, lists]`, `- block` lists and one level of `key: value` maps.
 public struct ProjectConfig: Equatable, Sendable {
     public var name: String?
     public var command: String?
@@ -27,6 +44,10 @@ public struct ProjectConfig: Equatable, Sendable {
     public var autoStart: Bool?
     /// .env keys and the 1Password references (`op://vault/item/field`) their values are read from.
     public var secrets: [String: String] = [:]
+
+    /// The apps of a project that has several, in the file's order.
+    public var apps: [App] = []
+    public struct App: Equatable, Sendable { public var name: String, folder: String, after: [String], config: ProjectConfig }
 
     public static let files = [".devtop.yaml", ".devtop.yml", ".localdock.yaml", ".localdock.yml"]
 
@@ -40,6 +61,7 @@ public struct ProjectConfig: Equatable, Sendable {
     /// The command line, quoted for the shell.
     public var commandLine: String? {
         guard let command, !command.isEmpty else { return nil }
+        if args.isEmpty { return command } // a whole command line, as typed
         return ([command] + args).map(Shell.quote).joined(separator: " ")
     }
     /// The stack part this describes.
@@ -47,7 +69,37 @@ public struct ProjectConfig: Equatable, Sendable {
         commandLine.map { StackPart(name: "app", command: $0, port: port, env: env.isEmpty ? nil : env) }
     }
 
+    /// Every part this describes: the apps it lists, or the one it is.
+    public var parts: [StackPart] {
+        apps.isEmpty ? part.map { [$0] } ?? [] : apps.compactMap { a in
+            a.config.part.map { var p = $0; p.name = a.name; p.folder = a.folder; p.after = a.after.isEmpty ? nil : a.after; return p }
+        }
+    }
+    /// Which addresses go to which part.
+    public var addresses: [(part: String, port: UInt16, domains: [String], https: Bool)] {
+        apps.compactMap { a in a.config.port.flatMap { a.config.domains.isEmpty ? nil : (a.name, $0, a.config.domains, a.config.https ?? https ?? true) } }
+    }
+
+    /// The `parts:` block, cut out of the file: each app's name and its own settings, moved back to the left edge.
+    static func split(_ text: String) -> (rest: String, apps: [(name: String, text: String)]) {
+        var rest: [String] = [], apps: [(String, [String])] = [], inside = false, depth = 0
+        for raw in text.components(separatedBy: "\n") {
+            let line = raw.replacingOccurrences(of: "\t", with: "  "), t = line.trimmingCharacters(in: .whitespaces), pad = line.prefix { $0 == " " }.count
+            if t.isEmpty || t.hasPrefix("#") { continue }
+            if pad == 0 { inside = t == "parts:"; depth = 0; if !inside { rest.append(raw) }; continue }
+            guard inside else { rest.append(raw); continue }
+            if depth == 0 { depth = pad }
+            if pad <= depth { if t.hasSuffix(":") { apps.append((MiniYAML.unquote(t.dropLast()), [])) } }
+            else if !apps.isEmpty { apps[apps.count - 1].1.append(line) }
+        }
+        return (rest.joined(separator: "\n"), apps.map { a in
+            let cut = a.1.map { $0.prefix { $0 == " " }.count }.min() ?? 0
+            return (a.0, a.1.map { String($0.dropFirst(cut)) }.joined(separator: "\n"))
+        })
+    }
+
     public static func parse(_ text: String) -> ProjectConfig {
+        let (text, apps) = split(text)
         let y = MiniYAML.parse(text)
         var c = ProjectConfig()
         c.name = y["name"]?.string
@@ -64,6 +116,12 @@ public struct ProjectConfig: Equatable, Sendable {
         c.https = ssl.map { ["true", "yes", "on", "1"].contains($0) }
         if (y["ssl_mode"]?.string).map({ $0 == "none" }) == true { c.https = false }
         c.secrets = y["secrets"]?.map ?? [:]
+        c.apps = apps.map { a in
+            let m = MiniYAML.parse(a.text), f = (m["folder"]?.string ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            // A folder outside the project is left out: the file may come from anywhere.
+            return App(name: a.name, folder: f == "." || f.split(separator: "/").contains("..") ? "" : f, after: m["after"]?.list ?? [], config: parse(a.text))
+        }
+        for d in c.apps.flatMap(\.config.domains) where seen.insert(d).inserted { c.domains.append(d) }
         c.autoStart = (y["auto_start"] ?? y["autostart"])?.string.map { ["true", "yes", "on", "1"].contains($0.lowercased()) }
         return c
     }

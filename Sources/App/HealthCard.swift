@@ -340,7 +340,7 @@ struct HealthCard: View {
             }
         }
         // Addresses the project's .devtop.yaml names, when local domains are set up here.
-        if Module.domains.isOn, model.localDomains.installed, let cfg = ProjectConfig.load(r), !cfg.domains.isEmpty,
+        if Module.domains.isOn, model.localDomains.installed, let cfg = ProjectConfig.load(r), !cfg.domains.isEmpty, cfg.apps.isEmpty,
            let port = cfg.port ?? stack?.parts.first?.port {
             let have = Set(model.localDomains.routes.map(\.domain))
             let missing = cfg.domains.filter { !have.contains($0) }
@@ -348,6 +348,16 @@ struct HealthCard: View {
                                            detail: missing.isEmpty ? cfg.domains.joined(separator: ", ") + " set up" : missing.joined(separator: ", ") + " from .devtop.yaml not set up",
                                            ok: missing.isEmpty),
                               action: missing.isEmpty ? nil : .addDomains(missing, port: port, https: cfg.https ?? true)))
+        }
+        // The same for a project of several apps: each app's own addresses, to the port it has here.
+        if Module.domains.isOn, model.localDomains.installed, let cfg = ProjectConfig.load(r), !cfg.apps.isEmpty {
+            let have = Set(model.localDomains.routes.map(\.domain))
+            for x in cfg.addresses {
+                let missing = x.domains.filter { !have.contains($0) }
+                guard !missing.isEmpty else { continue }
+                items.append(Item(check: .init(id: "domains-" + x.part, title: "Address of \(x.part)", detail: missing.joined(separator: ", ") + " from .devtop.yaml not set up", ok: false),
+                                  action: .addDomains(missing, port: stack?.parts.first { $0.name == x.part }?.port ?? x.port, https: x.https)))
+            }
         }
         let sorted = items.sorted { (!$0.check.ok ? 0 : 1) < (!$1.check.ok ? 0 : 1) }
         model.healthSummary.record(r, sorted.filter { !$0.check.ok }.count)

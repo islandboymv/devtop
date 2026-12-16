@@ -54,7 +54,9 @@ Only when you click **Start Fix**, Devtop runs the agent you chose (Claude Code,
 
 ### Scheduled tasks, dumps, Xdebug and SSH
 
-Scheduled tasks run the commands you set, only while Devtop is open; their output goes to Devtop's log folder. Catching dumps runs a small PHP listener on 127.0.0.1:8139 while Devtop is open; dumps are kept in memory only, never written to disk. For PHP that Devtop starts, it adds environment variables (and a folder of one-line ini files in Devtop's folder) to send dumps there or load Xdebug; your project, php.ini and Herd's settings are not changed. Installing Xdebug for Homebrew's PHP runs Homebrew's `pecl`, which downloads Xdebug from pecl.php.net, only when you confirm it. The SSH screen reads `~/.ssh/config`, the files it includes, and the `.pub` files in `~/.ssh`. It never reads private keys. To see whether a server answers, it opens a connection to its SSH port and closes it without logging in.
+Scheduled tasks run the commands you set, only while Devtop is open; their output goes to Devtop's log folder. Catching dumps runs a small PHP listener on 127.0.0.1:8139 while Devtop is open; dumps are kept in memory only, never written to disk. For PHP that Devtop starts, it adds environment variables (and a folder of one-line ini files in Devtop's folder) to send dumps there or load Xdebug; your project, php.ini and Herd's settings are not changed. Installing Xdebug for Homebrew's PHP runs Homebrew's `pecl`, which downloads Xdebug from pecl.php.net, only when you confirm it.
+
+SSH reads `~/.ssh/config` and the files it includes, the server names in `known_hosts` and the `.pub` files in `~/.ssh`. To see whether a server answers, it opens a connection to its SSH port and closes it. It never opens a private key itself: signing in, tunnels and checking a key for a passphrase are done by macOS's own `ssh` and `ssh-keygen`. When you open a server, press Check or try a key, Devtop signs in with your own ssh setup and asks how the machine is doing (uptime, memory, disks, updates, failed services, containers, listening ports, certificate dates). It changes nothing there, never confirms a new server for you, and keeps the answer in memory only. Saving a server adds its lines to `~/.ssh/config`, after copying the file to `config.before-devtop`.
 
 ### Database servers
 
@@ -75,6 +77,6 @@ Devtop makes network requests only:
 - to a repository's own remotes, when you press Fetch, Pull, Push or Publish,
 - to GitHub, through its `gh` command, while a project's Overview or CI/CD page is open (Settings turns it off for Overview), when you press Check CI/CD, and after a push made in Devtop until its runs have finished (at most an hour),
 - for reverse DNS on the Network screen, to show host names,
-- while SSH is open, to each server in your SSH config on its SSH port, to see whether it answers (no login),
+- while SSH is open, to each server in your SSH config on its SSH port, to see whether it answers (no login); when you open a server, press Check or try a key, it signs in with ssh,
 - when you click **Share** on a part: Devtop runs Cloudflare's `cloudflared` quick tunnel, which connects to Cloudflare and gives that one server a temporary public address until you stop it or quit Devtop. Anyone with the address can reach the server meanwhile. Nothing is shared until you click,
 - once a day, to fetch the update feed (`appcast.xml`) from the project website. Sparkle sends no personal data or system profile; you can turn checks off in Settings › General.

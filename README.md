@@ -70,7 +70,7 @@ devtop mcp             # Devtop's tools for coding agents (MCP over stdio)
 
 **PHP, without the setup.** `dump()` lands on the project's Dumps tab with the request and line it came from; Xdebug switches on for one part at a time from its ⋯ menu. Neither changes a file in the project.
 
-**Tasks, servers and backups.** Scheduled tasks on each project's Jobs tab (with catch-up after sleep and the output of every run), the servers in `~/.ssh/config` with tunnels that start with your project, and one file with all your settings for another Mac.
+**Tasks, servers and backups.** Scheduled tasks on each project's Jobs tab (with catch-up after sleep and the output of every run), your servers (how each is doing, its logs and tunnels to its databases, next to the project deployed there), and one file with all your settings for another Mac.
 
 **Git without leaving.** Every project has a Git tab: see what changed, commit the files you tick, pull, push and switch branches, also when its folder holds several repositories or is one app of a monorepo. After a pull, Devtop lists the packages, migrations and settings the project now needs. The CI/CD page shows GitHub Actions runs, with the log of what failed. The Git screen shows every repository with work not committed or pushed.
 

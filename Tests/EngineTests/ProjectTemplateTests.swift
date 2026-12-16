@@ -46,7 +46,7 @@ final class ProjectTemplateTests: XCTestCase {
         XCTAssertTrue(ProjectTemplate.validName("shop-web2"))
         XCTAssertFalse(ProjectTemplate.validName("Shop Web"))
         XCTAssertFalse(ProjectTemplate.validName("2shop"))
-        XCTAssertEqual(ProjectTemplate.config(name: "shop", command: "npm run dev", port: 4021, domain: "shop.test"), "name: shop\ncommand: npm run dev\nport: 4021\ndomain: shop.test\nhttps: true\n")
+XCTAssertEqual(ProjectPlan(name: "shop", parent: "/x", apps: [.init(name: "web", template: ProjectTemplate.all[0], port: 4021)], domains: true).config, "name: shop\ncommand: npm run dev\nport: 4021\ndomain: shop.test\nhttps: true\n")
     }
 }
 
@@ -326,5 +326,140 @@ final class PhoneTrustTests: XCTestCase {
         let content = try XCTUnwrap((plist?["PayloadContent"] as? [[String: Any]])?.first)
         XCTAssertEqual(content["PayloadType"] as? String, "com.apple.security.root")
         XCTAssertEqual(content["PayloadContent"] as? Data, der)
+    }
+}
+
+final class ToolInstallTests: XCTestCase {
+    func testWhatEachToolNeeds() {
+        func plan(_ m: [String], has: Set<String> = [], brew: Bool = true, nvm: String? = nil) -> ToolInstall? { ToolInstall.plan(m, has: has, brew: brew, nvm: nvm) }
+        XCTAssertNil(plan([])); XCTAssertNil(plan(["cobol"]))
+        XCTAssertEqual(plan(["php", "composer"])?.command, "brew install php composer"); XCTAssertEqual(plan(["php", "composer"])?.title, "PHP and Composer")
+        XCTAssertEqual(plan(["rails"])?.command, "brew install ruby && gem install rails --no-document")
+        XCTAssertEqual(plan(["rails"], has: ["ruby"], brew: false), ToolInstall(title: "Rails", command: "gem install rails --no-document", needsHomebrew: false), "a Ruby that is new enough is kept")
+        XCTAssertEqual(plan(["go"], brew: false)?.needsHomebrew, true)
+        XCTAssertEqual(plan(["node"], brew: false, nvm: "/w/nvm.sh")?.command, "source /w/nvm.sh && nvm install --lts && nvm alias default 'lts/*'")
+        for t in Set(ProjectTemplate.all.flatMap(\.needs)) { XCTAssertNotNil(plan([t]), "every starter's tools can be installed: \(t)") }
+    }
+    /// A `ruby` that keeps its gems in a folder off the PATH, as Homebrew's does, beside a `rails` that only says to install it.
+    func testRailsIsFoundWhereGemsPutIt() throws {
+        let dir = NSTemporaryDirectory() + "gems-\(UUID().uuidString)"; defer { try? FileManager.default.removeItem(atPath: dir) }
+        func tool(_ p: String, _ t: String) throws {
+            try FileManager.default.createDirectory(atPath: (dir + "/" + p as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+            try ("#!/bin/sh\n" + t).write(toFile: dir + "/" + p, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir + "/" + p)
+        }
+        try tool("bin/ruby", "printf %s '\(dir)/gems'"); try tool("bin/rails", "echo 'Rails is not currently installed'")
+        func run() throws -> String {
+            let p = Process(), out = Pipe(); p.executableURL = URL(fileURLWithPath: "/bin/zsh")
+            p.arguments = ["-c", "PATH='\(dir)/bin':$PATH; " + ProjectTemplate.all.first { $0.id == "rails" }!.command("shop")]
+            p.standardOutput = out; p.standardError = Pipe(); try p.run(); let d = out.fileHandleForReading.readDataToEndOfFile(); p.waitUntilExit(); return String(decoding: d, as: UTF8.self)
+        }
+        XCTAssertEqual(try run(), "", "not the stub")
+        try tool("gems/rails", "echo made $2"); XCTAssertEqual(try run(), "made shop\n")
+    }
+}
+
+/// A project of several apps, made with stand-in generators.
+final class ProjectPlanTests: XCTestCase {
+    var dir = ""
+    override func setUp() { dir = NSTemporaryDirectory() + "plan-\(UUID().uuidString.prefix(8))"; try! FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true) }
+    override func tearDown() { try? FileManager.default.removeItem(atPath: dir) }
+    func template(_ id: String) -> ProjectTemplate { ProjectTemplate.all.first { $0.id == id }! }
+    func bakery(domains: Bool = true) -> ProjectPlan {
+        ProjectPlan(name: "bakery", parent: dir, apps: [.init(name: "web", template: template("next"), port: 4101), .init(name: "admin", template: template("vite"), port: 4102),
+                                                        .init(name: "mobile", template: template("expo"), port: 4103), .init(name: "api", template: template("laravel"), port: 8101)], domains: domains)
+    }
+
+    func testEachAppKnowsItsPlace() {
+        let p = bakery()
+        XCTAssertEqual(p.apps.map { p.domain($0) }, ["bakery.test", "admin.bakery.test", nil, "api.bakery.test"])
+        XCTAssertEqual(p.apps.map { p.env($0) }, [["NEXT_PUBLIC_API_URL=https://api.bakery.test"], ["VITE_API_URL=https://api.bakery.test"], ["EXPO_PUBLIC_API_URL=https://api.bakery.test"],
+                                                  ["APP_URL=https://api.bakery.test", "SERVER_PORT=8101"]])
+        XCTAssertEqual(p.parts.map(\.after), [["api"], ["api"], ["api"], nil])
+        XCTAssertEqual(p.parts[3].env, ["FRONTEND_URL": "https://bakery.test,https://admin.bakery.test"])
+        XCTAssertEqual(p.parts.map(\.folder), ["web", "admin", "mobile", "api"])
+        XCTAssertNil(StartOrder.problem(p.parts), "the order can be used")
+        XCTAssertEqual(bakery(domains: false).env(bakery().apps[0]).first, "NEXT_PUBLIC_API_URL=http://localhost:8101")
+        var twice = p; twice.apps[1].name = "web"
+        XCTAssertNotNil(twice.problem(twice.apps[1])); XCTAssertNil(p.problem(p.apps[0]))
+        let alone = ProjectPlan(name: "kiln", parent: dir, apps: [.init(name: "web", template: template("laravel"), port: 8102)], domains: true)
+        XCTAssertEqual(alone.domain(alone.apps[0]), "kiln.test"); XCTAssertEqual(alone.root(alone.apps[0]), dir + "/kiln"); XCTAssertNil(alone.parts[0].env)
+    }
+
+    func testATeammateGetsTheSameProject() throws {
+        let p = bakery(), c = ProjectConfig.parse(p.config)
+        XCTAssertEqual(c.name, "bakery")
+        XCTAssertEqual(c.parts, p.parts)
+        XCTAssertEqual(c.domains, ["bakery.test", "admin.bakery.test", "api.bakery.test"])
+        XCTAssertEqual(c.addresses.map(\.part), ["web", "admin", "api"]); XCTAssertTrue(c.addresses.allSatisfy(\.https))
+        try p.config.write(toFile: dir + "/.devtop.yaml", atomically: true, encoding: .utf8)
+        XCTAssertEqual(StackSuggest.parts(root: dir, registry: nil), p.parts)
+        // One app's command is a whole command line.
+        XCTAssertEqual(ProjectConfig.parse("command: npm run dev\nport: 4000").part?.command, "npm run dev")
+        // A file from elsewhere can't send a part outside the project.
+        XCTAssertEqual(ProjectConfig.parse("parts:\n  a:\n    folder: ../../elsewhere\n    command: ls").parts.first?.folder, "")
+    }
+
+    func testMakingSeveralApps() throws {
+        // Generators that behave like the real ones: one starts its own repository, one leaves a dev script to pin.
+        let web = ProjectTemplate(id: "next", name: "Next.js", detail: "", icon: "", language: "", create: #"mkdir {name} && git init -q {name} && echo '{"scripts":{"dev": "next dev"}}' > {name}/package.json"#,
+                                  run: "npm run dev", pin: (#""dev": "next dev"#, #""dev": "next dev -p {port}"#), needs: [])
+        let api = ProjectTemplate(id: "express", name: "Express", detail: "", icon: "", language: "", create: "mkdir {name}", run: "PORT={port} npm run dev", needs: [])
+        let p = ProjectPlan(name: "orchard", parent: dir, apps: [.init(name: "web", template: web, port: 4111), .init(name: "api", template: api, port: 8111)], domains: false)
+        try p.prepare()
+        for a in p.apps {
+            let r = GitCLI.launch("/bin/sh", ["-c", p.command(a)], environment: ProcessInfo.processInfo.environment, timeout: 20)
+            XCTAssertEqual(r.status, 0, r.err); p.finish(a)
+        }
+        try p.writeConfig(); p.startRepository()
+        func read(_ f: String) -> String { (try? String(contentsOfFile: dir + "/orchard/" + f, encoding: .utf8)) ?? "" }
+        XCTAssertTrue(read("web/package.json").contains("next dev -p 4111"))
+        XCTAssertEqual(read("web/.env").trimmingCharacters(in: .whitespacesAndNewlines), "NEXT_PUBLIC_API_URL=http://localhost:8111")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir + "/orchard/web/.git"), "one repository for the project")
+        let status = GitCLI.run(dir + "/orchard", ["status", "--porcelain", "-uall"])
+        XCTAssertTrue(String(decoding: status.data, as: UTF8.self).contains("web/package.json")); XCTAssertFalse(String(decoding: status.data, as: UTF8.self).contains(".env"))
+        XCTAssertThrowsError(try p.prepare(), "a folder that exists is never written over")
+    }
+
+    func testPorts() {
+        let r = PortRegistry(markdown: "# Ports — `~/dev`\n\nNext free: Choir FE **3014** · Choir BE **8014** · other FE **4023** · other BE **8142**.\n\n| Port | Project | Service |\n|---|---|---|\n| 4024 | kiln | web |\n")
+        XCTAssertEqual(ProjectPlan.port(.web, registry: r, taken: []), 4023)
+        XCTAssertEqual(ProjectPlan.port(.web, registry: r, taken: [4023]), 4025)
+        XCTAssertEqual(ProjectPlan.port(.api, registry: r, taken: []), 8142)
+        XCTAssertEqual(ProjectPlan.port(.api, registry: nil, taken: [8100]), 8101)
+        XCTAssertEqual(ProjectPlan.port(.mobile, registry: nil, taken: []), 4100)
+    }
+
+    /// The real generators, side by side in one project. Slow and online: DEVTOP_GENERATORS=1 swift test --filter RealMonorepo
+    func testRealMonorepo() throws {
+        guard ProcessInfo.processInfo.environment["DEVTOP_GENERATORS"] == "1" else { throw XCTSkip("set DEVTOP_GENERATORS=1") }
+        let p = ProjectPlan(name: "bakery", parent: dir, apps: [.init(name: "web", template: template("next"), port: 4101), .init(name: "api", template: template("laravel"), port: 8101),
+                                                               .init(name: "orders", template: template("express"), port: 8103), .init(name: "oven", template: template("fastapi"), port: 8104),
+                                                               .init(name: "mobile", template: template("expo"), port: 4103)], domains: false)
+        try p.prepare()
+        for a in p.apps {
+            let q = Process(); q.executableURL = URL(fileURLWithPath: "/bin/zsh"); q.arguments = Shell.userArgs(p.command(a))
+            var env = ProcessInfo.processInfo.environment; env["CI"] = "1"; env["npm_config_yes"] = "true"; q.environment = env
+            let log = dir + "/\(a.name).log"; FileManager.default.createFile(atPath: log, contents: nil)
+            q.standardInput = FileHandle.nullDevice; q.standardOutput = FileHandle(forWritingAtPath: log); q.standardError = q.standardOutput
+            try q.run(); q.waitUntilExit(); p.finish(a)
+            XCTAssertEqual(q.terminationStatus, 0, a.template.name + "\n" + ((try? String(contentsOfFile: log, encoding: .utf8)) ?? "").suffix(800))
+            if a.template.pin != nil { XCTAssertTrue(((try? String(contentsOfFile: p.root(a) + "/package.json", encoding: .utf8)) ?? "").contains("\(a.port!)"), "\(a.name) isn't pinned") }
+            XCTAssertFalse(FileManager.default.fileExists(atPath: p.root(a) + "/.git"), a.name)
+        }
+        let files = String(decoding: GitCLI.run(p.root, ["status", "--porcelain", "-uall"]).data, as: UTF8.self)
+        for a in p.apps { XCTAssertTrue(files.contains("?? \(a.name)/"), a.name) }
+        XCTAssertFalse(files.contains("node_modules/") || files.contains("vendor/") || files.contains("/.env\n"), String(files.prefix(600)))
+        // The small APIs answer, and only the project's own website may call them.
+        for name in ["orders", "oven"] {
+            let a = p.apps.first { $0.name == name }!, q = Process(); q.executableURL = URL(fileURLWithPath: "/bin/zsh")
+            q.arguments = Shell.userArgs("cd \(Shell.quote(p.root(a))) && export FRONTEND_URL=http://localhost:4101 && exec \(name == "orders" ? "env PORT=8103 node index.js" : ".venv/bin/uvicorn main:app --port 8104")")
+            q.standardOutput = FileHandle.nullDevice; q.standardError = FileHandle.nullDevice; try q.run(); defer { q.terminate(); q.waitUntilExit() }
+            var out = ""
+            for _ in 0..<40 where !out.contains("200") { usleep(250_000); out = String(decoding: GitCLI.launch("/usr/bin/curl", ["-si", "-H", "Origin: http://localhost:4101", "http://127.0.0.1:\(a.port!)/"], environment: [:], timeout: 5).data, as: UTF8.self) }
+            XCTAssertTrue(out.lowercased().contains("access-control-allow-origin: http://localhost:4101"), name + out)
+            let other = String(decoding: GitCLI.launch("/usr/bin/curl", ["-si", "-H", "Origin: http://elsewhere.example", "http://127.0.0.1:\(a.port!)/"], environment: [:], timeout: 5).data, as: UTF8.self)
+            XCTAssertFalse(other.contains("elsewhere.example"), name)
+        }
     }
 }

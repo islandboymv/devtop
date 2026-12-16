@@ -46,11 +46,14 @@ public struct ProjectTemplate: Sendable, Identifiable, Equatable {
               create: "npx --yes create-react-router@latest {name} --yes --no-git-init --install",
               run: "npm run dev", pin: (#""dev": "react-router dev"#, #""dev": "react-router dev --port {port}"#), needs: ["node"], detects: ["Remix", "React Router"]),
         .init(id: "express", name: "Express", detail: "A small Node API", icon: "server.rack", language: "JavaScript",
-              create: #"mkdir {name} && cd {name} && npm init -y >/dev/null && npm install express && printf '%s\n' "const express = require('express');" "const app = express();" "app.get('/', (req, res) => res.json({ ok: true }));" "const port = process.env.PORT || 3000;" "app.listen(port, () => console.log('Listening on ' + port));" > index.js && npm pkg set scripts.dev='node --watch index.js'"#,
+              create: #"mkdir {name} && cd {name} && npm init -y >/dev/null && npm install express cors && printf '%s\n' "const express = require('express');" "const cors = require('cors');" "const app = express();" "// The websites that may call this from a browser, set by Devtop." "app.use(cors({ origin: (process.env.FRONTEND_URL || '').split(',').filter(Boolean) }));" "app.use(express.json());" "app.get('/', (req, res) => res.json({ ok: true }));" "const port = process.env.PORT || 3000;" "app.listen(port, () => console.log('Listening on ' + port));" > index.js && npm pkg set scripts.dev='node --watch index.js'"#,
               run: "PORT={port} npm run dev", needs: ["node"], detects: ["Express", "Node.js"]),
         .init(id: "nest", name: "NestJS", detail: "A structured TypeScript API", icon: "building.columns", language: "JavaScript",
               create: "npx --yes @nestjs/cli@latest new {name} --package-manager npm --skip-git",
               run: "PORT={port} npm run start:dev", needs: ["node"]),
+        .init(id: "expo", name: "Expo", detail: "A phone app for iOS and Android with React Native", icon: "iphone", language: "JavaScript",
+              create: "npx --yes create-expo-app@latest {name} --yes --template default",
+              run: "npx expo start --port {port}", needs: ["node"]),
         .init(id: "laravel", name: "Laravel", detail: "PHP with its first-party starter", icon: "l.square", language: "PHP",
               create: "composer create-project --no-interaction laravel/laravel {name}",
               run: "php artisan serve --port={port}", needs: ["php", "composer"], laravel: true),
@@ -61,15 +64,30 @@ public struct ProjectTemplate: Sendable, Identifiable, Equatable {
               create: "mkdir {name} && cd {name} && python3 -m venv .venv && .venv/bin/pip install -q django && .venv/bin/django-admin startproject config . && .venv/bin/pip freeze > requirements.txt",
               run: ".venv/bin/python manage.py runserver {port}", needs: ["python3"]),
         .init(id: "fastapi", name: "FastAPI", detail: "A Python API with its own virtual environment", icon: "p.square", language: "Python",
-              create: #"mkdir {name} && cd {name} && python3 -m venv .venv && .venv/bin/pip install -q fastapi 'uvicorn[standard]' && printf '%s\n' 'from fastapi import FastAPI' '' 'app = FastAPI()' '' '' '@app.get("/")' 'def home():' '    return {"ok": True}' > main.py && .venv/bin/pip freeze > requirements.txt"#,
+              create: #"mkdir {name} && cd {name} && python3 -m venv .venv && .venv/bin/pip install -q fastapi 'uvicorn[standard]' && printf '%s\n' 'import os' '' 'from fastapi import FastAPI' 'from fastapi.middleware.cors import CORSMiddleware' '' 'app = FastAPI()' '# The websites that may call this from a browser, set by Devtop.' 'origins = [o for o in os.getenv("FRONTEND_URL", "").split(",") if o]' 'app.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["*"], allow_headers=["*"])' '' '' '@app.get("/")' 'def home():' '    return {"ok": True}' > main.py && .venv/bin/pip freeze > requirements.txt"#,
               run: ".venv/bin/uvicorn main:app --reload --port {port}", needs: ["python3"]),
         .init(id: "rails", name: "Rails", detail: "Ruby on Rails, the minimal setup", icon: "tram", language: "Ruby",
-              create: "rails new {name} --skip-git --minimal",
+              // Where gems put their commands, which is often not on the PATH; macOS's own `rails` only says to install it.
+              create: "\"$(ruby -e 'print Gem.bindir')/rails\" new {name} --skip-git --minimal",
               run: "bin/rails server -p {port}", needs: ["rails"]),
         .init(id: "go", name: "Go", detail: "A web server on the standard library", icon: "g.square", language: "Go",
               create: #"mkdir {name} && cd {name} && go mod init {name} && printf '%s\n' 'package main' '' 'import (' '    "fmt"' '    "net/http"' '    "os"' ')' '' 'func main() {' '    http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { fmt.Fprintln(w, "ok") })' '    port := os.Getenv("PORT")' '    if port == "" {' '        port = "8080"' '    }' '    fmt.Println("Listening on " + port)' '    http.ListenAndServe(":"+port, nil)' '}' > main.go && gofmt -w main.go"#,
               run: "PORT={port} go run .", needs: ["go"], detects: ["Go", "Gin", "Echo", "Fiber", "chi"]),
     ]
+    public enum Kind: String, Sendable { case web, api, mobile }
+    /// What it makes: a website, something behind one, or a phone app. Laravel and Rails can be either; beside a website they are its API.
+    public var kind: Kind {
+        switch id { case "express", "nest", "laravel", "symfony", "django", "fastapi", "rails", "go": .api; case "expo": .mobile; default: .web }
+    }
+    /// Its logo in Simple Icons, when it has one.
+    public var logo: String? {
+        ["next": "nextdotjs", "vite": "vite", "nuxt": "nuxt", "sveltekit": "svelte", "astro": "astro", "react-router": "react", "express": "express", "nest": "nestjs", "laravel": "laravel",
+         "symfony": "symfony", "django": "django", "fastapi": "fastapi", "rails": "rubyonrails", "go": "go", "expo": "expo"][id]
+    }
+    /// The setting a page reads its API's address from. Frameworks only pass names like these on to the browser.
+    public var apiKey: String? {
+        ["next": "NEXT_PUBLIC_API_URL", "vite": "VITE_API_URL", "react-router": "VITE_API_URL", "nuxt": "NUXT_PUBLIC_API_URL", "sveltekit": "PUBLIC_API_URL", "astro": "PUBLIC_API_URL", "expo": "EXPO_PUBLIC_API_URL"][id]
+    }
     /// The six shown before a developer has said what they use and Devtop has found nothing of theirs.
     public static let defaults = ["next", "vite", "astro", "laravel", "express", "fastapi"]
 
@@ -100,13 +118,6 @@ public struct ProjectTemplate: Sendable, Identifiable, Equatable {
         return (try? out.write(toFile: root + "/package.json", atomically: true, encoding: .utf8)) != nil && out != text
     }
 
-    /// The project's `.devtop.yaml`, so a teammate who clones it gets the same command, port and address.
-    public static func config(name: String, command: String, port: UInt16, domain: String?) -> String {
-        var y = "name: \(name)\ncommand: \(command)\nport: \(port)\n"
-        if let domain { y += "domain: \(domain)\nhttps: true\n" }
-        return y
-    }
-
     /// Folder names the generators accept: lowercase letters, digits and hyphens.
     public static func validName(_ s: String) -> Bool {
         !s.isEmpty && s.count <= 60 && s.first!.isLetter && s.allSatisfy { ($0.isASCII && ($0.isLowercase || $0.isNumber)) || $0 == "-" } && !s.hasSuffix("-")
@@ -115,12 +126,13 @@ public struct ProjectTemplate: Sendable, Identifiable, Equatable {
 
 /// Which command-line tools this Mac has, found the way a terminal finds them (nvm, Herd, asdf, mise, Homebrew…).
 public enum ToolCheck {
-    /// One shell for all of them. Rails is run rather than looked up: macOS ships a `rails` stub that only says to
+    /// One shell for all of them, "ruby" meaning one new enough for Rails. Rails is run rather than looked up: macOS ships a `rails` stub that only says to
     /// install it.
     public static func available(_ tools: Set<String>) -> Set<String> {
         guard !tools.isEmpty else { return [] }
         let probes = tools.sorted().map { t in
-            t == "rails" ? "rails -v 2>/dev/null | grep -qE '^Rails [0-9]' && echo rails"
+            t == "rails" ? "\"$(ruby -e 'print Gem.bindir' 2>/dev/null)/rails\" -v 2>/dev/null </dev/null | grep -qE '^Rails [0-9]' && echo rails"
+                : t == "ruby" ? "ruby -e 'exit((RUBY_VERSION.split(\".\").map(&:to_i) <=> [3, 2]) >= 0)' 2>/dev/null && echo ruby" // new enough for Rails
                          : "command -v \(Shell.quote(t)) >/dev/null 2>&1 && echo \(Shell.quote(t))"
         }.joined(separator: "; ")
         let p = Process(), out = Pipe()

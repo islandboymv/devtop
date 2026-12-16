@@ -44,7 +44,7 @@ enum Module: String, CaseIterable, Identifiable {
         case .alerts: "Notices processes stuck at high CPU or with memory that keeps climbing."
         case .storage: "What developer caches and build folders use, and what is safe to clean."
         case .mail: "Catches the email your projects send on 127.0.0.1, port 8135, so you can read it in Devtop and nothing reaches real inboxes."
-        case .ssh: "The servers in your ~/.ssh/config: whether each answers, one click into a terminal, and tunnels to their databases that start and stop with your projects. Reads only the config and public keys."
+        case .ssh: "Your servers: how each is doing, what is wrong when one doesn't answer, one click into a terminal, and tunnels to their databases. Finds the ones you have used before. Never reads a private key, and signs in only when you open a server or press Check."
         case .git: "Commit, pull, push and switch branches from a project's Git tab, also when it holds several repositories, and see every project with unsaved or unpushed work on Git. Runs git on this Mac with the sign-in it already has. CI/CD shows GitHub Actions runs and their logs, read with GitHub's gh."
         }
     }

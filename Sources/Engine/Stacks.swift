@@ -156,7 +156,7 @@ public enum StackSuggest {
         }
         var out: [StackPart] = []
         // The project's own .devtop.yaml (or LocalDock's .localdock.yaml) says exactly what to run.
-        if let c = ProjectConfig.load(root), let p = c.part { return [p] }
+        if let c = ProjectConfig.load(root), !c.parts.isEmpty { return c.parts }
         // Procfiles say exactly what to run.
         for f in ["Procfile.dev", "Procfile"] {
             guard let text = try? String(contentsOfFile: root + "/" + f, encoding: .utf8) else { continue }
