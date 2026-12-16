@@ -51,18 +51,16 @@ struct PortsScreen: View {
                   text: model.query.isEmpty ? "Ports appear here as soon as a process starts listening." : "No port matches this search. Try port:3000 or project:name.")
         } else {
             Screen {
-                // The view switch at the top, like History's range, with a line on what the view shows.
+                summary(page, d)
+                // The view switch under the figures, on the left, as on Domains.
                 // The map needs an app to draw; without one the list shows, and there is nothing to switch to.
                 let mappable = !FlowMap.apps(d).isEmpty
                 if mappable {
                     ScreenBar {
-                        Spacer(minLength: 0)
-                    } trailing: {
-                        Group { Segments(["List", "Map"], selection: $tab, width: 72) { $0 } }
+                        Group { Segments(["List", "Map"], selection: $tab, width: 82) { $0 } }
                             .help("List: every port open on this Mac, by who owns it. Map: which address reaches which app, and the data each one uses.")
-                    }
+                    } trailing: { EmptyView() }
                 }
-                summary(page, d)
                 if tab == "Map" && mappable {
                     FlowMap(model: model, digest: d, domains: domains, full: true)
                 } else {

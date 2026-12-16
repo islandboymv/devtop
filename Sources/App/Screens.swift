@@ -459,6 +459,8 @@ struct HistoryScreen: View {
     @State private var checks: [History.Check] = []
     var body: some View {
         Screen {
+                // The figures first, then what they and the charts are about, as on every other page.
+                if model.history != nil, points.count >= 2 { summary }
                 ScreenBar {
                     MenuPicker(options: [History.system] + totals.map(\.project), selection: $selected) {
                         $0 == History.system ? "This Mac" : ProjectName.short($0)
@@ -470,7 +472,6 @@ struct HistoryScreen: View {
                 if model.history == nil { Empty(title: "History is unavailable", icon: "chart.xyaxis.line", text: "The history file could not be opened.") }
                 else if points.count < 2 { Empty(title: "Collecting history", icon: "chart.xyaxis.line", text: "One point is saved each minute while the app runs. Come back in a few minutes.").frame(height: 220) }
                 else {
-                    summary
                     NotesCard(notes: HistoryAnalysis.notes(points: points, totals: totals, builds: builds, scope: selected, since: Date().addingTimeInterval(-shown.seconds)), model: model) { selected = $0 }
                     CardGrid(count: 2, minimum: 460) {
                         chart("CPU", "%", Theme.cpu) { $0.cpu }
