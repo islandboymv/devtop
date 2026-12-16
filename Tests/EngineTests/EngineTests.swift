@@ -37,6 +37,21 @@ final class EngineTests: XCTestCase {
         XCTAssertEqual(RuntimeLabel.label(name: "stable", args: ["x"], path: "/Applications/Warp.app/Contents/MacOS/stable"), "Warp")
     }
 
+    /// A project with three open servers is one note, which stays dismissed when they restart.
+    func testAnOpenProjectIsOneNote() {
+        func s(_ pid: Int32, _ folder: String, _ port: UInt16, addr: String = "*", root: String = "/w/bakery") -> Proc {
+            Proc(key: .init(pid: pid, start: UInt64(pid)), ppid: 5, uid: 501, name: "node", label: "Next.js dev", cwd: root + folder, projectRoot: root,
+                 memory: 1 << 20, listeners: [Listener(port: port, address: addr)])
+        }
+        let n = Insights.find([s(12, "/admin", 4991), s(11, "/web", 4990), s(13, "", 4992), s(14, "/api", 8990, addr: "127.0.0.1"), s(15, "", 4995, root: "/w/kiln")]).filter { $0.kind == .exposed }
+        XCTAssertEqual(n.map(\.title), ["bakery is open to the network on ports 4990, 4991 and 4992", "kiln is open to the network on port 4995"])
+        XCTAssertTrue(n[0].text.contains("Next.js dev in web on 4990, Next.js dev in admin on 4991 and Next.js dev on 4992"), n[0].text)
+        XCTAssertFalse(n[0].text.contains("8990"))
+        let later = Insights.find([s(21, "/web", 4990), s(22, "/admin", 4991), s(23, "", 4992)]).filter { $0.kind == .exposed }
+        XCTAssertEqual(later.map(\.id), [n[0].id])
+        XCTAssertNotEqual(Insights.find([s(21, "/web", 4990)]).first { $0.kind == .exposed }?.id, n[0].id, "other ports are worth saying again")
+    }
+
     func testPortRegistry() {
         let md = """
         # Local dev port registry — `~/dev`

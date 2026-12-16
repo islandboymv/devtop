@@ -265,21 +265,24 @@ struct AttentionList: View {
         }
     }
     private func row(_ i: Insight, last: Bool) -> some View {
-        HoverRow(last: last) {
+        let root = i.kind == .exposed ? model.live.snapshot?.procs.first { $0.key == i.key }?.projectRoot : nil
+        return HoverRow(last: last) {
             Image(systemName: i.kind.symbol).foregroundStyle(Color(nsColor: i.kind.tone.color)).frame(width: 18)
             Text(i.title).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading).help(i.text)
             // Stopping fixes a tunnel or a runaway; a port note needs a look, not a stop. A part that has swollen is
             // wanted back, so it's restarted.
             if i.kind == .leak, let (st, p) = model.stacks.part(of: i.key, procs: model.live.snapshot?.procs ?? []) {
                 SquareIconButton("arrow.clockwise", "Restart \(p.name)") { model.stacks.restartRunning(st, p, model: model) }.controlSize(.small)
-            } else if ![.unregistered, .wrongPort, .conflict].contains(i.kind) {
+            } else if let root {
+                SquareIconButton("folder", "Show project") { model.openProject(root) }.controlSize(.small)
+            } else if ![.unregistered, .wrongPort, .conflict, .exposed].contains(i.kind) {
                 SquareIconButton("stop.fill", "Stop it…", tone: .critical) { if let p = model.live.snapshot?.procs.first(where: { $0.key == i.key }) { model.stopTree(p) } }
                     .controlSize(.small)
             } else {
                 SquareIconButton("info.circle", "Show details") { model.inspect(i.key) }.controlSize(.small)
             }
             MoreMenu {
-                Button("Show Details") { model.inspect(i.key) }
+                if root == nil { Button("Show Details") { model.inspect(i.key) } }
                 Button("Dismiss") { dismissed = (dismissed.split(separator: "\n").suffix(60).map(String.init) + [i.id]).joined(separator: "\n") }
             }.controlSize(.small)
         }

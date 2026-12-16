@@ -7,9 +7,11 @@ public struct Insight: Identifiable, Sendable, Equatable {
     public let text: String
     public let key: ProcKey
     public var port: UInt16 = 0
-    public var id: String { "\(kind.rawValue):\(key.pid):\(key.start):\(port)" }
-    public init(kind: Kind, title: String, text: String, key: ProcKey, port: UInt16 = 0) {
-        self.kind = kind; self.title = title; self.text = text; self.key = key; self.port = port
+    /// What it is about when that is more than one process, such as a project: it stays the same note, and stays dismissed, across restarts.
+    public var subject: String?
+    public var id: String { subject.map { "\(kind.rawValue):\($0)" } ?? "\(kind.rawValue):\(key.pid):\(key.start):\(port)" }
+    public init(kind: Kind, title: String, text: String, key: ProcKey, port: UInt16 = 0, subject: String? = nil) {
+        self.kind = kind; self.title = title; self.text = text; self.key = key; self.port = port; self.subject = subject
     }
 }
 
@@ -65,9 +67,19 @@ public enum Insights {
                                  text: "The oldest is on port \(ports(old)). You may only need one.", key: old.key))
             }
         }
-        for p in dev where p.projectRoot != nil && p.listeners.contains(where: { $0.address == "*" }) {
-            out.append(.init(kind: .exposed, title: "\(p.project!) is open to the network",
-                             text: "\(p.label) accepts connections from other devices on port \(ports(p)).", key: p.key))
+        // One note for a project, however many of its servers are open.
+        let open = dev.filter { $0.projectRoot != nil && $0.listeners.contains { $0.address == "*" } }
+        for (root, g) in Dictionary(grouping: open, by: { $0.projectRoot! }).sorted(by: { $0.key < $1.key }) {
+            var servers: [UInt16: Proc] = [:]
+            for p in g.sorted(by: { $0.key.start < $1.key.start }) { for l in p.listeners where l.address == "*" && servers[l.port] == nil { servers[l.port] = p } }
+            let ports = servers.keys.sorted()
+            let each = ports.map { port -> String in
+                let p = servers[port]!, folder = p.cwd.hasPrefix(root + "/") ? " in " + p.cwd.dropFirst(root.count + 1) : ""
+                return "\(p.label)\(folder) on \(port)"
+            }
+            out.append(.init(kind: .exposed, title: "\(g[0].project!) is open to the network on port\(ports.count == 1 ? "" : "s") \(list(ports.map(String.init)))",
+                             text: "Other devices on your network can reach \(list(each)). A phone needs that; to keep a server to this Mac, have it listen on 127.0.0.1.",
+                             key: servers[ports[0]]!.key, subject: "\(root):\(ports.map(String.init).joined(separator: ","))"))
         }
         if let registry {
             // Apps whose sign-in redirect (OAuth / OIDC) is registered for one port break when they run on another.
@@ -122,5 +134,6 @@ public enum Insights {
         let h = heading.lowercased()
         return ["redirect", "oauth", "oidc", "sso", "logto", "auth0", "keycloak", "sign-in", "login"].contains(where: h.contains)
     }
+    private static func list(_ a: [String]) -> String { a.count < 2 ? a.first ?? "" : a.dropLast().joined(separator: ", ") + " and " + a.last! }
     private static func ports(_ p: Proc) -> String { Set(p.listeners.map(\.port)).sorted().map(String.init).joined(separator: ", ") }
 }

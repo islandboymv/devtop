@@ -27,7 +27,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - **Connected agents keep up by themselves.** After Devtop is updated, each agent's connection moves to the new version within seconds and tells the agent about new tools, without waiting for it to ask and without reconnecting.
 
 ### Fixed
-- Stopped projects, their domains and suggested stacks show the framework or language of each part (Laravel, Next.js), read from its folder, instead of a plain icon until they ran. An app in a folder of its own is named by that folder, so a FastAPI server no longer says Python.
+
+- **One "open to the network" note per project.** A project with several open servers filled Worth a look with the same line. It is now one line that names the ports, with each server in its tooltip. It opens the project instead of offering to stop it, and stays dismissed until other ports are open.- Stopped projects, their domains and suggested stacks show the framework or language of each part (Laravel, Next.js), read from its folder, instead of a plain icon until they ran. An app in a folder of its own is named by that folder, so a FastAPI server no longer says Python.
 - A stopped project could say Running, beside a Start button, because Devtop's own git check had been caught in its folder; and a card kept saying so after its project stopped. A saved project now runs only when one of its parts or servers does, and the status, the button and the counts always agree.
 - A saved project with no git repository or package file showed "ready to start" while it ran. It now shows its memory and CPU like the others.
 - Sheets and windows showed macOS's grey for a moment before taking Devtop's colours. They now open in them.
