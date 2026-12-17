@@ -212,7 +212,9 @@ struct TrafficCard: View {
 
     /// Why nothing shows yet: only requests through a domain are counted, and what in the project goes around it.
     @ViewBuilder private var quiet: some View {
-        let on = model.localDomains.routes(for: root).filter(\.enabled).map(\.domain)
+        // The address people open first, then the API's.
+        let main = model.stacks.stacks.first { $0.root == root }?.mainPart?.port
+        let on = model.localDomains.routes(for: root).filter(\.enabled).sorted { ($0.localPort == main ? 0 : 1) < ($1.localPort == main ? 0 : 1) }.map(\.domain)
         let off = model.localDomains.routes(for: root).filter { !$0.enabled }.map(\.domain)
         VStack(alignment: .leading, spacing: 8) {
             Text(on.isEmpty ? "This project's domains are turned off, so its requests can't be counted."
@@ -221,7 +223,7 @@ struct TrafficCard: View {
             ForEach(bypass) { b in
                 Label {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("\(b.key) in \(b.file) calls :\(b.port) directly")
+                        Text(verbatim: "\(b.key) in \(b.file) names :\(b.port), not the domain")
                         Text(b.domain.map { "Point it at \($0) to see those requests here." } ?? "The domain for :\(b.port) is turned off.")
                             .font(.caption).foregroundStyle(.secondary)
                     }

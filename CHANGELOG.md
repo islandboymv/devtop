@@ -5,6 +5,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ## [Unreleased]
 
 ### Added
+- **Arrange your projects your way.** Make your own categories on Projects (a client, a team, experiments), fold the ones you don't need, and drag cards into any order or from one category to another. The menu bar follows your order, and Sort Automatically goes back to pinned, running, then by name.
+- **Devtop can keep your whole port list.** Besides your projects' ports, reserve ones for databases, containers and test servers, and lock those that must never move, such as a sign-in redirect's. Coming from a PORTS.md, Keep in Devtop brings everything over in one step, so there is one list instead of two. A settings backup includes it. Agents read and add to the same list, and `devtop registry` prints it.
 - **Update cloudflared and ngrok where you share.** When a newer one is out, the share window says so with an Update button; links that are on stay up. A copy that didn't come from Homebrew can be updated too, in Settings › Sharing.
 - **A friendlier first start.** Setup is six short steps with a progress bar: what Devtop does, your projects, the features to switch on (ticked from what Devtop found), local addresses with HTTPS and the mail catcher (off until you turn them on, with the two password prompts explained first), coding agents to connect (only with their Connect buttons), and what to try first. Return continues, Escape skips, and skipping keeps only what you confirmed on the steps you passed.
 - **Getting started on Overview.** After setup, a small card lists five first things to do (add a project, start it, give it a .test address, catch an email, connect a coding agent), each ticked off from what Devtop sees. It hides itself when all are done or when you close it.
@@ -40,6 +42,11 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - **A project's server on its Overview.** Link the server it is deployed to, offered when a workflow deploys over SSH, and connect in its folder, read its logs or reach its database from there.
 
 ### Fixed
+- The Agents page was empty for an agent whose command-line program comes inside an app bundle in a hidden folder.
+- A project with only a terminal or a coding agent open in it no longer counts as running, and an open terminal no longer adds hours to it in Time per project.
+- A project Devtop itself started is no longer reported as having "no terminal" after Devtop restarts.
+- A project's card shows the web app's address or port rather than its API's, and a domain row names the part it goes to.
+- A project added by the setup guide or Add Project keeps the port its own files name (`next dev -p 4003`, `SERVER_PORT=8010`) instead of getting a new one, and in a monorepo each part gets the port listed for it.
 - Settings › Sharing said cloudflared and ngrok were up to date when Homebrew had just heard of a newer version.
 - A permanent Cloudflare link can be made again when cloudflared is a version behind. Its notice about the newer version was read as part of its answer, so Devtop tried to make a tunnel it already had.
 - Devtop could quit when a page gained a section while it was still being put together. Pages opened while the window is covered are complete when you come back to it.

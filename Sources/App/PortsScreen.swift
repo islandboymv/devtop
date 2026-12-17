@@ -314,7 +314,7 @@ struct SitesBlock: View {
 
 // MARK: Port registry
 
-/// Your PORTS.md, checked against what is running. By default only what needs attention (a registered port that is
+/// The port list (Devtop's own, or your PORTS.md), checked against what is running. By default only what needs attention (a registered port that is
 /// stopped, or taken by the wrong process), since running servers already have their cards above; "Show all" gives
 /// the whole board. Then the next free ports and anything in the file that doesn't match.
 struct RegistryBlock: View {
@@ -335,9 +335,13 @@ struct RegistryBlock: View {
         VStack(alignment: .leading, spacing: Metrics.inner) {
             HStack {
                 Heading(title: "Port registry", count: entries.count)
-                Text("\(up) in use · \(Demo.on ? "~/dev/PORTS.md" : model.registryFromStacks ? "kept by Devtop from your projects" : (Model.registryPath as NSString).abbreviatingWithTildeInPath)").font(.caption).foregroundStyle(.secondary)
+                Text("\(up) in use · \(Demo.on ? "~/dev/PORTS.md" : model.registryFromStacks ? "kept by Devtop" : (Model.registryPath as NSString).abbreviatingWithTildeInPath)").font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 Toggle("Show all registered ports", isOn: $showAll).toggleStyle(.switch)
+                if !Demo.on {
+                    if model.registryFromStacks { Button("Reserve a Port…") { adding = true }.secondaryAction().help("Keep a port for a database, a container or anything else Devtop doesn't start") }
+                    else { Button("Keep in Devtop…") { taking = true }.secondaryAction().help("Bring the file's ports into Devtop, so there is one list to keep") }
+                }
                 Button("Check Running") { checks.run(entries.filter { byPort[$0.port] != nil && !DevServer.isService(byPort[$0.port]!) }.map { "port:\($0.port)" }) }
                     .secondaryAction().help("Sends one request to each running server and shows how it answered")
             }.controlSize(.small)
@@ -352,7 +356,12 @@ struct RegistryBlock: View {
                 ForEach(issues) { i in
                     Notice(symbol: i.kind == .unregistered ? "tag" : i.kind == .shared ? "square.on.square" : "folder.badge.questionmark",
                            tone: i.kind == .shared ? .warning : .neutral, title: i.title, text: i.text) {
-                        if let row = i.row { Button("Copy Row") { Format.copy(row) }.help(row) }
+                        if let row = i.row {
+                            if model.registryFromStacks, !Demo.on {
+                                let who = procs.first { $0.listeners.contains { $0.port == i.port } }
+                                Button("Reserve…") { suggested = ReservedPort(port: i.port, owner: who?.project ?? who?.label ?? "", projects: who?.project.map { [$0] } ?? [], note: who?.label ?? "") }
+                            } else { Button("Copy Row") { Format.copy(row) }.help(row) }
+                        }
                     }
                 }
             }.card()
@@ -368,17 +377,26 @@ struct RegistryBlock: View {
                 }
             }
         }
+        .sheet(isPresented: $adding) { ReservedPortSheet(entry: nil, model: model) }
+        .onAppear { if let s = UserDefaults.standard.string(forKey: "demoPorts") { if s == "take" { taking = true } else { adding = true } } }
+        .sheet(item: $suggested) { ReservedPortSheet(entry: nil, start: $0, model: model) }
+        .sheet(isPresented: $taking) { TakeOverPortsSheet(path: Model.registryPath, model: model) }
+        .sheet(item: $editing) { ReservedPortSheet(entry: $0, model: model) }
         .task(id: procs.count) { let r = registry, p = procs; issues = await Task.detached { RegistryCheck.run(r, procs: p) }.value.filter { !Demo.on || $0.kind != .missingProject } /* demo folders don't exist */ }
     }
     @State private var issues: [RegistryIssue] = []
+    @State private var adding = false
+    @State private var taking = false
+    @State private var suggested: ReservedPort?
+    @State private var editing: ReservedPort?
     /// The file's own "Next free" line wins; otherwise the lowest unused port in each range. Click one to copy it.
     private func nextFree(_ procs: [Proc]) -> some View {
-        let next: [(String, UInt16)] = registry.declaredNext.isEmpty ? registry.ranges.compactMap { r in registry.nextFree(r).map { (r.use, $0) } } : registry.declaredNext.map { ($0.label, $0.port) }
+        let next: [(String, UInt16)] = registry.declaredNext.isEmpty ? registry.ranges.compactMap { r in registry.nextFree(r).map { (r.short, $0) } } : registry.declaredNext.map { ($0.label, $0.port) }
         return HStack(spacing: 6) {
             Text("Next free").font(.caption).foregroundStyle(.secondary)
             ForEach(next, id: \.1) { label, n in
                 let taken = registry.entries[n] != nil || procs.contains { $0.listeners.contains { $0.port == n } }
-                Button { Format.copy(String(n)) } label: { Pill(text: "\(String(n)) \(label)", color: taken ? Tone.critical.color : Tone.info.color) }
+                Button { Format.copy(String(n)) } label: { Pill(text: "\(String(n)) \(label)", color: taken ? Tone.critical.color : Tone.info.color).fixedSize() }
                     .buttonStyle(.plain).help(taken ? "\(n) is already in use; update the file's Next free line" : "Copy \(n)")
             }
         }
@@ -397,11 +415,15 @@ struct RegistryBlock: View {
                 else { Text("Not running").font(.caption).foregroundStyle(.tertiary) }
             }
             Spacer()
+            if registry.locked.contains(e.port) { Image(systemName: "lock.fill").font(.caption).foregroundStyle(.secondary).help("Locked: never moved") }
             if let r = checks.last["port:\(e.port)"] { Text(r).font(.caption).monospacedDigit().foregroundStyle(.secondary) }
             if let p {
                 IconButton(checks.isWatched(e.port) ? "waveform.path.ecg.rectangle.fill" : "waveform.path.ecg.rectangle",
                            checks.isWatched(e.port) ? "Stop timing responses" : "Time a response every 30 seconds (see History)", tint: checks.isWatched(e.port) ? Theme.network : nil) { checks.toggle(e.port) }
                 IconButton("info.circle", "Show details") { model.inspect(p.key) }
+            }
+            if model.registryFromStacks, let r = model.portBook.reserved.first(where: { $0.port == e.port }) {
+                IconButton("pencil", "Change or release this port") { editing = r }
             }
         }.font(.callout)
     }

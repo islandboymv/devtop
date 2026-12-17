@@ -43,7 +43,8 @@ public enum DevtopTools {
     worker…), each with a fixed port from the developer's port registry, and often a local domain such as shop.test. \
     list_projects shows them.
     Use these tools instead of starting servers yourself: start_project and stop_project keep logs, ports and domains \
-    the way the developer set them up. Before picking a port, call free_port. When something fails, read_logs and \
+    the way the developer set them up. Before picking a port, call free_port; port_registry lists every port given \
+    out and which are locked. When something fails, read_logs and \
     find_problems say why. After adding a schedule or a queue, review_projects says which part is missing; after a push, \
     ci_status follows it and read_ci_log says why it failed. After starting a project or changing its code or config, call wait_for_problem to hear at \
     once if a part crashes or logs an error, instead of checking the logs over and over. start_project, stop_project \
@@ -65,8 +66,7 @@ public enum DevtopTools {
                 .flatMap { try? JSONDecoder.devtop.decode([DomainRoute].self, from: $0) } ?? []
         }
         public var registry: @Sendable () -> PortRegistry? = {
-            let path = ProcessInfo.processInfo.environment["DEVTOP_PORTS"] ?? UserDefaults(suiteName: "io.github.islandboymv.devtop")?.string(forKey: "portsRegistry") ?? Paths.defaultRegistry ?? ""
-            return (try? String(contentsOfFile: path, encoding: .utf8)).map { PortRegistry(markdown: $0) }
+            PortRegistry.current()
         }
         public var mail = NSHomeDirectory() + "/Library/Application Support/Devtop/Mail"
         /// Asks the Devtop app to start or stop parts (devtop://start?root=…), so it owns the processes.
@@ -178,7 +178,7 @@ public enum DevtopTools {
                                                 "message": ["type": "string", "description": "What the checkpoint is for."]]) { a in
                 try checkpoint(a, env)
             },
-        ] + projectSetupTools(env) + setupTools(env) + devTools(env) + smokeTools(env) + codeTools(env)
+        ] + projectSetupTools(env) + setupTools(env) + devTools(env) + smokeTools(env) + codeTools(env) + portTools(env)
     }
 
     // MARK: - Projects
@@ -389,7 +389,7 @@ public enum DevtopTools {
     static func findProblems(_ env: Env) -> String {
         let s = Sampler(); _ = s.sample(); Thread.sleep(forTimeInterval: 0.7)
         let procs = s.sample().procs
-        var out = Insights.find(procs, registry: env.registry(), tunnels: Tunnels.find(procs)).map { "• \($0.title): \($0.text)" }
+        var out = Insights.find(procs, registry: env.registry(), tunnels: Tunnels.find(procs), started: Set(env.running().map(\.key))).map { "• \($0.title): \($0.text)" }
         let open = Set(procs.flatMap { $0.listeners.map(\.port) })
         for st in env.stacks() {
             for p in st.parts {
@@ -499,10 +499,10 @@ public enum DevtopTools {
             return !words.isDisjoint(with: backend ? ["be", "api", "backend", "backends"] : ["fe", "web", "frontend", "frontends"])
         }.map(\.port) ?? []
         let base: UInt16 = backend ? 8100 : 4000
-        let from = max(1024, a.int("from").flatMap(UInt16.init(exactly:)) ?? declared.first { $0 / 100 == base / 100 } ?? declared.first ?? base)
+        let from = max(1024, a.int("from").flatMap(UInt16.init(exactly:)) ?? declared.first { $0 / 100 == base / 100 } ?? declared.first ?? (r?.own == true ? r?.range(api: backend)?.ports.lowerBound : nil) ?? base)
         let avoid = DevtopPorts.own.union([5000, 7000]) // Devtop's own, and AirPlay Receiver
         guard let p = (from...UInt16.max).first(where: { !used.contains($0) && !saved.contains($0) && !avoid.contains($0) && r?.owner($0) == nil }) else { throw ToolFailure("No free port above \(from).") }
-        return "\(p)" + (r == nil ? "" : " (free now and not in the developer's port registry; add it there when you use it)")
+        return "\(p)" + (r == nil ? "" : r!.own ? " (free now and nobody else's; it becomes the project's when you save it with add_project or update_project, or keep it with reserve_port)" : " (free now and not in the developer's port registry; add it there when you use it)")
     }
 
     static func stopPort(_ port: UInt16, _ env: Env) throws -> String {

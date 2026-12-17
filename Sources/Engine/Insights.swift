@@ -32,7 +32,8 @@ public enum DevServer {
 }
 
 public enum Insights {
-    public static func find(_ procs: [Proc], registry: PortRegistry? = nil, tunnels: [Tunnel] = []) -> [Insight] {
+    /// `started`: the parts Devtop runs. After Devtop itself restarts they have no parent, and are still where they belong.
+    public static func find(_ procs: [Proc], registry: PortRegistry? = nil, tunnels: [Tunnel] = [], started: Set<ProcKey> = []) -> [Insight] {
         var out = tunnelInsights(tunnels, procs)
         if let registry {
             for p in procs where !p.listeners.isEmpty {
@@ -55,7 +56,7 @@ public enum Insights {
             }
         }
         let dev = procs.filter { DevServer.matches($0) && !DevServer.isService($0) }
-        for p in dev where p.ppid == 1 && p.projectRoot != nil {
+        for p in dev where p.ppid == 1 && p.projectRoot != nil && !started.contains(p.key) {
             out.append(.init(kind: .orphan, title: "\(p.label) has no terminal",
                              text: "It still holds port \(ports(p)) for \(p.project!), but whatever started it has exited.", key: p.key))
         }

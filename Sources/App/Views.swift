@@ -141,7 +141,7 @@ struct RootView: View {
                         switch model.section {
                         case .overview: Overview(model: model)
                         case .ports, .services, .sites, .docker: PortsScreen(model: model, store: model.digests, live: model.live, docker: model.docker, domains: model.domains, events: model.events)
-                        case .projects, .stacks: ProjectsScreen(model: model, store: model.digests, git: model.git, stacks: model.stacks, live: model.live)
+                        case .projects, .stacks: ProjectsScreen(model: model, store: model.digests, git: model.git, stacks: model.stacks, live: model.live, board: model.board)
                         case .git: GitScreen(model: model, stacks: model.stacks)
                         case .agents: AgentsScreen(model: model, store: model.digests, git: model.git, extras: model.extras, live: model.live)
                         case .domains: DomainsScreen(model: model, store: model.localDomains, found: model.domains, live: model.live)
@@ -1075,7 +1075,7 @@ struct ProcessSummary: View {
             SummaryFigure(icon: "list.bullet", title: "Processes", value: "\(procs.count)", "running now", Theme.disk).filters("", model: model, what: "processes")
             SummaryFigure(icon: "cpu", title: "CPU", value: Format.cpu(procs.reduce(0) { $0 + ($1.cpu ?? 0) }), busiest.map { "most: \($0.name)" } ?? "–", Theme.cpu).filters("cpu>1", model: model, what: "processes using CPU")
             SummaryFigure(icon: "memorychip", title: "Memory", value: Format.memory(procs.reduce(0) { $0 + ($1.memory ?? 0) }), largest.map { "most: \($0.name)" } ?? "–", Theme.memory).filters("mem>500", model: model, what: "processes over 500 MB")
-            SummaryFigure(icon: "folder", title: "In your projects", value: "\(mine.count)", "across \(roots.count) \(roots.count == 1 ? "project" : "projects") · \(Set(servers.map(\.port)).count) ports", Theme.cpu2).filters("is:project", model: model, what: "processes in your projects")
+            SummaryFigure(icon: "folder", title: "In your projects", value: "\(mine.count)", "across \(roots.count) \(roots.count == 1 ? "project" : "projects") · \(Set(servers.map(\.port)).count) \(Set(servers.map(\.port)).count == 1 ? "port" : "ports")", Theme.cpu2).filters("is:project", model: model, what: "processes in your projects")
         }
     }
 }

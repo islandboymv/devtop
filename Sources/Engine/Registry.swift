@@ -10,12 +10,29 @@ public struct PortRegistry: Sendable {
         public var group = ""             // the heading it is listed under
         public var index = 0              // order in the file
     }
-    public struct Range: Sendable, Equatable { public let ports: ClosedRange<UInt16>; public let use: String }
+    public struct Range: Sendable, Equatable {
+        public let ports: ClosedRange<UInt16>; public let use: String
+        /// The use in a word or two, for a small label: "Orchard: shop and admin frontends" is "Orchard frontends".
+        public var short: String {
+            guard use.count > 16 else { return use }
+            let low = use.lowercased()
+            guard let kind = ["frontend", "backend", "database", "web app", "api"].first(where: low.contains) else { return use }
+            let of = use.contains(":") ? use.prefix { $0 != ":" } + " " : ""
+            let one = (of.lowercased().hasPrefix("everything else") ? "other " : String(of)) + (kind == "api" ? "APIs" : kind + "s")
+            return one
+        }
+    }
     public private(set) var ranges: [Range] = []
     /// A "Next free: Web **4012** · API **8133**" line, when the file keeps one.
     public private(set) var declaredNext: [(label: String, port: UInt16)] = []
     public private(set) var entries: [UInt16: [Entry]] = [:]
     private var tolerated: [ClosedRange<UInt16>] = []
+    /// Ports that come and go by design, such as Vite's 5173 and up.
+    public var passing: [ClosedRange<UInt16>] { tolerated }
+    /// Ports nothing may move.
+    public private(set) var locked: Set<UInt16> = []
+    /// Kept by Devtop, not read from a file.
+    public private(set) var own = false
     public private(set) var scope: String? // folder the registry covers, from its title
 
     public init(markdown: String, home: String = NSHomeDirectory()) {
@@ -68,17 +85,56 @@ public struct PortRegistry: Sendable {
         return ([outside] + code(s)).reduce(into: []) { if !$1.isEmpty, !$0.contains($1) { $0.append($1) } }
     }
 
-    /// The registry Devtop keeps when there is no PORTS.md: each saved project's ports, and the ranges new ones come from.
-    public static func fromStacks(_ stacks: [Stack]) -> PortRegistry { PortRegistry(markdown: markdown(stacks)) }
+    /// The registry Devtop keeps when there is no PORTS.md: each saved project's ports, the reserved ones, and the ranges
+    /// new ones come from.
+    public static func fromStacks(_ stacks: [Stack], book: PortBook = PortBook()) -> PortRegistry {
+        var r = PortRegistry(markdown: markdown(stacks, book: PortBook()))
+        r.own = true; r.scope = book.folder
+        r.locked = Set(book.reserved.filter(\.isLocked).map(\.port))
+        r.tolerated = book.passing.filter { $0.from <= $0.to }.map { $0.from...$0.to }
+        if !book.ranges.isEmpty { r.ranges = book.ranges.filter { $0.from <= $0.to }.map { Range(ports: $0.from...$0.to, use: $0.use) } }
+        var n = r.entries.values.reduce(0) { $0 + $1.count }
+        for e in book.reserved {
+            // A saved project on its own reserved port is listed once: the project's, with what the reservation knows
+            // (that it is a sign-in redirect's port, say).
+            if let s = stacks.first(where: { s in PortBook.same(e.projects, s) && s.parts.contains { $0.ports.contains(e.port) } }) {
+                let was = r.entries[e.port]?.first
+                r.entries[e.port] = [Entry(port: e.port, owner: was?.owner ?? s.name, projects: (was?.projects ?? [s.name]) + e.projects.filter { !(was?.projects ?? []).contains($0) },
+                                           service: e.note.isEmpty ? was?.service ?? "" : e.note, group: e.group ?? was?.group ?? "", index: was?.index ?? n)]
+                continue
+            }
+            r.entries[e.port, default: []].append(Entry(port: e.port, owner: e.owner, projects: e.projects, service: e.note, group: e.group ?? "Reserved", index: n)); n += 1
+        }
+        return r
+    }
+    /// The list in use: the PORTS.md the setting names or Devtop finds, else Devtop's own.
+    public static func current(stacks: @autoclosure () -> [Stack] = StackFile.load()) -> PortRegistry {
+        let set = UserDefaults(suiteName: "io.github.islandboymv.devtop")?.string(forKey: "portsRegistry").flatMap { $0.isEmpty ? nil : $0 }
+        let path = ProcessInfo.processInfo.environment["DEVTOP_PORTS"] ?? set ?? Paths.defaultRegistry ?? ""
+        if path.hasPrefix("/"), let t = try? String(contentsOfFile: path, encoding: .utf8) { return PortRegistry(markdown: t) }
+        return fromStacks(stacks(), book: PortBookFile.load())
+    }
+    /// The range new ports of a kind come from: a general one ("Everything else: backends") before one kept for a
+    /// family of projects.
+    public func range(api: Bool) -> Range? {
+        let kinds = api ? ["back", "api"] : ["front", "web", "single-process"]
+        let fits = ranges.filter { r in kinds.contains { r.use.lowercased().contains($0) } }
+        return fits.first { r in ["everything else", "other", "general"].contains { r.use.lowercased().contains($0) } } ?? fits.first
+    }
     /// The same list as a PORTS.md, for exporting.
-    public static func markdown(_ stacks: [Stack]) -> String {
+    public static func markdown(_ stacks: [Stack], book: PortBook = PortBook()) -> String {
         var m = "# Local dev ports\n\nKept by Devtop from your projects. Each project has its own ports, so they can all run at once.\n\n"
         m += "## Ranges\n\n| Range | Use |\n|---|---|\n"
-        m += "| \(StackSuggest.webRange.lowerBound)–\(StackSuggest.webRange.upperBound) | Web apps and frontends |\n"
-        m += "| \(StackSuggest.apiRange.lowerBound)–\(StackSuggest.apiRange.upperBound) | APIs, backends and websockets |\n\n"
+        let spans = book.ranges.isEmpty ? [PortBook.Span(from: StackSuggest.webRange.lowerBound, to: StackSuggest.webRange.upperBound, use: "Web apps and frontends"),
+                                           .init(from: StackSuggest.apiRange.lowerBound, to: StackSuggest.apiRange.upperBound, use: "APIs, backends and websockets")] : book.ranges
+        m += spans.map { "| \($0.from)–\($0.to) | \($0.use) |\n" }.joined() + "\n"
         m += "## Projects\n\n| Port | Project | Service |\n|---|---|---|\n"
         for st in stacks.sorted(by: { $0.name.lowercased() < $1.name.lowercased() }) {
             for p in st.parts { for (i, port) in p.ports.enumerated() { m += "| \(port) | `\(st.name)` | \(p.name)\(i == 0 && p.port != nil ? "" : " (also)") |\n" } }
+        }
+        for (title, list) in [("Reserved", book.reserved.filter { !$0.isLocked }), ("Locked, never move", book.reserved.filter(\.isLocked))] where !list.isEmpty {
+            m += "\n## \(title)\n\n| Port | Project | Service |\n|---|---|---|\n"
+            for e in list { m += "| \(e.port) | \(e.owner)\(e.projects.filter { $0 != e.owner }.map { " (`\($0)`)" }.joined()) | \(e.note.replacingOccurrences(of: "|", with: "/")) |\n" }
         }
         return m
     }
@@ -119,7 +175,7 @@ public enum RegistryCheck {
         for p in procs where !p.listeners.isEmpty {
             for port in Set(p.listeners.map(\.port)).sorted() where r.status(p, port: port) == .unregistered {
                 guard seen.insert("\(port)").inserted else { continue }
-                out.append(.init(kind: .unregistered, port: port, title: "\(p.project ?? p.label) uses :\(port) without a row",
+                out.append(.init(kind: .unregistered, port: port, title: "\(p.project ?? p.label) uses :\(port), which isn't in the port list",
                                  text: "\(p.label) is listening on it now.", row: "| \(port) | \(p.project ?? "") | \(p.label) |"))
             }
         }

@@ -9,7 +9,7 @@ import SwiftUI
         Bundle.main.bundleIdentifier.flatMap { UserDefaults.standard.persistentDomain(forName: $0) } ?? [:]
     }
     static func current(_ model: Model) -> SettingsBackup {
-        SettingsBackup(version: version, stacks: model.stacks.stacks, routes: model.localDomains.routes, tasks: TaskStore.shared.tasks, preferences: preferences)
+        SettingsBackup(version: version, stacks: model.stacks.stacks, routes: model.localDomains.routes, tasks: TaskStore.shared.tasks, ports: PortBookFile.load(), preferences: preferences)
     }
 
     /// Asks where, then writes the file. Nil when it worked or was cancelled.
@@ -45,6 +45,7 @@ import SwiftUI
             }
         }
         for t in plan.newTasks { TaskStore.shared.save(t) }
+        if let p = b.ports, !p.reserved.isEmpty || !p.ranges.isEmpty { PortBookFile.update { $0.merge(p) } }
         for (k, v) in b.preferenceValues { UserDefaults.standard.set(v, forKey: k) }
         return copy
     }

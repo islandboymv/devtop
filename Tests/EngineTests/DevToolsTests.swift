@@ -101,6 +101,59 @@ final class DevToolsTests: XCTestCase {
         XCTAssertEqual(StackSuggest.parts(root: proc, registry: nil).map(\.name), ["web", "worker"])
     }
 
+    func testAnAgentInstalledAsAHiddenAppIsASession() {
+        func agent(_ path: String) -> Proc {
+            Proc(key: ProcKey(pid: 40, start: 1), ppid: 1, uid: 501, name: "claude", label: "claude", command: "claude --resume x", path: path, cwd: "/Users/x/dev/orchard", projectRoot: "/Users/x/dev/orchard", listeners: [])
+        }
+        XCTAssertEqual(AgentSession.all([agent("/Users/x/.local/share/claude/versions/bundles/2.1.3/claude.app/Contents/MacOS/claude")]).count, 1)
+        XCTAssertEqual(AgentSession.all([agent("/Applications/Claude.app/Contents/MacOS/claude")]).count, 0, "the desktop app isn't a session")
+    }
+
+    func testAPartDevtopStartedIsntCalledAbandoned() {
+        let p = proc(50, "node", ppid: 1, root: "/Users/x/dev/orchard", ports: [4300])
+        XCTAssertTrue(Insights.find([p]).contains { $0.kind == .orphan })
+        XCTAssertFalse(Insights.find([p], started: [p.key]).contains { $0.kind == .orphan })
+    }
+
+    func testTheMainPartIsTheOneYouOpen() {
+        func main(_ parts: [(String, UInt16?)]) -> String? { Stack(root: "/x", parts: parts.map { StackPart(name: $0.0, command: "x", port: $0.1) }).mainPart?.name }
+        XCTAssertEqual(main([("api", 8100), ("web", 4000), ("admin", 4001)]), "web")
+        XCTAssertEqual(main([("shop-backend", 8000), ("shop-queue", nil), ("shop-frontend", 3000)]), "shop-frontend")
+        XCTAssertEqual(main([("api", 8102), ("api-reverb", 8103), ("dashboard", 4106)]), "dashboard")
+        XCTAssertEqual(main([("api", 8102)]), "api"); XCTAssertNil(main([("worker", nil)]))
+    }
+
+    func testAProjectKeepsThePortItNamesItself() throws {
+        func make(_ files: [String: String]) throws -> String {
+            let d = tmp() + "/orchard"
+            for (f, t) in files {
+                try FileManager.default.createDirectory(atPath: ((d + "/" + f) as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+                try t.write(toFile: d + "/" + f, atomically: true, encoding: .utf8)
+            }
+            return d
+        }
+        let web = try make(["package.json": #"{"scripts":{"dev":"next dev -p 4303"}}"#])
+        let p = StackSuggest.parts(root: web, registry: nil).first
+        XCTAssertEqual(p?.port, 4303); XCTAssertEqual(p?.command, "npm run dev", "the script names it already")
+        XCTAssertEqual(StackSuggest.parts(root: web, registry: nil, taken: [4303]).first?.port, 4100, "another project has it")
+        XCTAssertEqual(StackSuggest.parts(root: web, registry: nil, taken: [4303], own: [4303]).first?.port, 4303, "it is listening there itself")
+
+        let nested = try make(["package.json": #"{"scripts":{"dev":"concurrently \"npm:db\" \"npm:next-dev\"","db":"mongod","next-dev":"next dev -p 4304"}}"#])
+        XCTAssertEqual(StackSuggest.parts(root: nested, registry: nil).first?.port, 4304)
+
+        let api = try make(["artisan": "", "composer.json": #"{"require":{"laravel/reverb":"^1"}}"#, ".env": "APP_NAME=x\nSERVER_PORT=8310\n", ".env.example": "SERVER_PORT=8399\nREVERB_SERVER_PORT=8311\n"])
+        XCTAssertEqual(StackSuggest.parts(root: api, registry: nil).map(\.port), [8310, 8311])
+
+        // Each part takes the port listed for it, and one listed in other words is still the project's.
+        let two = try make(["apps/collab/package.json": #"{"scripts":{"dev":"node server.js"}}"#, "apps/web/package.json": #"{"scripts":{"dev":"next dev"}}"#])
+        let r = PortRegistry(markdown: "| Port | Project | Service |\n|---|---|---|\n| 4006 | orchard | web |\n| 4007 | orchard | collab websocket |", home: "/x")
+        XCTAssertEqual(StackSuggest.parts(root: two, registry: r).map { "\($0.name):\($0.port ?? 0)" }, ["collab:4007", "web:4006"])
+        let wordy = PortRegistry(markdown: "| Port | Project | Service |\n|---|---|---|\n| 4020 | orchard | web, sends /api to 8310 |\n| 8310 | orchard | api server |", home: "/x")
+        XCTAssertEqual(StackSuggest.parts(root: api, registry: wordy).first?.port, 8310, "a description that mentions /api doesn't give the API the web port")
+        let one = PortRegistry(markdown: "| Port | Project | Service |\n|---|---|---|\n| 8120 | orchard | static server |", home: "/x")
+        XCTAssertEqual(StackSuggest.parts(root: web, registry: one).first?.port, 8120)
+    }
+
     func testProjectsWithoutAPortsFileGetTheirOwnPorts() throws {
         // No PORTS.md: two Next.js projects must not both land on 3000.
         let a = tmp() + "/alpha", b = tmp() + "/beta"

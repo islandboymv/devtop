@@ -11,10 +11,13 @@ public struct SettingsBackup: Codable, Sendable {
     public var stacks: [Stack]
     public var routes: [DomainRoute]
     public var tasks: [ScheduledTask]
+    /// Reserved ports and ranges; nil in a backup made before Devtop kept them.
+    public var ports: PortBook?
     /// Preferences as an XML property list.
     public var preferences: String
 
-    public init(made: Date = Date(), version: String, stacks: [Stack], routes: [DomainRoute], tasks: [ScheduledTask], preferences: [String: Any]) {
+    public init(made: Date = Date(), version: String, stacks: [Stack], routes: [DomainRoute], tasks: [ScheduledTask], ports: PortBook? = nil, preferences: [String: Any]) {
+        self.ports = ports
         self.made = made; self.version = version; self.stacks = stacks; self.routes = routes; self.tasks = tasks
         let kept = preferences.filter { Self.keeps($0.key) }
         self.preferences = (try? PropertyListSerialization.data(fromPropertyList: kept, format: .xml, options: 0)).flatMap { String(data: $0, encoding: .utf8) } ?? ""

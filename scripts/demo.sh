@@ -28,6 +28,7 @@ cat > "$APP/Contents/Info.plist" <<P
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>Devtop</string><key>CFBundleURLSchemes</key><array><string>devtop</string></array></dict></array>
 <key>NSHighResolutionCapable</key><true/>
+<key>DevtopTestBuild</key><true/>
 </dict></plist>
 P
 # The widget extension, signed inside out: the extension with its sandbox entitlements first, then the app.

@@ -36,7 +36,9 @@ public struct AgentSession: Identifiable, Sendable {
         // Nearly every process is ruled out here without touching its command line.
         let versionNamed = p.name.utf8.first.map { $0 >= 48 && $0 <= 57 } ?? false, runtime = RuntimeLabel.isRuntime(p.name)
         guard versionNamed || runtime || names.contains(p.name) || names.contains(p.label) else { return nil }
-        guard !p.path.contains(".app/Contents/") else { return nil } // desktop apps and their helpers
+        // Desktop apps and their helpers aren't sessions. A command-line agent can come as an .app too, kept in a hidden
+        // folder (~/.local/share/claude/versions/…/claude.app): that one is.
+        guard !p.path.contains(".app/Contents/") || p.path.contains("/.") else { return nil }
         let arg0 = p.command.split(separator: " ", maxSplits: 1).first.map { ($0 as Substring).split(separator: "/").last.map(String.init) ?? "" } ?? ""
         // The same programs run as helpers too (a browser extension's native host, an MCP server); those aren't sessions.
         let args = p.command.split(separator: " ").dropFirst()

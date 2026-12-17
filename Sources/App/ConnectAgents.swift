@@ -145,7 +145,7 @@ struct ConnectAgents: View {
     static let abilities: [Ability] = [
         .init(symbol: "play.fill", name: "Run projects", text: "Add a project, then start, stop and restart it or one of its parts", tools: "list_projects add_project update_project remove_project start_project stop_project restart_project review_projects add_missing_parts"),
         .init(symbol: "doc.text", name: "Logs and crashes", text: "Read output, find problems, hear at once when something breaks, and read PHP dumps", tools: "read_logs find_problems wait_for_problem read_dumps project_health"),
-        .init(symbol: "number", name: "Ports", text: "List ports, see who uses one, pick a free one, and stop a server inside your project folders", tools: "list_ports port_owner free_port stop_port"),
+        .init(symbol: "number", name: "Ports", text: "List ports, see whose each one is, pick a free one, reserve one, and stop a server inside your project folders", tools: "list_ports port_owner port_registry free_port reserve_port release_port stop_port"),
         .init(symbol: "lock.fill", name: "Local domains", text: "Give a project a .test address, test it, and see the requests it served", tools: "list_domains add_domain remove_domain test_domain switch_to_domain recent_requests"),
         .init(symbol: "envelope.fill", name: "Mail", text: "Read and check the mail your projects sent to Devtop", tools: "read_mail check_mail wait_for_mail connect_mail"),
         .init(symbol: "cylinder.split.1x2", name: "Databases", text: "List your projects' databases and ask them read-only questions", tools: "list_databases query_database"),

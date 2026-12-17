@@ -5,6 +5,8 @@ import SwiftUI
 /// Shows nothing for a project without any.
 struct ProjectCICard: View {
     let root: String, model: Model
+    /// Space below the card, there only while it shows.
+    var gap: CGFloat = 0
     @ObservedObject private var ci = CIStore.shared
     @ObservedObject private var git = GitWorkStore.shared
     @AppStorage("ciOnPages") private var on = true
@@ -35,7 +37,7 @@ struct ProjectCICard: View {
                         ForEach(shown) { r in row(r, several: several, live: r.id == shown.first { $0.run?.state == .running }?.id, last: r.id == shown.last?.id && rows.count <= 4) }
                         if rows.count > 4 { ShowAllButton(count: rows.count, expanded: all) { all.toggle() } }
                     }
-                }
+                }.padding(.bottom, gap)
             }
         }
         .task(id: "\(root)|\(on)") { await follow() }

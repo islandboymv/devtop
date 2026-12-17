@@ -24,7 +24,7 @@ struct SettingsView: View {
             Group {
                 switch tab {
                 case "modules": Form { ModuleList(store: model.modules) }.formStyle(.grouped).settingsPage()
-                case "integrations": Apps().settingsPage()
+                case "integrations": Apps(model: model).settingsPage()
                 case "sharing": SharingSettings(shares: model.shares).settingsPage()
                 case "data": DataTab(model: model).settingsPage()
                 default: General(model: model).settingsPage()
@@ -131,9 +131,11 @@ struct SettingsView: View {
         }
     }
     struct Apps: View {
+        let model: Model
         @AppStorage("editor") private var editor = ""
         @AppStorage("terminal") private var terminal = ""
         @AppStorage("portsRegistry") private var registry = ""
+        @State private var takingPorts = false
         var body: some View {
             Form {
                 LabeledContent("Editor") {
@@ -145,17 +147,18 @@ struct SettingsView: View {
                 LabeledContent("Also found", value: (Integrations.gitClients + Integrations.database + Integrations.others).map(\.name).joined(separator: ", "))
                 LabeledContent("Port registry") {
                     // A PORTS.md is optional: without one, Devtop keeps the list from your projects.
-                    let file = FileManager.default.fileExists(atPath: Model.registryPath)
+                    let file = Model.registryPath.hasPrefix("/") && FileManager.default.fileExists(atPath: Model.registryPath)
                     HStack(spacing: 10) {
-                        Text(file ? (Model.registryPath as NSString).abbreviatingWithTildeInPath : "Kept by Devtop from your projects")
+                        Text(file ? (Model.registryPath as NSString).abbreviatingWithTildeInPath : "Kept by Devtop")
                             .lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
-                            .frame(maxWidth: 240, alignment: .trailing).help(file ? Model.registryPath : "Each saved project's ports. Choose a PORTS.md to use your own list instead.")
+                            .frame(maxWidth: 240, alignment: .trailing).help(file ? Model.registryPath : "Your projects' ports and the ones you reserved, on Servers. Choose a PORTS.md to use your own file instead.")
                         Button("Choose…") { let p = NSOpenPanel(); p.showsHiddenFiles = true; p.allowedContentTypes = [.init(filenameExtension: "md")!]; if p.runModal() == .OK, let u = p.url { registry = u.path } }
+                        if file, !Demo.on { Button("Keep in Devtop…") { takingPorts = true }.help("Bring the file's ports into Devtop, so there is one list to keep") }
                         if !file {
                             Button("Export…") {
                                 let p = NSSavePanel(); p.nameFieldStringValue = "PORTS.md"
                                 if p.runModal() == .OK, let u = p.url {
-                                    try? PortRegistry.markdown(StackFile.load()).write(to: u, atomically: true, encoding: .utf8)
+                                    try? PortRegistry.markdown(StackFile.load(), book: PortBookFile.load()).write(to: u, atomically: true, encoding: .utf8)
                                 }
                             }.help("Save Devtop's port list as a PORTS.md you can share or keep in your projects folder")
                         }
@@ -165,6 +168,7 @@ struct SettingsView: View {
                     Button("Copy Install Command") { Format.copy("sudo ln -sf '\(Bundle.main.bundlePath)/Contents/Helpers/devtop' /usr/local/bin/devtop") }
                 }
             }.formStyle(.grouped)
+            .sheet(isPresented: $takingPorts) { TakeOverPortsSheet(path: Model.registryPath, model: model) }
         }
     }
     struct DataTab: View {

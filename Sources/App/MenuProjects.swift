@@ -12,9 +12,13 @@ struct MenuProjects: View {
     @AppStorage("pinnedProjects") private var pinnedText = ""
 
     var body: some View {
+        let place = model.board.board.places()
         let pinned = Set(pinnedText.split(separator: "\n").map(String.init))
         let list = stacks.stacks.map { s in (s, s.parts.filter { if case .stopped = stacks.state($0, s.root, procs: procs) { false } else { true } }.count) }
-            .sorted { (pinned.contains($0.0.root) ? 0 : 1, $0.1 > 0 ? 0 : 1, $0.0.name.lowercased()) < (pinned.contains($1.0.root) ? 0 : 1, $1.1 > 0 ? 0 : 1, $1.0.name.lowercased()) }
+            .sorted { a, b in
+                // The order the developer dragged their projects into, after pinned and running ones.
+                let pa = place?[a.0.root] ?? .max, pb = place?[b.0.root] ?? .max
+                return pa != pb && pinned.contains(a.0.root) == pinned.contains(b.0.root) && (a.1 > 0) == (b.1 > 0) ? pa < pb : (pinned.contains(a.0.root) ? 0 : 1, a.1 > 0 ? 0 : 1, a.0.name.lowercased()) < (pinned.contains(b.0.root) ? 0 : 1, b.1 > 0 ? 0 : 1, b.0.name.lowercased()) }
         if !list.isEmpty {
             InspectorSection(title: "Projects") {
                 ForEach(model.groups.groups) { g in groupRow(g) }

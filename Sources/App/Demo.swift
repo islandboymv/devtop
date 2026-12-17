@@ -19,6 +19,14 @@ enum Demo {
     nonisolated(unsafe) static var busy = false
     static let on: Bool = ProcessInfo.processInfo.environment["DEVTOP_DEMO"] != nil || UserDefaults.standard.bool(forKey: "demo")
         || ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1" // Xcode previews only ever show demo data
+        || isTestBuild(Bundle.main, ProcessInfo.processInfo.environment)
+    /// A build run straight from the source tree, not a packaged app. It shows sample data unless it is told otherwise:
+    /// opened by mistake (macOS reopens such a copy without its launch settings), it must not change the developer's own
+    /// projects. DEVTOP_CHECK=1 runs it on this Mac's data; tests and measuring name their own history file.
+    static func isTestBuild(_ b: Bundle, _ env: [String: String]) -> Bool {
+        let loose = b.bundleIdentifier == nil && b.executableURL?.lastPathComponent == "DevtopApp"
+        return (loose || b.object(forInfoDictionaryKey: "DevtopTestBuild") != nil) && env["DEVTOP_CHECK"] != "1" && env["DEVTOP_HISTORY"] == nil
+    }
     static let home = "/Users/demo", dev = "/Users/demo/dev"
     /// Each demo copy gets its own folder, so two running at once never delete each other's files.
     static let folder = NSTemporaryDirectory() + "devtop-demo-\(getpid())"

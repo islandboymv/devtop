@@ -136,18 +136,22 @@ struct ProjectUsage: Identifiable {
 struct Digest {
     var servers: [Server] = [], projects: [ProjectUsage] = [], insights: [Insight] = [], busiest: [Proc] = [], agents: [AgentSession] = []
     var tunnels: [Tunnel] = []
+    /// Projects something of their own runs in: not only a terminal, an editor, or an agent with what it started.
+    var atWork: Set<String> = []
     var processCount = 0
     /// Exactly the visible text, so an unchanged digest is never republished.
     let signature: [String]
-    init(_ procs: [Proc] = [], registry: PortRegistry? = nil, ownList: Bool = false, extra: [Insight] = [], sessions: [AgentSession]? = nil, tunnels known: [ProcKey: [Tunnel]] = [:]) {
+    init(_ procs: [Proc] = [], registry: PortRegistry? = nil, ownList: Bool = false, extra: [Insight] = [], sessions: [AgentSession]? = nil, tunnels known: [ProcKey: [Tunnel]] = [:], started: Set<ProcKey> = []) {
         tunnels = Tunnels.find(procs, known: known)
         servers = Server.all(procs).filter { DevServer.matches($0.proc) }
             .sorted { ($0.proc.projectRoot == nil ? 1 : 0, $0.port) < ($1.proc.projectRoot == nil ? 1 : 0, $1.port) }
         projects = ProjectUsage.all(procs).sorted { $0.memory > $1.memory }
         // With Devtop's own list (no PORTS.md), a server outside your saved projects isn't a mistake worth flagging.
-        insights = Insights.find(procs, registry: registry, tunnels: tunnels).filter { !ownList || $0.kind != .unregistered } + extra
+        insights = Insights.find(procs, registry: registry, tunnels: tunnels, started: started).filter { !ownList || $0.kind != .unregistered } + extra
         busiest = Array(procs.filter { ($0.cpu ?? 0) >= 0.5 }.sorted { ($0.cpu ?? 0) > ($1.cpu ?? 0) }.prefix(5))
         agents = sessions ?? AgentSession.all(procs)
+        let theirs = Set(agents.flatMap { [$0.proc.pid] + $0.children.map(\.pid) })
+        atWork = Set(projects.filter { $0.procs.contains { p in !Stop.isInteractive(p) && !Stop.isIdle(p) && (!theirs.contains(p.pid) || p.listeners.contains { AgentSession.served($0.port) }) } }.map(\.root))
         processCount = procs.count
         signature = servers.map { $0.id + $0.stats + $0.addresses.joined() } + projects.map { "\($0.root)\($0.procs.count)\(Format.cpu($0.cpu))\(Format.memory($0.memory))" }
             + insights.map { $0.id + $0.text } + agents.map { "\($0.proc.pid)\(Format.cpu($0.cpu))\(Format.memory($0.memory))\($0.children.count)" }
@@ -160,10 +164,10 @@ struct Digest {
     /// Whether a saved project is up; nil for one that isn't saved. Set by the model.
     var savedUp: (String) -> Bool? = { _ in nil }
     /// The projects that run. A saved one does when one of its parts or servers is up, so a terminal or an agent open in its
-    /// folder doesn't count; any other does while something runs from its folder.
+    /// folder doesn't count; any other does while something of its own runs from its folder.
     var running: [ProjectUsage] {
         let serving = Set(digest.servers.compactMap(\.proc.projectRoot))
-        return digest.projects.filter { serving.contains($0.root) || savedUp($0.root) ?? true }
+        return digest.projects.filter { serving.contains($0.root) || savedUp($0.root) ?? digest.atWork.contains($0.root) }
     }
 }
 
@@ -226,7 +230,7 @@ struct Digest {
     }
     let menuBar = MenuBar()
     let digests = DigestStore()
-    let git = GitStore(), docker = DockerStore(), storage = StorageStore(), events = EventStore(), mail = MailStore(), groups = GroupStore(), healthSummary = HealthSummaryStore(), traffic = TrafficStore()
+    let git = GitStore(), docker = DockerStore(), storage = StorageStore(), events = EventStore(), mail = MailStore(), groups = GroupStore(), board = BoardStore(), healthSummary = HealthSummaryStore(), traffic = TrafficStore()
     let tunnels = TunnelStore()
     let domains = DomainStore()
     /// Devtop's own local domains (devtopd): names with HTTPS for projects.
@@ -247,6 +251,7 @@ struct Digest {
     @Published var pageRequest: String?
     /// "Add to a Group…" from a project card asks for the group sheet.
     @Published var groupRequest: StackGroup?
+    @Published var categoryRequest: CategoryEdit?
     /// Opens New Project on Projects, from anywhere.
     @Published var newProjectRequest = false
     func newProject() { closePeek(); show(.projects); newProjectRequest = true }
@@ -318,6 +323,8 @@ struct Digest {
             default: break
             }
         }
+        // A project that isn't saved has a page too.
+        else if url.host == "project", let root = items.first(where: { $0.name == "root" })?.value, FileManager.default.fileExists(atPath: root) { openProject(root) }
         NSApp.activate()
     }
     /// Replaced in end-to-end tests; everywhere else it asks the person.
@@ -427,9 +434,13 @@ struct Digest {
     /// True when there is no PORTS.md and Devtop keeps the port list itself, from the saved projects.
     private(set) var registryFromStacks = false
     private var stacksSeen: [Stack] = []
+    /// The reserved ports and ranges in Devtop's own list.
+    private(set) var portBook = PortBook()
+    /// The list was changed here: read it again now rather than at the next reading.
+    func portsChanged() { registryLoaded = ""; registryDate = nil; registryFromStacks = false; loadRegistry(); objectWillChange.send() }
     private func loadRegistry() {
         guard Module.registry.isOn else { registry = nil; registryLoaded = ""; return }
-        if FileManager.default.fileExists(atPath: Self.registryPath) {
+        if Self.registryPath.hasPrefix("/"), FileManager.default.fileExists(atPath: Self.registryPath) {
             let date = (try? FileManager.default.attributesOfItem(atPath: Self.registryPath))?[.modificationDate] as? Date
             guard date != registryDate || registryLoaded != Self.registryPath || registryFromStacks else { return }
             registryDate = date; registryLoaded = Self.registryPath; registryFromStacks = false
@@ -437,9 +448,12 @@ struct Digest {
             if let scope = registry?.scope, !ProjectName.folders.contains(scope) { ProjectName.folders.insert(scope, at: 0) }
         } else {
             // No PORTS.md: the saved projects are the registry, rebuilt whenever they change.
-            guard !registryFromStacks || stacksSeen != stacks.stacks else { return }
-            stacksSeen = stacks.stacks; registryFromStacks = true; registryLoaded = ""
-            registry = PortRegistry.fromStacks(stacks.stacks)
+            let stamp = PortBookFile.stamp
+            guard !registryFromStacks || registry == nil || stacksSeen != stacks.stacks || stamp != registryDate else { return }
+            stacksSeen = stacks.stacks; registryFromStacks = true; registryLoaded = ""; registryDate = stamp
+            portBook = PortBookFile.load()
+            registry = PortRegistry.fromStacks(stacks.stacks, book: portBook)
+            if let scope = registry?.scope, !ProjectName.folders.contains(scope) { ProjectName.folders.insert(scope, at: 0) }
         }
     }
     /// Every port already spoken for: saved projects, the registry and whatever is listening now.
@@ -472,7 +486,7 @@ struct Digest {
         }
         lastFull = Date()
         busy = true
-        let key = selection, registry = registry, known = tunnels.known, ownList = registryFromStacks
+        let key = selection, registry = registry, known = tunnels.known, ownList = registryFromStacks, started = Set(stacks.runner.running.map(\.key))
         // The digest feeds Overview, Projects, Servers, Agents and the menu panel, and refreshes every other tick.
         tickCount += 1
         stacks.reloadIfChanged() // one stat of stacks.json; reads it only when someone else saved
@@ -481,7 +495,7 @@ struct Digest {
             let snap = sampler.sample()
             let detail = key.flatMap { sampler.detail($0) }
             let extra = watchers.update(snap.procs, history: history)
-            let digest = wantDigest ? Digest(snap.procs, registry: registry, ownList: ownList, extra: extra.insights, sessions: extra.sessions, tunnels: known) : nil
+            let digest = wantDigest ? Digest(snap.procs, registry: registry, ownList: ownList, extra: extra.insights, sessions: extra.sessions, tunnels: known, started: started) : nil
             DispatchQueue.main.async { MainActor.assumeIsolated { self.extras.apply(extra); self.apply(snap, key, detail, digest) } }
         }
     }
@@ -520,7 +534,8 @@ struct Digest {
         migrations.checkBranches(Set(stacks.stacks.map(\.root) + s.procs.compactMap(\.projectRoot)), procs: s.procs)
         let projects = ProjectUsage.all(s.procs)
         if let history, Module.history.isOn {
-            var v = Dictionary(projects.map { ($0.root, ($0.cpu, Double($0.memory))) }, uniquingKeysWith: { a, _ in a })
+            // A project with only a terminal open in its folder isn't being worked on.
+            var v = Dictionary(projects.filter { !$0.procs.allSatisfy(Stop.isIdle) }.map { ($0.root, ($0.cpu, Double($0.memory))) }, uniquingKeysWith: { a, _ in a })
             v[History.system] = (s.system.cpu, Double(s.system.memoryUsed))
             // Busy apps outside projects (a quarter of a core or more), so a slow build can say what else ran.
             var apps: [String: (Double, Double)] = [:]
@@ -533,7 +548,7 @@ struct Digest {
             events.update(digest.servers)
             Notifier.post(digest.insights)
         } else if !active { // hidden: still notice changes and problems
-            let d = Digest(s.procs, registry: registry, ownList: registryFromStacks, extra: [], tunnels: tunnels.known)
+            let d = Digest(s.procs, registry: registry, ownList: registryFromStacks, extra: [], tunnels: tunnels.known, started: Set(stacks.runner.running.map(\.key)))
             events.update(d.servers); Notifier.post(d.insights)
         }
         guard active else { return }

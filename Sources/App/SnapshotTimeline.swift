@@ -17,7 +17,7 @@ struct SnapshotTimeline: View {
     var body: some View {
         Group {
             if !items.isEmpty || !uses.isEmpty {
-                SectionCard("Database snapshots", detail: note ?? (items.isEmpty ? "None yet" : "\(items.count), \(Format.memory(items.reduce(0) { $0 + $1.1.bytes }))")) {
+                SectionCard("Database snapshots", detail: note ?? (items.isEmpty ? "None yet" : "\(items.count) · \(Format.memory(items.reduce(0) { $0 + $1.1.bytes }))")) {
                     VStack(alignment: .leading, spacing: 0) {
                         HStack {
                             Text("Saved before migrations, when you switch branches, and whenever you take one.").font(.caption).foregroundStyle(.secondary)

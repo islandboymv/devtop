@@ -27,8 +27,10 @@ open dist/Devtop.app
 **Demo mode** runs the app on sample data, so you can work on screens without the right tools installed, and take screenshots without showing your own projects:
 
 ```sh
-DEVTOP_DEMO=1 "$(swift build --show-bin-path)/DevtopApp"
+"$(swift build --show-bin-path)/DevtopApp"
 ```
+
+A build run straight from the source tree always opens on sample data, so it can't change your own projects. Set `DEVTOP_CHECK=1` to run it on your real ones.
 
 You can also open `Package.swift` in Xcode. The `DevtopApp` scheme runs the app; it isn't bundled there, so notifications and Open at Login won't work in that mode.
 

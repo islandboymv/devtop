@@ -175,7 +175,15 @@ extension DevtopTools {
         if changes.isEmpty { lines.append("Changed \(st.name).") }
         guard !st.parts.isEmpty else { throw ToolFailure("That would leave \(st.name) with nothing to run. Remove the project with remove_project instead.") }
         let saved0 = env.stacks()
-        try check(st.parts, root: st.root, others: SavedPorts.others(saved0, besides: st.root), registry: env.registry(), stacks: saved0)
+        let registry = env.registry()
+        // A locked port is written down somewhere else (a sign-in provider, say): the part keeps it.
+        if let was = saved0.first(where: { $0.root == st.root }), let fixed = registry?.locked {
+            for p in was.parts {
+                guard let now = st.parts.first(where: { $0.name == p.name }), let lost = p.ports.first(where: { fixed.contains($0) && !now.ports.contains($0) }) else { continue }
+                throw ToolFailure(":\(lost) is locked for \(st.name) \(p.name), so it can't be changed here. Ask the developer: they can unlock it in Devtop, on Servers under Port registry.")
+            }
+        }
+        try check(st.parts, root: st.root, others: SavedPorts.others(saved0, besides: st.root), registry: registry, stacks: saved0)
         spell(&st, among: saved0)
         // Everything checked: now stop the parts to remove that are running, the way stop_project does.
         var stopped: [String] = []
@@ -383,7 +391,7 @@ extension DevtopTools {
             for port in p.ports {
                 guard let entries = registry?.entries[port], !entries.isEmpty else { continue }
                 if !entries.contains(where: { e in e.projects.contains { owners.contains($0.lowercased()) } }) {
-                    throw ToolFailure(":\(port) is given to \(registry?.owner(port) ?? "another project") in the developer's port registry. Use one of this project's ports, or free_port for a new one (and add it to the registry).")
+                    throw ToolFailure(":\(port) is given to \(registry?.owner(port) ?? "another project") in the developer's port registry. Use one of this project's ports, or free_port for a new one\(registry?.own == true ? "" : " (and add it to the registry)").")
                 }
             }
         }

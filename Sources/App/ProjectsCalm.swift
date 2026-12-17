@@ -37,7 +37,7 @@ struct ProjectTile: View {
         let fw = ProjectCard.frameworks(root: root, servers: servers, usage: usage, stack: stack)
         let states = stack.map { s in s.parts.map { stacks.state($0, s.root, procs: procs) } } ?? []
         let up = states.filter { if case .ours = $0 { true } else if case .elsewhere = $0 { true } else { false } }.count
-        let routes = Module.domains.isOn ? model.localDomains.routes.filter { $0.project == root && $0.enabled } : []
+        let routes = Module.domains.isOn ? mainFirst(model.localDomains.routes.filter { $0.project == root && $0.enabled }) : []
         let url = routes.first.flatMap { URL(string: model.localDomains.url($0)) } ?? servers.lazy.compactMap(\.url).first
         VStack(alignment: .leading, spacing: 12) {
             // Who it is.
@@ -124,10 +124,16 @@ struct ProjectTile: View {
         }.frame(height: 40)
     }
 
+    /// The address of the part people open comes first, not the API's.
+    private func mainFirst(_ routes: [DomainRoute]) -> [DomainRoute] {
+        guard let port = stack?.mainPart?.port else { return routes }
+        return routes.filter { $0.localPort == port } + routes.filter { $0.localPort != port }
+    }
+
     /// "Next.js · shop.test" or "Laravel · :8100".
     private func subtitle(_ fw: [Framework], routes: [DomainRoute]) -> String {
         let what = fw.prefix(2).map(\.name).joined(separator: " · ")
-        let ports = (servers.isEmpty ? stack?.parts.compactMap(\.port) ?? [] : servers.map(\.port))
+        let ports = servers.isEmpty ? [stack?.mainPart?.port].compactMap { $0 } : servers.map(\.port)
         let where_ = routes.first?.sampleHost ?? ports.first.map { ":" + String($0) }
         return [what.isEmpty ? nil : what, where_].compactMap { $0 }.joined(separator: " · ").ifEmpty("Project")
     }
@@ -159,8 +165,11 @@ struct ProjectTile: View {
             Button(isPinned ? "Unpin" : "Pin to Top") {
                 var l = pinnedText.split(separator: "\n").map(String.init)
                 if let i = l.firstIndex(of: root) { l.remove(at: i) } else { l.append(root) }
+                let pin = !isPinned
                 pinnedText = l.joined(separator: "\n")
+                if pin { model.board.change { $0.front(root) } }
             }
+            CategoryMenu(root: root, model: model)
             if let r = git?.remote { Button("Open Repository") { NSWorkspace.shared.open(r) } }
             if let stack, !suggested { Menu("Add to a Group") {
                     ForEach(model.groups.groups.filter { !$0.roots.contains(stack.root) }) { g in

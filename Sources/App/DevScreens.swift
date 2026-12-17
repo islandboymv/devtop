@@ -248,6 +248,14 @@ struct StackEditor: View {
             stack.parts[i].after = names.isEmpty ? nil : names
         }
         if let why = StartOrder.problem(stack, among: store.stacks) { error = why; return }
+        // A locked port is written down somewhere else: it is unlocked on Servers first, then moved.
+        if let was = store.stacks.first(where: { $0.root == stack.root }) {
+            let locked = PortBookFile.load().reserved.filter(\.isLocked).map(\.port)
+            for p in was.parts {
+                guard let now = stack.parts.first(where: { $0.name == p.name }), let n = p.port, locked.contains(n), !now.ports.contains(n) else { continue }
+                error = "Port \(n) is locked for \(p.name). Unlock it on Servers, under Port registry, then change it here."; return
+            }
+        }
         store.save(stack)
         if Module.domains.isOn, domains.running { linkDomains() }
         dismiss()
@@ -302,11 +310,12 @@ struct ProjectsScreen: View {
     @ObservedObject var git: GitStore
     @ObservedObject var stacks: StackStore
     @ObservedObject var live: Live // stack parts show whether each one is running
+    @ObservedObject var board: BoardStore
     @State private var editing: Stack?
+    @State private var naming: CategoryEdit?
     @State private var creating = false
     @State private var groupEditing: StackGroup?
     @State private var allIdeas = false
-    private struct Root: Identifiable { let id: String }
     @State private var opened: String? // the project whose page is showing
     /// Opened by a link, such as from Git: shown even when it is neither running nor saved.
     @State private var linked: String?
@@ -345,14 +354,18 @@ struct ProjectsScreen: View {
                     if !running.isEmpty || !ready.isEmpty {
                         // One grid, running first: two short groups each on a row of their own left most of the width empty.
                         // Each card's status pill says which is which.
-                        Block(title: "Your projects", count: running.count + ready.count, link: add, go: { creating = true }) {
-                            FillGrid(count: running.count + ready.count, minimum: 320) {
-                                // One list: with one for each kind, a card that changed from running to stopped kept its old contents.
-                                InSteps(items: (running.map(\.root) + ready.map(\.root)).map(Root.init), first: 3, step: 3) { r in
-                                    let root = r.id
-                                    let stack = saved.first { $0.root == root }
-                                    tile(root: root, usage: running.first { $0.root == root }, stack: stack ?? suggested.first { $0.root == root }, suggested: stack == nil, d: d, procs: procs)
+                        // The developer's categories come first, each a heading of its own; one grid when there are none.
+                        let roots = running.map(\.root) + ready.map(\.root), known = Set(up.map(\.root) + saved.map(\.root))
+                        let shelves = board.board.shelves(roots).filter { !$0.roots.isEmpty || ($0.category != nil && q.isEmpty) }
+                        ForEach(shelves, id: \.category?.id) { shelf in
+                            ProjectShelf(shelf: shelf, alone: board.board.categories.isEmpty, searching: !q.isEmpty, widest: shelves.map(\.roots.count).max() ?? 1, store: board, known: known, edit: { naming = $0 }) {
+                                if shelf.category?.id == shelves.first?.category?.id {
+                                    Button("New Category…") { naming = CategoryEdit() }.secondaryAction().help("A heading of your own to keep some projects together")
+                                    if let add { Button(add) { creating = true }.secondaryAction() }
                                 }
+                            } tile: { root in
+                                let stack = saved.first { $0.root == root }
+                                tile(root: root, usage: running.first { $0.root == root }, stack: stack ?? suggested.first { $0.root == root }, suggested: stack == nil, d: d, procs: procs)
                             }
                         }
                     }
@@ -384,6 +397,8 @@ struct ProjectsScreen: View {
         .onReceive(model.$newProjectRequest) { n in if n { creating = true; DispatchQueue.main.async { model.newProjectRequest = false } } }
         .onReceive(model.$groupRequest) { g in if let g { groupEditing = g; model.groupRequest = nil } }
         .onReceive(model.$stackRequest) { s in if let s { editing = s; model.stackRequest = nil } }
+        .onReceive(model.$categoryRequest) { c in if let c { naming = c; model.categoryRequest = nil } }
+        .sheet(item: $naming) { c in CategorySheet(edit: c, store: board) }
         .sheet(item: $groupEditing) { g in GroupSheet(model: model, groups: model.groups, stacks: stacks, group: g) }
         .sheet(item: $editing) { s in StackEditor(stack: s, store: stacks, domains: model.localDomains, running: s.parts.contains { p in if case .stopped = stacks.state(p, s.root, procs: model.live.snapshot?.procs ?? []) { false } else { true } }) }
         .onReceive(NotificationCenter.default.publisher(for: Tour.open)) { n in if n.object as? String == "stack" { editing = stacks.stacks.first } else if n.object as? String == "close" { editing = nil } }
@@ -1087,8 +1102,8 @@ struct ProjectPage: View {
                     switch current {
                     case .overview:
                         VStack(alignment: .leading, spacing: Metrics.section) {
-                            if Module.git.isOn { ProjectCICard(root: root, model: model) }
-                            VStack(spacing: 0) { // the server's card brings its own gap, so there is none while it has nothing to show
+                            VStack(spacing: 0) { // these two bring their own gap, so there is none while they have nothing to show
+                                if Module.git.isOn { ProjectCICard(root: root, model: model, gap: Metrics.section) }
                                 if Module.ssh.isOn { ProjectServerCard(root: root, model: model, stacks: stacks, gap: Metrics.section) }
                                 ProjectCard(root: root, usage: usage, model: model, git: git, stacks: stacks, stack: stack, suggested: suggested, procs: procs,
                                             servers: servers, agents: agents, insights: insights, cores: cores, ram: ram, onPage: true, edit: edit)

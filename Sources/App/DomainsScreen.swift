@@ -130,7 +130,8 @@ struct DomainsScreen: View {
                 VStack(spacing: 0) {
                     InSteps(items: store.routes) { r in
                         DomainCard(route: r, store: store, procs: procs, edit: { editing = $0 }, delete: { deleting = $0 }, starter: starter(r),
-                                   built: r.localPort.flatMap { Frameworks.of(port: $0, part: r.part, project: r.project, stacks: model.stacks.stacks) }, adder: adder(r), idle: idle(r))
+                                   built: r.localPort.flatMap { Frameworks.of(port: $0, part: r.part, project: r.project, stacks: model.stacks.stacks) }, part: r.part ?? model.stacks.stacks.first { $0.root == r.project }?.parts.first { p in r.localPort.map(p.ports.contains) ?? false }?.name,
+                                   adder: adder(r), idle: idle(r))
                         if r.id != store.routes.last?.id { RowDivider() }
                     }
                 }
@@ -547,7 +548,7 @@ extension DomainsScreen {
     /// and answers again when the project starts. A crash, or a part that runs without opening its port, is one.
     func idle(_ r: DomainRoute) -> (String, Tone) {
         for st in model.stacks.stacks {
-            guard let p = st.parts.first(where: { $0.port != nil && $0.port == r.localPort }) else { continue }
+            guard let p = st.parts.first(where: { r.localPort.map($0.ports.contains) ?? false }) else { continue }
             if model.stacks.runner.started(st.root, p.name) != nil { return ("Not answering", .warning) }
             if model.stacks.crashes[st.root + "|" + p.name] != nil { return ("Crashed", .critical) }
         }
@@ -556,7 +557,7 @@ extension DomainsScreen {
 
     /// The saved stack with a part on the domain's port, to start when nothing answers there.
     func starter(_ r: DomainRoute) -> (name: String, start: () -> Void)? {
-        guard let port = r.localPort, let st = model.stacks.stacks.first(where: { $0.parts.contains { $0.port == port } }) else { return nil }
+        guard let port = r.localPort, let st = model.stacks.stacks.first(where: { $0.parts.contains { $0.ports.contains(port) } }) else { return nil }
         let procs = model.live.snapshot?.procs ?? []
         return (st.name, { [model] in model.stacks.start(st, procs: procs) })
     }
@@ -583,6 +584,8 @@ struct DomainCard: View {
     var starter: (name: String, start: () -> Void)? = nil
     /// What answers here once it runs, from the project's files.
     var built: Framework? = nil
+    /// The project's part on this port, for a domain that was linked to the project without one.
+    var part: String? = nil
     /// When no saved part starts on the port: opens the project's stack with a new part on it, to say how.
     var adder: (() -> Void)? = nil
     /// Shown while nothing listens on the port.
@@ -697,7 +700,7 @@ struct DomainCard: View {
     }
 
     private func subtitle(_ app: Proc?) -> String {
-        let owner = store.project(route).map { "\($0)\(route.part.map { " › \($0)" } ?? "")" }
+        let owner = store.project(route).map { "\($0)\((part ?? route.part).map { " › \($0)" } ?? "")" }
         let what = app.map { Frameworks.of($0)?.title ?? $0.label } ?? built?.title
         return [owner ?? (route.localPort == nil ? "Remote target" : "Standalone domain"), what].compactMap { $0 }.joined(separator: " · ")
     }

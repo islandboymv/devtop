@@ -16,6 +16,7 @@ devtop free [from]            next free port, skipping ports in the registry
 devtop projects [--json]      usage by project
 devtop agents [--json]        running coding agents
 devtop docker [--json]        containers
+devtop registry [import <PORTS.md>]  every port given out; import keeps a PORTS.md's ports in Devtop from now on
 devtop check                  port registry conflicts (exit code 1 if any)
 devtop domains …              local domains with HTTPS (devtop domains help)
 devtop env fill|share|import  fill .env values from 1Password or a team secrets file (devtop env help)
@@ -38,8 +39,7 @@ func fail(_ m: String, _ code: Int32 = 1) -> Never { FileHandle.standardError.wr
 func port() -> UInt16 { guard args.count > 1, let p = UInt16(args[1]), p > 0 else { fail("Give a port number, for example: devtop \(args[0]) 3000", 2) }; return p }
 func mb(_ b: UInt64) -> String { "\(b / 1_048_576) MB" }
 func registry() -> PortRegistry? {
-    let path = ProcessInfo.processInfo.environment["DEVTOP_PORTS"] ?? UserDefaults(suiteName: "io.github.islandboymv.devtop")?.string(forKey: "portsRegistry") ?? Paths.defaultRegistry ?? ""
-    return (try? String(contentsOfFile: path, encoding: .utf8)).map { PortRegistry(markdown: $0) }
+    PortRegistry.current()
 }
 switch args.first {
 case "ports":
@@ -88,6 +88,20 @@ case "docker":
         if json { out(c.map { ["name": $0.name, "image": $0.image, "state": $0.state, "ports": $0.ports.map(Int.init), "cpu": $0.cpu ?? 0, "memory": Int($0.memory ?? 0)] }) }
         else { for x in c { print("\(x.name)\t\(x.state)\t\(x.image)\t\(x.ports.map(String.init).joined(separator: ","))\t\(x.memory.map(mb) ?? "-")") } }
     } catch { fail("Docker is not running.") }
+case "registry":
+    if args.count > 2, args[1] == "import" {
+        let file = (args[2] as NSString).expandingTildeInPath
+        guard let t = try? String(contentsOfFile: file, encoding: .utf8) else { fail("Can't read \(args[2]).") }
+        let book = PortBook(importing: PortRegistry(markdown: t), stacks: StackFile.load())
+        guard !book.reserved.isEmpty || !book.ranges.isEmpty else { fail("No port tables in \(args[2]).") }
+        let now = PortBookFile.update { $0.merge(book) }
+        if ProcessInfo.processInfo.environment["DEVTOP_SUPPORT"] == nil { UserDefaults(suiteName: "io.github.islandboymv.devtop")?.set(PortBookFile.own, forKey: "portsRegistry") }
+        print("Devtop keeps the port list now: \(now.reserved.count) reserved ports, \(now.reserved.filter(\.isLocked).count) of them locked, and \(now.ranges.count) ranges. \(args[2]) isn't read any more.")
+    } else {
+        let r = PortRegistry.current()
+        if json { out(r.all.sorted { $0.port < $1.port }.map { ["port": Int($0.port), "owner": $0.owner, "projects": $0.projects, "service": $0.service, "locked": r.locked.contains($0.port)] }) }
+        else { for e in r.all.sorted(by: { $0.port < $1.port }) { print("\(e.port)\t\(e.owner)\t\(e.service)\(r.locked.contains(e.port) ? "\tlocked" : "")") } }
+    }
 case "check":
     guard let r = registry() else { fail("No port registry found.", 2) }
     let i = Insights.find(s.sample().procs, registry: r).filter { $0.kind == .conflict }

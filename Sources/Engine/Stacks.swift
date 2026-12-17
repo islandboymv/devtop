@@ -109,6 +109,16 @@ public struct Stack: Codable, Hashable, Sendable, Identifiable {
     public var notNeeded: [String]?
     public var id: String { root }
     public var name: String { (root as NSString).lastPathComponent }
+    /// The part people open in a browser: the web app rather than its API, a worker or the mobile bundler.
+    public var mainPart: StackPart? {
+        func rank(_ p: StackPart) -> Int {
+            let n = p.name.lowercased()
+            if ["web", "frontend", "app", "site", "client"].contains(n) { return 0 }
+            if ["frontend", "web", "client", "site"].contains(where: { w in n.split { "-_ .".contains($0) }.contains { $0 == w } }) { return 1 }
+            return ["api", "back", "server", "reverb", "socket", "mobile", "worker", "queue"].contains(where: n.contains) ? 3 : 2
+        }
+        return parts.filter { $0.port != nil }.enumerated().min { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }?.element
+    }
     public init(root: String, parts: [StackPart], autoStart: Bool? = nil, environments: [StackEnvironment]? = nil, environment: String? = nil) {
         self.root = root; self.parts = parts; self.autoStart = autoStart; self.environments = environments; self.environment = environment
     }
@@ -141,15 +151,18 @@ public enum StackSuggest {
         let names = [project] + (root as NSString).pathComponents.dropLast().reversed().prefix(2)
         var ports = names.lazy.compactMap { n in registry?.ports(for: n) }.first { !$0.isEmpty } ?? []
         var used = taken.union(registry?.entries.keys.map { $0 } ?? [])
-        func take(_ words: [String], api: Bool = false) -> UInt16? {
-            if let i = ports.firstIndex(where: { e in words.contains { e.service.lowercased().contains($0) } }) { return ports.remove(at: i).port }
+        func take(_ words: [String], api: Bool = false, pinned: UInt16? = nil) -> UInt16? {
+            // The project's own files and the list agree: no guessing from descriptions.
+            if let pinned, let i = ports.firstIndex(where: { $0.port == pinned }) { return ports.remove(at: i).port }
+            // The most telling word first (the part's own folder), so "collab" never takes the port listed for "web".
+            for w in words { if let i = ports.firstIndex(where: { $0.service.lowercased().contains(w) }) { return ports.remove(at: i).port } }
+            // One port listed for the project, described in words that name no part ("static server"): it is this one.
+            if ports.count == 1, !["docker", "sql", "maria", "postgres", "redis", "e2e", "socket", "reverb", "front", "back", "web", "api"].contains(where: ports[0].service.lowercased().contains) { return ports.removeFirst().port }
+            // The port the project's own files name stays, unless another project has it.
+            if let pinned, own.contains(pinned) || !used.contains(pinned) { own.removeAll { $0 == pinned }; used.insert(pinned); return pinned }
             // A running project keeps its ports: backends usually sit on the higher one (8010 beside 3012).
             if !own.isEmpty { return api ? own.removeLast() : own.removeFirst() }
-            // A registry's general range ("Everything else: backends") before one kept for a family of projects.
-            let kinds = api ? ["back", "api"] : ["front", "web", "single-process"]
-            let fits = (registry?.ranges ?? []).filter { r in kinds.contains { r.use.lowercased().contains($0) } }
-            let range = (fits.first { r in ["everything else", "other", "general"].contains { r.use.lowercased().contains($0) } } ?? fits.first)?.ports
-                ?? (api ? apiRange : webRange)
+            let range = registry?.range(api: api)?.ports ?? (api ? apiRange : webRange)
             guard let free = range.first(where: { !used.contains($0) && $0 != 5000 && $0 != 7000 }) else { return nil }
             used.insert(free)
             return free
@@ -173,14 +186,14 @@ public enum StackSuggest {
             let words = folder.isEmpty ? [] : [folder.lowercased(), (folder as NSString).lastPathComponent.lowercased()]
             if fm.fileExists(atPath: dir + "/artisan") {
                 let composer = (try? String(contentsOfFile: dir + "/composer.json", encoding: .utf8)) ?? ""
-                let p = take(words + ["octane", "laravel", "backend", "app", "api"], api: true)
+                let p = take(words + ["octane", "laravel", "backend", "app", "api"], api: true, pinned: envPort(dir, "SERVER_PORT"))
                 let n = folder.isEmpty ? "app" : name
                 if composer.contains("laravel/octane") { parts.append(.init(name: n, folder: folder, command: "php artisan octane:start --watch" + (p.map { " --port=\($0)" } ?? ""), port: p)) }
                 else { parts.append(.init(name: n, folder: folder, command: "php artisan serve" + (p.map { " --port=\($0)" } ?? ""), port: p)) }
                 // Laravel 11 and later answer on /up when the app has booted.
                 if (try? String(contentsOfFile: dir + "/bootstrap/app.php", encoding: .utf8))?.contains("health: '/up'") == true { parts[parts.count - 1].health = "/up" }
                 if composer.contains("laravel/reverb") {
-                    let r = take(["reverb", "websocket"], api: true)
+                    let r = take(["reverb", "websocket"], api: true, pinned: envPort(dir, "REVERB_SERVER_PORT"))
                     parts.append(.init(name: folder.isEmpty ? "reverb" : name + "-reverb", folder: folder, command: "php artisan reverb:start" + (r.map { " --port=\($0)" } ?? ""), port: r))
                 }
                 // A queue that isn't run inline needs a worker, or jobs (mail, PDFs, imports) wait forever. queue:listen
@@ -197,7 +210,7 @@ public enum StackSuggest {
             } else if let dev = script(dir, "dev") ?? script(dir, "start") {
                 let api = ["backend", "api", "server"].contains { name.lowercased().contains($0) }
                 parts.append(js(folder.isEmpty ? "web" : name, dir, folder, dev,
-                                take(words + (api ? ["backend", "api", "server"] : ["frontend", "web", "next", "vite", "app"]), api: api)))
+                                take(words + (api ? ["backend", "api", "server"] : ["frontend", "web", "next", "vite", "app"]), api: api, pinned: pinned(dir, dev))))
             } else if fm.fileExists(atPath: dir + "/manage.py") {
                 let p = take(words + ["backend", "api", "django", "app"], api: true)
                 parts.append(.init(name: folder.isEmpty ? "app" : name, folder: folder, command: "python manage.py runserver" + (p.map { " \($0)" } ?? ""), port: p))
@@ -281,6 +294,24 @@ public enum StackSuggest {
     static func pinned(_ script: String) -> UInt16? {
         guard let r = script.range(of: #"(?:(?:^|\s)(?:-p|--port)[ =]|PORT=)(\d{2,5})\b"#, options: .regularExpression) else { return nil }
         return UInt16(script[r].filter(\.isNumber))
+    }
+
+    /// The same for a script that only runs others ("concurrently npm:db npm:next-dev"): the port one of those names.
+    static func pinned(_ dir: String, _ script: String) -> UInt16? {
+        if let p = pinned(script) { return p }
+        guard let r = try? NSRegularExpression(pattern: #"(?:npm:|npm run |pnpm run |pnpm |yarn |bun run )([\w:.-]+)"#) else { return nil }
+        return r.matches(in: script, range: NSRange(script.startIndex..., in: script)).lazy
+            .compactMap { Range($0.range(at: 1), in: script).map { String(script[$0]) } }
+            .compactMap { self.script(dir, $0) }.compactMap { pinned($0) }.first
+    }
+    /// A port named in the project's .env, or in its .env.example when there is no .env line for it.
+    static func envPort(_ dir: String, _ key: String) -> UInt16? {
+        for f in [".env", ".env.example"] {
+            guard let t = try? String(contentsOfFile: dir + "/" + f, encoding: .utf8),
+                  let l = t.split(whereSeparator: \.isNewline).first(where: { $0.hasPrefix(key + "=") }) else { continue }
+            if let p = UInt16(l.dropFirst(key.count + 1).trimmingCharacters(in: CharacterSet(charactersIn: " \"'"))), p > 0 { return p }
+        }
+        return nil
     }
 
     static func js(_ name: String, _ dir: String, _ folder: String, _ script: String, _ port: UInt16?) -> StackPart {

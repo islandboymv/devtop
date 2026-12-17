@@ -1,17 +1,26 @@
 # Port registry
 
-When several projects each want port 3000, things break in confusing ways. A port registry is a Markdown file that says which project owns which port. Devtop reads it to:
+When several projects each want port 3000, things break in confusing ways. Devtop keeps one list of which project owns which port, and uses it to:
 
-- warn when a project runs on another project's port, or on a port missing from the file,
+- give new projects, and the agents you connect, a port nobody else has (`devtop free`, or `free_port` for an agent),
+- warn when a project runs on another project's port, or on a port missing from the list,
 - warn when an app whose sign-in redirect is registered for one port runs on another,
-- show a live board of every registered port (the **Port registry** module),
-- suggest ports for new stacks, and find the next free port (`devtop free`).
+- show a live board of every port given out, on **Servers** under **Port registry**.
 
-Devtop only reads the file; it never edits it.
+## The list Devtop keeps
 
-## Without a PORTS.md
+It has two parts:
 
-You don't need one. Without a file, Devtop keeps the list from your saved projects: each part's port, under the project's name. New projects get free ports from 4100 to 4999 (front ends) and 8100 to 8999 (back ends), away from ports in use, ports other projects own and ports macOS keeps (5000 and 7000). **Settings › Port Registry › Export…** writes the list as a PORTS.md, if you want one to share or edit.
+- **Your projects' ports**, taken from the saved projects. Change a part's port and the list changes with it.
+- **Reserved ports**, for everything else: a database, a container, a test server. Add one with **Reserve a Port…**. Mark it **Never move it** when the port is written down somewhere else, such as a sign-in provider's redirect address: then neither Devtop nor an agent changes it until you unlock it.
+
+New ports come from 4100 to 4999 (front ends) and 8100 to 8999 (back ends), away from ports in use and ports macOS keeps (5000 and 7000), or from your own ranges when you bring them from a PORTS.md.
+
+`devtop registry` prints the list (`--json` for scripts). Agents read it with `port_registry` and add to it with `reserve_port` and `release_port`. **Settings › Integrations › Export…** writes it as a PORTS.md to share.
+
+## Coming from a PORTS.md
+
+If you already keep a `PORTS.md`, Devtop reads it as it is and never edits it. To have one list instead of two, choose **Keep in Devtop…** (on Servers, or in Settings › Integrations), or run `devtop registry import PORTS.md`. The ports, ranges and headings come across once; ports under a heading that says frozen, fixed or locked, and sign-in redirect ports, come in locked. After that the file isn't read any more.
 
 ## Where Devtop looks
 

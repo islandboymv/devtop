@@ -73,7 +73,7 @@ struct WelcomeSheet: View {
     private var chosen: [Stack] { (found ?? []).filter { picked.contains($0.root) } }
     /// The part a project's address points at: its web part, else the first with a port.
     static func webPart(_ s: Stack) -> StackPart? {
-        s.parts.first { ["web", "frontend", "app", "site", "client"].contains($0.name.lowercased()) && $0.port != nil } ?? s.parts.first { $0.port != nil }
+        s.mainPart
     }
 
     var body: some View {
@@ -536,6 +536,8 @@ struct WelcomeSheet: View {
         found = nil
         if Demo.on { found = Demo.suggestions; picked = Set(Demo.suggestions.map(\.root)); return }
         let saved = Set(model.stacks.stacks.map(\.root)), registry = model.registry, taken = model.takenPorts, folder = folder
+        // A project that runs now keeps the ports it has.
+        let running = Dictionary((model.live.snapshot?.procs ?? []).compactMap { p in p.projectRoot.map { ($0, p.listeners.map(\.port).filter(AgentSession.served)) } }, uniquingKeysWith: { Array(Set($0 + $1)) })
         let list = await Task.detached { () -> [Stack] in
             let names = ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []).filter { !$0.hasPrefix(".") }
                 .sorted { $0.lowercased() < $1.lowercased() }
@@ -543,7 +545,7 @@ struct WelcomeSheet: View {
             // Sites Herd and Valet serve from elsewhere come along too.
             let more = Lineup.elsewhere().map(\.root).filter { !$0.hasPrefix(folder + "/") }
             return (names.map { folder + "/" + $0 } + more).filter { !saved.contains($0) }.compactMap { root in
-                let p = StackSuggest.parts(root: root, registry: registry, taken: used)
+                let p = StackSuggest.parts(root: root, registry: registry, taken: used, own: running[root] ?? [])
                 used.formUnion(p.flatMap(\.ports))
                 return p.isEmpty ? nil : Stack(root: root, parts: p)
             }

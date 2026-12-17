@@ -69,7 +69,7 @@ struct AgentSummary: View {
         FigureStrip {
             SummaryFigure(icon: "sparkles", title: "Running", value: "\(running.count)", "\(running.filter(\.working).count) working now", Theme.disk)
             SummaryFigure(icon: "timer", title: "Worked today", value: AgentAnalysis.span(worked), "across \(todays.count) \(todays.count == 1 ? "session" : "sessions")", Theme.cpu)
-            SummaryFigure(icon: "square.stack.3d.up", title: "Started today", value: "\(started)", (started == 1 ? "process" : "processes") + (Set(todays.flatMap(\.ports).filter(AgentSession.served)).isEmpty ? "" : " · \(Set(todays.flatMap(\.ports).filter(AgentSession.served)).count) ports"), Theme.cpu2)
+            SummaryFigure(icon: "square.stack.3d.up", title: "Started today", value: "\(started)", (started == 1 ? "process" : "processes") + (Set(todays.flatMap(\.ports).filter(AgentSession.served)).isEmpty ? "" : " · \(Set(todays.flatMap(\.ports).filter(AgentSession.served)).count) \(Set(todays.flatMap(\.ports).filter(AgentSession.served)).count == 1 ? "port" : "ports")"), Theme.cpu2)
             SummaryFigure(icon: "memorychip", title: "Memory", value: Format.memory(running.reduce(0) { $0 + $1.memory }), "used by agents now", Theme.memory)
         }
     }

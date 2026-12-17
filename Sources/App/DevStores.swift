@@ -256,7 +256,7 @@ final class Watchers: @unchecked Sendable {
     /// Moves a part to the next free port and starts it there. When the project's .env or dev scripts name the old
     /// port, those edits are shown first (pendingMove) and made only once confirmed.
     func useAnotherPort(_ stack: Stack, _ part: StackPart, taken: Set<UInt16>, registry: PortRegistry?) {
-        guard let old = part.port else { return }
+        guard let old = part.port, registry?.locked.contains(old) != true else { return }
         // Ports in the registry and ports other saved projects start on are left for them.
         let reserved = Set(registry?.entries.keys.map { $0 } ?? []).union(SavedPorts.others(stacks, besides: stack.root))
         guard let new = (old + 1...min(UInt16.max - 1, old + 200)).first(where: { !taken.contains($0) && !reserved.contains($0) && !Self.unsafe.contains($0) && !DevtopPorts.own.contains($0) }) else { return }
