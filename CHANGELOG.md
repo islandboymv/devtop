@@ -46,6 +46,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 - **Servers that share a project are told apart.** The Request flow gives each one its own box, so a script running in the folder no longer looks like another address of your app, and its green lines follow real requests. Servers names the part, or what was started, beside each row, and a Python script in a Swift project says Python.
+- **Widgets keep up with updates.** The widgets' process ends when Devtop is replaced or quits, so after an update the gallery lists every widget and draws them as they now are, not as the old version did. Their previews use the look you chose, solid unless you picked another.
 - **Logos survive a change of appearance.** Next.js and other black logos vanished on white cards when Devtop was set to light on a dark Mac.
 - **Public visits show the public address.** Domains › Activity names the address a visitor typed, not the local domain behind it.
 - Devtop could use a whole processor core for as long as it ran after a permanent public link was added, changed or turned off.

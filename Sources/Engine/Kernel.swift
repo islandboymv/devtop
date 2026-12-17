@@ -20,6 +20,17 @@ public enum Kernel {
         return ProcKey(pid: pid, start: startTime(k))
     }
 
+    /// Running processes of this name (15 characters at most), by what the kernel calls them: still right when their
+    /// program has been moved or deleted since.
+    public static func pids(named name: String) -> [Int32] {
+        var all = [Int32](repeating: 0, count: 16384)
+        let n = proc_listallpids(&all, Int32(all.count * MemoryLayout<Int32>.size))
+        return all.prefix(Int(max(0, n))).filter { pid in
+            var b = [CChar](repeating: 0, count: 64)
+            return pid > 0 && proc_name(pid, &b, 64) > 0 && String(cString: b) == name
+        }
+    }
+
     static func path(_ pid: Int32) -> String {
         withUnsafeTemporaryAllocation(byteCount: 4096, alignment: 1) { b in
             let n = proc_pidpath(pid, b.baseAddress!, 4096)

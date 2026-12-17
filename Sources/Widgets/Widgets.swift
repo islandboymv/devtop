@@ -16,7 +16,11 @@ struct DevtopEntry: TimelineEntry {
 struct DevtopProvider: TimelineProvider {
     func placeholder(in context: Context) -> DevtopEntry { DevtopEntry(date: .now, snapshot: .sample) }
     func getSnapshot(in context: Context, completion: @escaping (DevtopEntry) -> Void) {
-        completion(DevtopEntry(date: .now, snapshot: context.isPreview ? .sample : WidgetSnapshot.read() ?? .sample))
+        // The gallery shows sample projects in the look the widget will have.
+        let real = WidgetSnapshot.read()
+        var sample = WidgetSnapshot.sample
+        if let look = real?.style { sample.style = look }
+        completion(DevtopEntry(date: .now, snapshot: context.isPreview ? sample : real ?? sample))
     }
     func getTimeline(in context: Context, completion: @escaping (Timeline<DevtopEntry>) -> Void) {
         completion(Timeline(entries: [DevtopEntry(date: .now, snapshot: WidgetSnapshot.read())], policy: .after(.now.addingTimeInterval(300))))
@@ -135,10 +139,10 @@ private struct Header: View {
         HStack(spacing: 7) {
             Image(systemName: symbol).font(.system(size: 11, weight: .semibold)).foregroundStyle(color).frame(width: 22, height: 22)
                 .background(ZStack { RoundedRectangle(cornerRadius: 6, style: .continuous).fill(color.soft(0.14)); RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(color.soft(0.45), lineWidth: 1) })
-            Text(title).font(.system(size: 14, weight: .semibold)).foregroundStyle(Ink.text).lineLimit(1)
+            Text(title).font(.system(size: 14, weight: .semibold)).foregroundStyle(Ink.text).lineLimit(1).layoutPriority(1)
             if let count { Text(count).font(.system(size: 13).monospacedDigit()).foregroundStyle(Ink.second).lineLimit(1) }
             Spacer(minLength: 4)
-            if badge > 0 { Chip(text: "\(badge)", color: .orange, symbol: "exclamationmark.triangle.fill") }
+            if badge > 0 { Chip(text: "\(badge)", color: .orange).fixedSize().accessibilityLabel("\(badge) worth a look") }
             else if !small { Text(date.map { "as of \($0.formatted(date: .omitted, time: .shortened))" } ?? "Open Devtop to start").font(.system(size: 10).monospacedDigit()).foregroundStyle(Ink.second) }
         }
     }
@@ -753,9 +757,33 @@ struct AgentsWidget: Widget {
 }
 
 #if !WIDGET_RENDER
+/// Ends this process when its app is replaced or moved, as an update does. macOS keeps the old one running otherwise,
+/// and goes on asking it which widgets there are and what they show. It starts the new one when it next needs it.
+enum Replaced {
+    nonisolated(unsafe) private static var sources: [DispatchSourceFileSystemObject] = []
+    static func watch() {
+        let ext = Bundle.main.bundleURL, app = ext.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        for path in [app.path, ext.path, Bundle.main.executablePath].compactMap({ $0 }) {
+            let f = open(path, O_EVTONLY)
+            guard f >= 0 else { continue }
+            let s = DispatchSource.makeFileSystemObjectSource(fileDescriptor: f, eventMask: [.delete, .rename, .revoke], queue: .global(qos: .userInitiated))
+            s.setEventHandler { exit(0) }
+            s.resume(); sources.append(s)
+        }
+    }
+}
+
+#endif
+
+#if !WIDGET_RENDER
 @main
 #endif
 struct DevtopWidgets: WidgetBundle {
+    init() {
+        #if !WIDGET_RENDER
+        Replaced.watch()
+        #endif
+    }
     var body: some Widget {
         GlanceWidget()
         ProjectsWidget()

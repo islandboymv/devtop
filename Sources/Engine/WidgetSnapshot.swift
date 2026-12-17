@@ -85,7 +85,7 @@ public struct WidgetSnapshot: Codable, Sendable, Equatable {
         public var backdrop: String
         /// How strong the colourful glows are (0…1) and how frosted the glass is (0…1), as in Devtop.
         public var glow: Double, frost: Double
-        public init(appearance: String = "system", backdrop: String = "colourful", glow: Double = 0.6, frost: Double = 0) {
+        public init(appearance: String = "system", backdrop: String = "solid", glow: Double = 0, frost: Double = 0) {
             self.appearance = appearance; self.backdrop = backdrop; self.glow = glow; self.frost = frost
         }
     }

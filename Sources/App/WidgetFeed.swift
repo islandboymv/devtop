@@ -13,6 +13,13 @@ import WidgetKit
     /// new widget has something to show, and nothing extra is read.
     private static var kinds: Set<String> = [], askedKinds = Date.distantPast, readGit = Date.distantPast, readBuilds = Date.distantPast
     static var installed: Bool { !kinds.isEmpty }
+    /// Ends the widgets' process, when Devtop quits (an update comes next, perhaps) and when it starts (it may be newer
+    /// than the widgets still running). macOS starts it again, from the installed app, when a widget next needs drawing.
+    static func restartProcess() {
+        let mine = "/DevtopWidgets.appex/Contents/MacOS/DevtopWidgets"
+        guard let x = Bundle.main.builtInPlugInsURL, FileManager.default.fileExists(atPath: x.path + mine), !Demo.on, ProcessInfo.processInfo.environment["DEVTOP_CHECK"] == nil else { return }
+        for pid in Kernel.pids(named: "DevtopWidgets") { kill(pid, SIGTERM) }
+    }
     private static func has(_ k: String) -> Bool { kinds.contains("io.github.islandboymv.devtop." + k) }
 
     static func update(_ s: Snapshot, digest d: Digest, read: Bool, model: Model) {

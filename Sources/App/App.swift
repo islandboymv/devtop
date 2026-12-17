@@ -45,6 +45,7 @@ struct AMPApp: App {
         if UserDefaults.standard.bool(forKey: "alwaysVisible") { model.alwaysVisible = true; model.setVisible(true) } // for measuring with the display off
         status.refresh()
         hotKey.refresh()
+        WidgetFeed.restartProcess()
         _ = Updates.shared
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [model] in Tour.run(model) }
         // Demo only: `-demoLogs shop-api` opens that sample project's logs, for screenshots.
@@ -146,7 +147,7 @@ struct AMPApp: App {
         a.runModal()
         return .terminateCancel
     }
-    func applicationWillTerminate(_ n: Notification) { DumpStore.shared.stop(); model.shutdown() }
+    func applicationWillTerminate(_ n: Notification) { DumpStore.shared.stop(); model.shutdown(); WidgetFeed.restartProcess() }
     func applicationShouldHandleReopen(_ a: NSApplication, hasVisibleWindows v: Bool) -> Bool { if !v { model.openMain() }; return true }
     func applicationShouldTerminateAfterLastWindowClosed(_ a: NSApplication) -> Bool { !model.menuBar.enabled }
 
