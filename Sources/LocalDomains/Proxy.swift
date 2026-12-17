@@ -343,6 +343,12 @@ final class ProxyHandler: ChannelInboundHandler, RemovableChannelHandler {
         var head = HTTPResponseHead(version: .http1_1, status: h.status)
         for (n, v) in h.headers where !Proxy.hopByHop.contains(n.lowercased()) && n.lowercased() != "transfer-encoding" { head.headers.add(name: n, value: v) }
         if method == "HEAD" && !head.headers.contains(name: "content-length") { head.headers.add(name: "content-length", value: "0") }
+        // Cloudflare keeps stylesheets and scripts for hours unless told otherwise, so a visitor to a public link would
+        // get a new page with old files. What the app itself says about caching stands.
+        if viaTunnel, !head.headers.contains(name: "cache-control") {
+            head.headers.add(name: "cache-control", value: "no-cache")
+            if !head.headers.contains(name: "cdn-cache-control") { head.headers.add(name: "cdn-cache-control", value: "no-store") }
+        }
         if !keepAlive { head.headers.replaceOrAdd(name: "connection", value: "close") }
         responseStarted = true
         context.write(wrapOutboundOut(.head(head)), promise: nil)
@@ -410,7 +416,11 @@ final class ProxyHandler: ChannelInboundHandler, RemovableChannelHandler {
         let id = UUID().uuidString
         var entry = AccessEntry(time: started, domain: host, route: route?.id, method: method, path: path, status: status,
                                 millis: Int(Date().timeIntervalSince(started) * 1000), error: error, secure: secure, id: id)
-        if viaTunnel { entry.tunnel = true }
+        if viaTunnel {
+            entry.tunnel = true
+            let said = reqHeaders.first { $0[0].lowercased() == "x-forwarded-host" }.map { DomainName.normalize($0[1]) }
+            if let said, said != host, DomainName.valid(said) { entry.publicHost = said }
+        }
         func body(_ b: ByteBuffer, _ n: Int, _ type: String?) -> Exchange.Body? {
             n == 0 ? nil : Exchange.Body(text: Exchange.textual(type) ? b.getString(at: b.readerIndex, length: b.readableBytes) : nil, bytes: n, contentType: type)
         }

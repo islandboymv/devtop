@@ -948,7 +948,8 @@ struct LogRequest: Identifiable {
         UserDefaults.standard.set(d, forKey: "permanentLinks")
     }
     private func restartConnector() {
-        guard !Demo.on else { return }
+        // A build being checked on this Mac's data leaves the links to the Devtop that serves them.
+        guard !Demo.on, ProcessInfo.processInfo.environment["DEVTOP_CHECK"] != "1" else { return }
         let on = permanent.filter { $0.on && !$0.ngrok }
         // Names already answering keep their status; only new ones are checked.
         resolved = resolved.filter { h in on.contains { $0.hostname == h } || ngrokRunning[h] != nil }

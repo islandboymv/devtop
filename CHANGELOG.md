@@ -5,6 +5,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ## [Unreleased]
 
 ### Added
+- **A new menu bar panel.** It is a glance now: your Mac's figures on one line, what needs you with the button that deals with it, the projects you are on with Open, Start and Stop, and one row for mail, Git, agents and public links. Type a few letters and press Return to start or open any other project. It is solid, and light or dark as Devtop is.
+- **Redrawn desktop widgets, and four new ones.** Mail, Builds, Uncommitted Work and Public Links join Devtop, Projects, Servers, Agents and Worth a Look. The Projects widget lists your saved projects with their .test addresses, and the medium and large ones start, stop and open them. Every widget has proper light and dark colours, logos included.
 - **Several public links for one server.** A server can have any number of temporary and permanent links at once: one with a password for a client, another for webhooks. Each has its own Stop, the Stack card on a project's page lists them all, and a tunnel you started yourself is listed beside them.
 - **Arrange your projects your way.** Make your own categories on Projects (a client, a team, experiments) and tick the projects that belong in each from one searchable list, fold the ones you don't need, and drag cards into any order or from one category to another. Hide the projects you rarely open: their category says how many are hidden and shows them with one click, and search still finds them. The menu bar follows your order, and Sort Automatically goes back to pinned, running, then by name.
 - **Devtop can keep your whole port list.** Besides your projects' ports, reserve ones for databases, containers and test servers, and lock those that must never move, such as a sign-in redirect's. Coming from a PORTS.md, Keep in Devtop brings everything over in one step, so there is one list instead of two. A settings backup includes it. Agents read and add to the same list, and `devtop registry` prints it.
@@ -43,6 +45,12 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - **A project's server on its Overview.** Link the server it is deployed to, offered when a workflow deploys over SSH, and connect in its folder, read its logs or reach its database from there.
 
 ### Fixed
+- **Servers that share a project are told apart.** The Request flow gives each one its own box, so a script running in the folder no longer looks like another address of your app, and its green lines follow real requests. Servers names the part, or what was started, beside each row, and a Python script in a Swift project says Python.
+- **Logos survive a change of appearance.** Next.js and other black logos vanished on white cards when Devtop was set to light on a dark Mac.
+- **Public visits show the public address.** Domains › Activity names the address a visitor typed, not the local domain behind it.
+- Devtop could use a whole processor core for as long as it ran after a permanent public link was added, changed or turned off.
+- A public link on your Cloudflare domain could show a new page with yesterday's stylesheet, because Cloudflare keeps such files for hours. Visitors now always get the current ones, unless your app sets its own caching.
+- Desktop widgets could show servers, agents and alerts from hours ago while Devtop's window was hidden.
 - A temporary link Cloudflare never publishes no longer says Resolving for minutes and then fails without a reason. Devtop says when it is waiting for Cloudflare, gives up after three minutes, explains why, and offers Try Again. A permanent link whose name isn't published says so too, instead of resolving forever.
 - Adding or switching permanent links in quick succession could leave an older connector running that didn't know the newest names, so those links sometimes answered 404.
 - A short CI/CD log no longer leaves an empty space above its first line.

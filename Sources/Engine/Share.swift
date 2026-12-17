@@ -28,10 +28,8 @@ public final class QuickTunnel: @unchecked Sendable {
         process.arguments = args
         let err = Pipe()
         process.standardError = err; process.standardOutput = err; process.standardInput = FileHandle.nullDevice
-        err.fileHandleForReading.readabilityHandler = { [weak self] h in
-            let d = h.availableData
-            guard let self, !d.isEmpty else { return }
-            self.read(String(decoding: d, as: UTF8.self))
+        err.fileHandleForReading.onOutput { [weak self] d in
+            self?.read(String(decoding: d, as: UTF8.self))
         }
         process.terminationHandler = { [weak self] _ in
             err.fileHandleForReading.readabilityHandler = nil

@@ -200,6 +200,10 @@ public struct AccessEntry: Codable, Hashable, Sendable {
     public var id: String?
     /// It came in through a public link (Cloudflare or ngrok) rather than from this Mac.
     public var tunnel: Bool?
+    /// The public address the visitor used, when the tunnel said it: shop.example.com.
+    public var publicHost: String?
+    /// What was asked for: the public address, or the local domain.
+    public var asked: String { publicHost ?? domain }
     public init(time: Date, domain: String, route: String?, method: String, path: String, status: Int, millis: Int, error: String?, secure: Bool, id: String? = nil) {
         self.time = time; self.domain = domain; self.route = route; self.method = method; self.path = path
         self.status = status; self.millis = millis; self.error = error; self.secure = secure; self.id = id

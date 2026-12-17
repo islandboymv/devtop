@@ -148,7 +148,11 @@ struct ServerTableRow: View {
         if unknownContainer { return "Docker · its container can't be read" }
         let f = Frameworks.of(server.proc, container: container)
         if let container { return f.map { "\($0.name) · Docker" } ?? "Docker · \(container.image)" }
-        let what = f?.title ?? (server.proc.project == nil ? server.proc.name : server.proc.label)
+        // Several servers of one project are told apart by the part they are, or by what was started.
+        let part = model.stacks.stacks.first { $0.root == server.proc.projectRoot }?.parts.first { $0.ports.contains(server.port) }?.name
+        let role = server.proc.project == nil ? nil : part ?? server.proc.label
+        let kind = f?.title ?? (server.proc.project == nil ? server.proc.name : server.proc.label)
+        let what = role.map { $0.lowercased() == kind.lowercased() ? kind : "\($0) · \(kind)" } ?? kind
         return "\(what) · up \(Format.uptime(server.proc.key)) · " + (server.workers.isEmpty ? "PID \(String(server.proc.pid))" : "\(server.procs.count) processes")
     }
     private var web: Bool { !paused && (!DevServer.isService(server.proc) || [80, 443, 8080].contains(server.port)) }

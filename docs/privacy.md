@@ -26,7 +26,7 @@ All under `~/Library/Application Support/Devtop` and `~/Library/Logs/Devtop`, re
 - `stacks.json`, `running.json`: your saved stacks and what Devtop started.
 - Logs of stack parts you start.
 - `Domains/`: your local domains (`routes.json`), their settings, and Devtop's certificate authority and certificates (`Certificates/`, private keys readable only by you). devtopd's log is `~/Library/Logs/Devtop/devtopd.log`. Requests through your domains are kept in memory only (the last 1,000), for Domains › Activity.
-- `widget.json` and `widget-icons/`: the small summary the desktop widgets show (CPU, memory, disk and network figures; your running servers, projects, coding agents and alerts by name and port; framework logos). Rewritten every few seconds while Devtop runs. The widgets can only read this folder; they have no network access.
+- `widget.json` and `widget-icons/`: the small summary the desktop widgets show (CPU, memory, disk and network figures; your projects, running servers, coding agents and alerts by name, address and port; the sender and subject of the newest caught mail; the latest builds, the branches with uncommitted work and the open public links; framework logos). Rewritten every few seconds while Devtop runs. The widgets can only read this folder; they have no network access.
 
 ### What local domains change outside that folder
 

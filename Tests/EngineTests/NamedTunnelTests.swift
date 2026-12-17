@@ -74,4 +74,33 @@ final class ConnectorHandoverTests: XCTestCase {
         try c.start(configPath: config); settle(0.2); c.stop(); settle(0.8)
         XCTAssertEqual(alive(), [])
     }
+
+    /// A connector that was replaced or stopped leaves a closed pipe behind. Reading it on took a whole core for 44
+    /// minutes on 18 December 2026, until Devtop was restarted.
+    func testAnEndedConnectorCostsNothing() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("connector-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let fake = dir.appendingPathComponent("cloudflared").path
+        try "#!/bin/sh\necho 'INF Registered tunnel connection'\nexec sleep 30\n".write(toFile: fake, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake)
+        let c = TunnelConnector(binary: fake), config = dir.appendingPathComponent("c.yml").path
+        func settle(_ s: TimeInterval) { RunLoop.main.run(until: Date().addingTimeInterval(s)) }
+        func used() -> Double { var r = rusage(); getrusage(RUSAGE_SELF, &r); return Double(r.ru_utime.tv_sec + r.ru_stime.tv_sec) + Double(r.ru_utime.tv_usec + r.ru_stime.tv_usec) / 1e6 }
+        try c.start(configPath: config); settle(0.6); try c.start(configPath: config); settle(0.8) // replaced
+        var before = used(); settle(1)
+        XCTAssertLessThan(used() - before, 0.3, "after replacing one")
+        c.stop(); settle(0.4)
+        before = used(); settle(1)
+        XCTAssertLessThan(used() - before, 0.3, "after stopping")
+    }
+
+    /// Every reader goes through `onOutput`, which ends with its program.
+    func testNothingReadsAPipeByHand() throws {
+        let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources")
+        for case let f as URL in FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil)! where f.pathExtension == "swift" && f.lastPathComponent != "PipeReading.swift" {
+            let text = try String(contentsOf: f, encoding: .utf8)
+            XCTAssertFalse(text.contains("readabilityHandler = {"), "\(f.lastPathComponent) sets a readabilityHandler: use onOutput")
+        }
+    }
 }

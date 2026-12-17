@@ -9,72 +9,143 @@ import WidgetKit
     private static var lastWrite = Date.distantPast, lastReload = Date.distantPast
     private static var last: WidgetSnapshot?
 
-    static func update(_ s: Snapshot, digest d: Digest, git: [String: GitInfo]) {
+    /// The kinds of widget on the desktop, asked once a minute: with none, the file is written once a minute too, so a
+    /// new widget has something to show, and nothing extra is read.
+    private static var kinds: Set<String> = [], askedKinds = Date.distantPast, readGit = Date.distantPast, readBuilds = Date.distantPast
+    static var installed: Bool { !kinds.isEmpty }
+    private static func has(_ k: String) -> Bool { kinds.contains("io.github.islandboymv.devtop." + k) }
+
+    static func update(_ s: Snapshot, digest d: Digest, read: Bool, model: Model) {
+        guard read else { return } // nothing known yet: the widgets keep what they had
         // Demo mode leaves your widgets alone, unless asked to fill them for screenshots.
         guard !Demo.on || ProcessInfo.processInfo.environment["DEVTOP_DEMO_WIDGETS"] != nil else { return }
         let now = Date()
-        guard now.timeIntervalSince(lastWrite) >= 10 else { return }
+        if now.timeIntervalSince(askedKinds) >= 60 {
+            askedKinds = now
+            WidgetCenter.shared.getCurrentConfigurations { r in
+                let found = Set((try? r.get())?.map(\.kind) ?? [])
+                DispatchQueue.main.async { MainActor.assumeIsolated { if !found.subtracting(kinds).isEmpty { lastWrite = .distantPast }; kinds = found } }
+            }
+        }
+        guard now.timeIntervalSince(lastWrite) >= (kinds.isEmpty ? 60 : 10) else { return }
         lastWrite = now
-        let servers = d.servers.filter { $0.proc.projectRoot != nil }.sorted { $0.port < $1.port }.prefix(8).map { v in
-            let framework = Frameworks.of(v.proc)
-            return WidgetSnapshot.Server(project: ((v.proc.projectRoot ?? "") as NSString).lastPathComponent,
-                                         framework: framework?.title ?? v.proc.label, port: v.port, exposed: v.exposed,
-                                         icon: saveIcon(v.proc, name: framework?.logo ?? framework?.name ?? v.proc.name),
-                                         since: Date(timeIntervalSince1970: Double(v.proc.key.start) / 1e6),
-                                         cpu: v.cpu ?? 0, memory: v.memory ?? 0)
-        }
-        // Databases and services: listening, with no project, and named (not macOS's own helpers).
-        var seen = Set<String>()
-        let services: [WidgetSnapshot.Service] = d.servers.filter { $0.proc.projectRoot == nil }.sorted { $0.port < $1.port }.compactMap { v in
-            guard let f = Frameworks.of(v.proc), f.logo != nil || ["MySQL", "PostgreSQL", "Redis", "Mailpit", "nginx", "Ollama", "MongoDB"].contains(f.name), seen.insert(f.name).inserted else { return nil }
-            return WidgetSnapshot.Service(name: f.name, port: v.port, icon: saveIcon(v.proc, name: f.logo ?? f.name))
-        }
-        let projects = d.projects.sorted { $0.cpu > $1.cpu }.prefix(8).map { u in
-            // Only its servers' ports, not every socket a tool inside the project happens to hold.
-            let own = d.servers.filter { $0.proc.projectRoot == u.root }
-            let main = own.first?.proc ?? u.procs.max { ($0.memory ?? 0) < ($1.memory ?? 0) }
-            let f = main.flatMap { Frameworks.of($0) } ?? Frameworks.project(u.root)
-            return WidgetSnapshot.Project(name: u.name, cpu: u.cpu, memory: u.memory, branch: git[u.root]?.branch,
-                                   changed: git[u.root].map { $0.changed + $0.untracked } ?? 0, ahead: git[u.root]?.ahead ?? 0,
-                                   ports: Array(Set(own.map(\.port))).sorted(), framework: f?.title,
-                                   icon: f == nil ? nil : main.flatMap { p in saveIcon(p, name: f?.logo ?? f?.name ?? p.name) }) // no framework, no logo: the folder symbol
-        }
-        let agents = d.agents.prefix(6).map { a in
-            WidgetSnapshot.Agent(tool: a.tool, project: a.projectRoot.map { ($0 as NSString).lastPathComponent } ?? "No project",
-                                 working: a.working, since: Date(timeIntervalSince1970: Double(a.proc.key.start) / 1e6), started: a.children.count)
-        }
-        var snap = WidgetSnapshot(date: now, cpu: s.system.cpu, memoryUsed: s.system.memoryUsed, memoryTotal: s.system.memoryTotal,
-                                  pressure: s.system.pressure, servers: Array(servers), projects: Array(projects),
-                                  alerts: d.insights.prefix(5).map(\.title), agents: Array(agents))
-        snap.services = Array(services.prefix(6))
-        snap.down = s.system.down; snap.up = s.system.up
-        snap.diskTotal = s.system.diskTotal; snap.diskUsed = s.system.diskTotal - min(s.system.diskTotal, s.system.diskFree)
-        var styled = snap
-        styled.style = WidgetLook.current
-        styled.write()
-        let changed = last.map { $0.style != styled.style || $0.agents.map(\.working) != snap.agents.map(\.working) || $0.servers.map(\.port) != snap.servers.map(\.port) || $0.projects.map(\.name) != snap.projects.map(\.name) || $0.alerts != snap.alerts } ?? true
-        last = styled
-        if changed || now.timeIntervalSince(lastReload) >= 60 {
+        keepFresh(model, now)
+        let snap = make(s, digest: d, model: model, now: now)
+        snap.write()
+        guard !kinds.isEmpty else { last = snap; return }
+        if last.map({ shown($0) != shown(snap) }) ?? true || now.timeIntervalSince(lastReload) >= 60 {
             lastReload = now
             WidgetCenter.shared.reloadAllTimelines()
         }
+        last = snap
+    }
+    /// Git and builds are otherwise read when their screens open. A widget about them keeps them fresh, gently:
+    /// the folders every 2 minutes, GitHub every 15.
+    private static func keepFresh(_ model: Model, _ now: Date) {
+        guard !Demo.on, Module.git.isOn else { return }
+        let roots = model.stacks.stacks.map(\.root)
+        if has("git") || has("glance"), now.timeIntervalSince(readGit) >= 120 { readGit = now; model.git.refresh(roots) }
+        if has("builds"), now.timeIntervalSince(readBuilds) >= 900 {
+            readBuilds = now
+            Task { await GitWorkStore.shared.refresh(all: roots); CIStore.shared.check(roots.flatMap { GitWorkStore.shared.states[$0] ?? [] }) }
+        }
+    }
+    /// What is worth redrawing for at once: everything but the figures that move all the time.
+    private static func shown(_ s: WidgetSnapshot) -> WidgetSnapshot {
+        var s = s
+        s.date = .distantPast; s.cpu = 0; s.memoryUsed = 0; s.down = 0; s.up = 0; s.diskUsed = 0; s.projects = []
+        for i in s.servers.indices { s.servers[i].cpu = 0; s.servers[i].memory = 0 }
+        if let l = s.saved { for i in l.indices { s.saved![i].memory = 0 } }
+        return s
     }
 
-    /// Saves the logo once per framework, at twice the size the widget draws it, so it stays sharp.
+    static func make(_ s: Snapshot, digest d: Digest, model: Model, now: Date) -> WidgetSnapshot {
+        let routes = Module.domains.isOn ? model.localDomains.routes : []
+        let servers = d.servers.filter { $0.proc.projectRoot != nil }.sorted { $0.port < $1.port }.prefix(8).map { v in
+            let f = Frameworks.of(v.proc)
+            return WidgetSnapshot.Server(project: ((v.proc.projectRoot ?? "") as NSString).lastPathComponent, framework: f?.title ?? v.proc.label, port: v.port, exposed: v.exposed,
+                                         icon: saveIcon(v.proc, f), since: Date(timeIntervalSince1970: Double(v.proc.key.start) / 1e6), cpu: v.cpu ?? 0, memory: v.memory ?? 0,
+                                         host: routes.first { $0.enabled && $0.localPort == v.port }.flatMap { URL(string: model.localDomains.url($0))?.host })
+        }
+        let projects = d.projects.sorted { $0.cpu > $1.cpu }.prefix(8).map { u in
+            let g = model.git.info[u.root]
+            return WidgetSnapshot.Project(name: u.name, cpu: u.cpu, memory: u.memory, branch: g?.branch, changed: g.map { $0.changed + $0.untracked } ?? 0, ahead: g?.ahead ?? 0,
+                                          ports: Array(Set(d.servers.filter { $0.proc.projectRoot == u.root }.map(\.port))).sorted())
+        }
+        let agents = !Module.agents.isOn ? [] : d.agents.sorted { $0.working && !$1.working }.prefix(6).map { a in
+            WidgetSnapshot.Agent(tool: a.tool, project: a.projectRoot.map { ($0 as NSString).lastPathComponent } ?? "No project",
+                                 working: a.working, since: Date(timeIntervalSince1970: Double(a.proc.key.start) / 1e6), started: a.children.count)
+        }
+        // The ones dismissed on Overview stay away here too.
+        let gone = Set((UserDefaults.standard.string(forKey: "dismissed") ?? "").split(separator: "\n").map(String.init))
+        var snap = WidgetSnapshot(date: now, cpu: s.system.cpu, memoryUsed: s.system.memoryUsed, memoryTotal: s.system.memoryTotal,
+                                  pressure: s.system.pressure, servers: Array(servers), projects: Array(projects),
+                                  alerts: d.insights.filter { !gone.contains($0.id) }.prefix(6).map(\.title), agents: Array(agents))
+        snap.services = MenuFacts.services(d.servers).prefix(6).map { .init(name: $0.name, port: $0.port, icon: saveIcon($0.proc, Frameworks.of($0.proc))) }
+        snap.down = s.system.down; snap.up = s.system.up
+        snap.diskTotal = s.system.diskTotal; snap.diskUsed = s.system.diskTotal - min(s.system.diskTotal, s.system.diskFree)
+        if Module.stacks.isOn {
+            let all = MenuFacts.projects(model)
+            snap.savedCount = model.stacks.stacks.count; snap.savedUp = all.filter { $0.up > 0 }.count
+            snap.saved = all.prefix(8).map { p in
+                .init(name: p.stack.name, root: p.stack.root, state: p.state, note: p.note, address: p.url.map(MenuFacts.address),
+                      icon: ProjectLogo.slug(p.stack.root, stack: p.stack, serving: p.serving).flatMap { saveLogo($0) }, memory: p.memory)
+            }
+        }
+        if Module.mail.isOn {
+            snap.unread = model.mail.unread.count
+            snap.mail = model.mail.mails.prefix(7).map { .init(from: $0.from, subject: $0.subject.isEmpty ? "No subject" : $0.subject, date: $0.received, unread: model.mail.unread.contains($0.id)) }
+        }
+        snap.gitOff = !Module.git.isOn
+        if Module.git.isOn {
+            if !CIStore.shared.reports.isEmpty || !CIStore.shared.problems.isEmpty { snap.builds = MenuFacts.builds.prefix(7).map { b in
+                .init(project: GitWorkStore.name(b.project, b.state), root: b.project, workflow: b.run.workflow, branch: b.run.branch,
+                      state: b.run.state == .failed ? .failed : b.run.state.active ? .running : b.run.state == .passed ? .passed : .other, date: b.run.started)
+            } }
+            if !model.git.info.isEmpty {
+            let names = Dictionary(model.stacks.stacks.map { ($0.root, $0.name) }, uniquingKeysWith: { a, _ in a })
+            snap.unsaved = model.git.info.compactMap { root, g in
+                guard let name = names[root], g.dirty || g.ahead > 0 else { return nil }
+                return .init(name: name, root: root, branch: g.branch, changed: g.changed + g.untracked, ahead: g.ahead)
+            }.sorted { ($1.changed, $1.ahead, $0.name) < ($0.changed, $0.ahead, $1.name) }
+            }
+        }
+        let byPort = { (port: UInt16) in model.stacks.stacks.first { $0.parts.contains { $0.port == port } }?.name }
+        snap.links = model.shares.shares.compactMap { x in x.url?.host.map { .init(host: $0, name: byPort(x.port) ?? "Port \(x.port)", port: x.port, permanent: false, live: true) } }
+            + model.shares.permanent.filter(\.on).map { .init(host: $0.hostname, name: byPort($0.port) ?? $0.name, port: $0.port, permanent: true, live: model.shares.resolved.contains($0.hostname)) }
+        snap.style = WidgetLook.current
+        return snap
+    }
+
+    /// Saved once per logo, in its light and its dark colours, at twice the size the widget draws it.
     private static var saved: Set<String> = []
-    private static func saveIcon(_ p: Proc, name: String) -> String? {
-        let file = name.lowercased().filter { $0.isLetter || $0.isNumber } + ".png"
-        guard file.count > 4 else { return nil }
+    private static func save(_ name: String, _ draw: (Bool) -> NSImage?) -> String? {
+        let file = name.lowercased().filter { $0.isLetter || $0.isNumber }
+        guard !file.isEmpty else { return nil }
         if saved.contains(file) { return file }
-        let path = WidgetSnapshot.iconFolder + "/" + file
         try? FileManager.default.createDirectory(atPath: WidgetSnapshot.iconFolder, withIntermediateDirectories: true)
-        let image = Icons.icon(p, side: 32)
-        guard let tiff = image.tiffRepresentation, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) else { return nil }
-        try? png.write(to: URL(fileURLWithPath: path))
+        for dark in [false, true] {
+            guard let image = draw(dark) else { return nil }
+            var png: Data?
+            NSAppearance(named: dark ? .darkAqua : .aqua)?.performAsCurrentDrawingAppearance {
+                png = image.tiffRepresentation.flatMap { NSBitmapImageRep(data: $0) }?.representation(using: .png, properties: [:])
+            }
+            guard let png else { return nil }
+            try? png.write(to: URL(fileURLWithPath: WidgetSnapshot.iconPath(file, dark: dark)))
+        }
         saved.insert(file)
         return file
     }
+    private static func saveLogo(_ slug: String) -> String? { save(slug) { Icons.logoTile(slug, side: 48, dark: $0) } }
+    private static func saveIcon(_ p: Proc, _ f: Framework?) -> String? {
+        f?.logo.flatMap(saveLogo) ?? save("app " + (f?.name ?? p.name)) { _ in Icons.icon(p, side: 48) }
+    }
 
+    /// Something was started or stopped from a widget: write again as soon as there is news.
+    static func soon(_ model: Model) {
+        guard installed else { return }
+        for s in [1.5, 5.0] { DispatchQueue.main.asyncAfter(deadline: .now() + s) { lastWrite = .distantPast; model.tick(full: true) } }
+    }
     /// Redraws the widgets now, after a look setting changed (the next write carries the new look).
     static func refresh() { lastWrite = .distantPast; last = nil }
 }

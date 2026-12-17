@@ -593,7 +593,7 @@ struct OverviewBody: View {
         let d = store.digest
         // The map only when something runs: its empty state is a paragraph, and Servers › Map explains it.
         MorningCard(model: model)
-        if !FlowMap.apps(d).isEmpty { FlowMap(model: model, digest: d, domains: domains) }
+        if !FlowMap.apps(d).isEmpty { FlowMap(model: model, digest: d, domains: domains, traffic: model.traffic) }
         Later { lists(d) }
     }
     @ViewBuilder private func lists(_ d: Digest) -> some View {
@@ -626,7 +626,7 @@ struct OverviewMain: View {
     var body: some View {
         let d = store.digest
         VStack(alignment: .leading, spacing: Metrics.section) {
-            FlowMap(model: model, digest: d, domains: domains)
+            FlowMap(model: model, digest: d, domains: domains, traffic: model.traffic)
             Block(title: "Running servers", count: d.servers.count, link: "All servers", go: { model.show(.ports) }) {
                 if d.servers.isEmpty { Text("No project is listening on a port. Start a dev server and it will appear here.").foregroundStyle(.secondary).card() }
                 else {
@@ -986,78 +986,6 @@ struct Inspector: View {
         } else {
             Empty(title: "No process selected", icon: "cursorarrow.click", text: "Select a row to see its command, folder, sockets and history.")
         }
-    }
-}
-
-struct MenuPanel: View {
-    let model: Model
-    @ObservedObject var live: Live
-    @ObservedObject var store: DigestStore
-    let openMain: () -> Void
-    @AppStorage("menuBar") private var shown = true
-    @AppStorage("dismissed") private var dismissed = ""
-    var body: some View {
-        let s = live.stats, servers = store.digest.servers
-        let mem = Double(s.memoryUsed) / Double(max(1, s.memoryTotal)), disk = s.diskTotal > 0 ? 1 - Double(s.diskFree) / Double(s.diskTotal) : 0
-        // The same "Worth a look" as Overview (dismissed ones stay hidden), most serious first.
-        let gone = Set(dismissed.split(separator: "\n").map(String.init))
-        let rank: (Tone) -> Int = { [.critical: 0, .warning: 1][$0] ?? 2 }
-        let worth = store.digest.insights.filter { !gone.contains($0.id) }.sorted { rank($0.kind.tone) < rank($1.kind.tone) }
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                GaugeBlock(value: s.cpu / 100, text: "\(Int(s.cpu.rounded()))%", caption: "CPU", from: Theme.cpu, to: Theme.cpu2, size: 78)
-                Spacer()
-                GaugeBlock(value: mem, text: "\(Int((mem * 100).rounded()))%", caption: "Memory", from: s.pressure >= 4 ? Theme.critical : Theme.memory, to: Theme.memory2, size: 78)
-                Spacer()
-                GaugeBlock(value: disk, text: "\(Int((disk * 100).rounded()))%", caption: "Disk", from: Theme.disk, to: Theme.disk2, size: 78)
-            }.padding(.horizontal, 8)
-            HStack {
-                Label(Format.rate(s.down), systemImage: "arrow.down").foregroundStyle(Color(nsColor: Theme.network))
-                Spacer()
-                Label(Format.rate(s.up), systemImage: "arrow.up").foregroundStyle(Color(nsColor: Theme.network2))
-            }.font(.callout.monospacedDigit())
-            if !worth.isEmpty {
-                Divider()
-                InspectorSection(title: "Worth a look") {
-                    ForEach(worth.prefix(2)) { i in
-                        Button { model.section = .overview; openMain() } label: {
-                            Label { Text(i.title).lineLimit(1).truncationMode(.tail) } icon: { Image(systemName: i.kind.symbol).foregroundStyle(Color(nsColor: i.kind.tone.color)) }
-                                .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-                        }.buttonStyle(.plain).font(.callout).help(i.text)
-                    }
-                    if worth.count > 2 { Text("and \(worth.count - 2) more on Overview").font(.caption).foregroundStyle(.secondary) }
-                }
-            }
-            if Module.stacks.isOn, !model.stacks.stacks.isEmpty {
-                Divider()
-                MenuProjects(model: model, stacks: model.stacks, health: model.health, procs: live.snapshot?.procs ?? [], openMain: openMain)
-            }
-            Divider()
-            InspectorSection(title: "Servers") {
-                if servers.isEmpty { Text("Nothing is listening.").font(.callout).foregroundStyle(.secondary) }
-                ForEach(servers.prefix(model.stacks.stacks.isEmpty ? 8 : 4)) { x in
-                    // A server with a Devtop domain opens by its name, over HTTPS.
-                    let named = Module.domains.isOn ? model.localDomains.routes.first { $0.enabled && $0.localPort == x.port } : nil
-                    HStack(spacing: 8) {
-                        InfoRow(icon: Icons.icon(x.proc), title: named?.sampleHost ?? model.docker.container(x)?.name ?? x.proc.project ?? x.proc.label, value: ":\(x.port)")
-                        if let named { IconButton("safari", "Open \(named.sampleHost)") { URL(string: model.localDomains.url(named)).map { _ = NSWorkspace.shared.open($0) } } }
-                        else if !DevServer.isService(x.proc) { IconButton("safari", "Open :\(String(x.port)) in browser") { x.url.map { _ = NSWorkspace.shared.open($0) } } }
-                    }
-                }
-            }
-            Divider()
-            InspectorSection(title: "Using the most CPU") {
-                ForEach(store.digest.busiest, id: \.key) { p in ProcessLine(proc: p, value: Format.cpu(p.cpu)) }
-            }
-            Divider()
-            HStack {
-                Button("Open Window", action: openMain).primaryAction()
-                Spacer()
-                Button("Hide from Menu Bar") { shown = false }.secondaryAction()
-                Button("Quit") { NSApp.terminate(nil) }.secondaryAction()
-            }.smallControls()
-        }
-        .padding(16).frame(width: 340)
     }
 }
 

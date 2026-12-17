@@ -83,6 +83,7 @@ A process is identified by `ProcKey`, its PID **plus start time**, so a recycled
 | `GlassWindows.swift` | The About and Software Update windows. |
 | `Settings.swift` | Settings: General, Widgets, Modules, Integrations, Data. |
 | `DomainsScreen.swift`, `LocalDomainsStore.swift` | Domains: domains, HTTPS, Setup and Activity, and the store that talks to devtopd and the helper. |
+| `MenuPanel.swift` | The menu bar panel, and `MenuFacts`: what the panel and the widgets both say about projects, services and builds. |
 | `WidgetFeed.swift` | Writes the widgets' summary (`widget.json` and logos) and asks WidgetKit to reload when it changes. |
 | `Stores.swift`, `DevStores.swift` | Observable stores per feature. |
 | `E2E.swift` | The end-to-end test harness (debug builds only). |
@@ -93,7 +94,7 @@ devtopd (`Sources/devtopd`, `Sources/LocalDomains`) runs as a LaunchAgent, as th
 
 ## Widgets
 
-`Sources/Widgets` is a WidgetKit extension, bundled as `Devtop.app/Contents/PlugIns/DevtopWidgets.appex` by `scripts/bundle.sh`. It is built by SwiftPM and linked like an Xcode app extension (`-application-extension`, entry point `_NSExtensionMain`). Without a team ID there is no App Group, so the app writes `~/Library/Application Support/Devtop/widget.json` (`WidgetSnapshot` in the engine) and the sandboxed extension reads it through a read-only exception for that folder (`Resources/Widgets.entitlements`). Widgets use a solid background: macOS redraws its standard glass widget background in ways that left them pale and unreadable when the desktop was dimmed. `scripts/render-widgets.swift` draws every widget and size with demo data, for checking the design and for the website.
+`Sources/Widgets` is a WidgetKit extension, bundled as `Devtop.app/Contents/PlugIns/DevtopWidgets.appex` by `scripts/bundle.sh`. It is built by SwiftPM and linked like an Xcode app extension (`-application-extension`, entry point `_NSExtensionMain`). Without a team ID there is no App Group, so the app writes `~/Library/Application Support/Devtop/widget.json` (`WidgetSnapshot` in the engine) and the sandboxed extension reads it through a read-only exception for that folder (`Resources/Widgets.entitlements`). Widgets use a solid background: macOS redraws its standard glass widget background in ways that left them pale and unreadable when the desktop was dimmed. `scripts/render-widgets.swift` draws every widget and size with demo data, for checking the design and for the website. Widgets can't run code in the app, so their Start, Stop and Open buttons are `devtop://start`, `stop` and `visit` links, which Devtop acts on in the background.
 
 ## Design system
 

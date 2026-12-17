@@ -479,7 +479,7 @@ struct DomainsScreen: View {
     @ViewBuilder private var activity: some View {
         let q = filter.lowercased()
         let rows = store.logs.reversed().filter { e in
-            (q.isEmpty || (e.domain + " " + e.path + " " + e.method).lowercased().contains(q)) && (!errorsOnly || e.status >= 400 || e.error != nil)
+            (q.isEmpty || ([e.domain, e.publicHost ?? "", e.path, e.method].joined(separator: " ")).lowercased().contains(q)) && (!errorsOnly || e.status >= 400 || e.error != nil)
         }
         HStack(spacing: 10) {
             SearchInput("Filter by domain or path", text: $filter)
@@ -506,8 +506,8 @@ struct DomainsScreen: View {
                             StatusTag("\(e.status)", e.status >= 500 ? .critical : e.status >= 400 ? .warning : e.status >= 300 ? .info : .good).frame(width: 56, alignment: .leading)
                             Text(e.method).font(.callout.monospaced()).frame(width: 56, alignment: .leading)
                             HStack(spacing: 8) {
-                                if e.tunnel == true { Image(systemName: "globe").foregroundStyle(Color.accentColor).help("Came in through a public link") }
-                                Text(e.domain).fontWeight(.medium).lineLimit(1)
+                                if e.tunnel == true { Image(systemName: "globe").foregroundStyle(Color.accentColor).help(e.publicHost == nil ? "Came in through a public link" : "From the internet, answered by \(e.domain)") }
+                                Text(e.asked).fontWeight(.medium).lineLimit(1)
                                 Text(e.path).font(.callout.monospaced()).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                                 if let err = e.error { Image(systemName: "exclamationmark.triangle").foregroundStyle(Color(nsColor: Tone.warning.color)).help(err) }
                             }
@@ -520,7 +520,7 @@ struct DomainsScreen: View {
                         .contextMenu {
                             Button("Inspect…") { inspected = e }
                             Button("Copy") { Format.copy("\(e.time) \(e.method) \(e.secure ? "https" : "http")://\(e.domain)\(e.path) → \(e.status) in \(e.millis) ms\(e.error.map { " (\($0))" } ?? "")") }
-                            Button("Show Only \(e.domain)") { filter = e.domain }
+                            Button("Show Only \(e.asked)") { filter = e.asked }
                         }
                     }
                 }

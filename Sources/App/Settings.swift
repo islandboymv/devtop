@@ -269,7 +269,7 @@ struct WidgetSettings: View {
                 LabeledContent("Appearance") { MenuPicker(options: Appearance.options, selection: $appearance) { Appearance.title($0) } }
             }
         } header: { Text("Widgets") } footer: {
-            Text("Add them from the desktop: right-click it and choose Edit Widgets. They show what Devtop last saw and refresh every few minutes, more often while Devtop is open. Solid stays clearest when macOS dims the desktop.")
+            Text("Add them from the desktop: right-click it and choose Edit Widgets. There are nine: Devtop, Projects, Servers, Worth a Look, Mail, Builds, Uncommitted Work, Public Links and Agents. They show what Devtop last saw, while it runs. Solid stays clearest when macOS dims the desktop.")
                 .font(.caption).foregroundStyle(.secondary)
         }
         .onChange(of: match) { WidgetFeed.refresh() }

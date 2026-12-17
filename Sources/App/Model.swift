@@ -309,8 +309,11 @@ struct Digest {
         if let root = items.first(where: { $0.name == "root" })?.value, let stack = stacks.stacks.first(where: { $0.root == root }) {
             let parts = items.first { $0.name == "part" }?.value.flatMap { p in stack.parts.filter { $0.name == p } }
             switch url.host {
-            case "start": stacks.start(stack, parts: parts, procs: live.snapshot?.procs ?? []); return // stays in the background
+            case "start": stacks.start(stack, parts: parts, procs: live.snapshot?.procs ?? []); WidgetFeed.soon(self); return // stays in the background
+            // From a widget: opens the project's page in the browser.
+            case "visit": if let u = LaunchStore.url(stack, model: self) { NSWorkspace.shared.open(u) }; return
             case "stop":
+                WidgetFeed.soon(self)
                 // A part Devtop still runs under a name the project no longer has.
                 if let p = items.first(where: { $0.name == "part" })?.value, parts?.isEmpty == true {
                     for s in stacks.runner.running where s.root == root && s.part == p { _ = stacks.runner.stop(s) }
@@ -492,7 +495,9 @@ struct Digest {
         // The digest feeds Overview, Projects, Servers, Agents and the menu panel, and refreshes every other tick.
         tickCount += 1
         stacks.reloadIfChanged() // one stat of stacks.json; reads it only when someone else saved
-        let wantDigest = full || menuOpen || peek != nil && tickCount % 2 == 0 || (Self.readsDigest.contains(section) && (tickCount % 2 == 0 || tickCount < 4))
+        // Widgets show servers, agents and alerts whatever screen is open, and with the window hidden.
+        let widgets = WidgetFeed.installed && -digestRead.timeIntervalSinceNow > 25
+        let wantDigest = full || menuOpen || widgets || peek != nil && tickCount % 2 == 0 || (Self.readsDigest.contains(section) && (tickCount % 2 == 0 || tickCount < 4))
         queue.async { [sampler, watchers, history] in
             let snap = sampler.sample()
             let detail = key.flatMap { sampler.detail($0) }
@@ -511,7 +516,7 @@ struct Digest {
         updates.send(s)
         if key == selection { setDetail(s, d) }
         followPeek()
-        WidgetFeed.update(s, digest: digests.digest, git: git.info)
+        WidgetFeed.update(s, digest: digests.digest, read: digestRead != .distantPast, model: self)
         sideTasks(s, digest)
         if fullWanted { fullWanted = false; if digest == nil { tick(full: true) } }
     }
@@ -828,16 +833,17 @@ enum Format {
     }
     /// A logo in the same rounded tile as the lettered badges: a soft tint of the brand colour behind the logo,
     /// which is drawn at one size in every tile. Colours too dark or light for the appearance are adjusted.
-    static func logoTile(_ slug: String, side: CGFloat) -> NSImage? {
+    static func logoTile(_ slug: String, side: CGFloat, dark look: Bool? = nil) -> NSImage? {
         guard let l = Logos.all[slug] else { return nil }
         // The app's appearance, not the drawing context's: SwiftUI can draw the image with a different one, which left
         // black marks white (and invisible) on a white card in light mode.
-        let dark = NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        let key = "logo\(slug)@\(Int(side))\(dark ? "d" : "l")"
+        // Asked while drawing, so a logo made before the appearance changed is right after it.
+        let key = "logo\(slug)@\(Int(side))\(look.map { $0 ? "d" : "l" } ?? "")"
         if let i = cache[key] { return i }
         let brand = NSColor(srgbRed: CGFloat((l.hex >> 16) & 255) / 255, green: CGFloat((l.hex >> 8) & 255) / 255, blue: CGFloat(l.hex & 255) / 255, alpha: 1)
         let k = side / 18
         let i = NSImage(size: NSSize(width: side, height: side), flipped: false) { r in
+            let dark = look ?? (NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua)
             let lum = 0.2126 * brand.redComponent + 0.7152 * brand.greenComponent + 0.0722 * brand.blueComponent
             let neutral = lum < 0.06 // black marks (Next.js, Bun, Ollama…) take the text colour
             let ink: NSColor = neutral ? (dark ? .white : .black)
@@ -848,6 +854,7 @@ enum Format {
             svg(l.path, ink)?.draw(in: r.insetBy(dx: r.width * 0.2, dy: r.height * 0.2))
             return true
         }
+        i.cacheMode = .never
         cache[key] = i
         return i
     }

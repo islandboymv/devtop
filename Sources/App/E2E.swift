@@ -466,11 +466,19 @@ import SwiftUI
         check(await until(180) { !self.model.storage.scanning }, "storage: scan completes", "")
         print("INFO  storage scan took \(Int(-t.timeIntervalSinceNow)) s and found \(model.storage.items.count) caches")
 
+        // --- widgets: the same facts as the menu bar panel
+        if let now = model.live.snapshot {
+            let w = WidgetFeed.make(now, digest: model.digests.digest, model: model, now: Date())
+            check(w.savedCount == model.stacks.stacks.count && w.savedUp == MenuFacts.projects(model).filter { $0.up > 0 }.count, "widgets: projects agree with the app", "\(w.savedUp ?? -1) of \(w.savedCount ?? -1)")
+            check((w.saved ?? []).allSatisfy { p in model.stacks.stacks.contains { $0.root == p.root } }, "widgets: every row can be started and stopped")
+            check(model.git.info.isEmpty == (w.unsaved == nil), "widgets: uncommitted work says nothing until it was read")
+        }
         // --- menu bar (skipped when macOS has hidden the item, e.g. a full menu bar beside the notch)
         if !status.debugShown { print("SKIP  menu bar: macOS is hiding this copy's item (menu bar full) · \(status.debugFrame)") }
         else {
             status.toggle(); await wait(2)
             check(NSApp.windows.contains { $0.className.contains("Popover") && $0.isVisible }, "menu bar: panel opens", status.debugFrame)
+            if let w = NSApp.windows.first(where: { $0.className.contains("Popover") && $0.isVisible }) { check(w.frame.height < 680, "menu bar: panel is a glance, not a second window", "\(Int(w.frame.height)) points tall") }
             status.toggle(); await wait(0.6)
             check(!NSApp.windows.contains { $0.className.contains("Popover") && $0.isVisible }, "menu bar: panel closes")
         }

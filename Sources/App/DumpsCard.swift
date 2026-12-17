@@ -46,8 +46,8 @@ import SwiftUI
         p.currentDirectoryURL = URL(fileURLWithPath: (autoload as NSString).deletingLastPathComponent)
         p.standardOutput = out; p.standardError = err; p.standardInput = FileHandle.nullDevice
         let buffer = buffer
-        out.fileHandleForReading.readabilityHandler = { h in
-            let lines = buffer.add(h.availableData)
+        out.fileHandleForReading.onOutput { d in
+            let lines = buffer.add(d)
             guard !lines.isEmpty else { return }
             Task { @MainActor in self.receive(lines) }
         }

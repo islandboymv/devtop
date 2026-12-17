@@ -1513,5 +1513,5 @@ struct ProjectFlow: View {
     @ObservedObject var store: DigestStore
     @ObservedObject var domains: DomainStore
     let root: String
-    var body: some View { FlowMap(model: model, digest: store.digest, domains: domains, only: root) }
+    var body: some View { FlowMap(model: model, digest: store.digest, domains: domains, traffic: model.traffic, only: root) }
 }

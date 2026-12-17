@@ -720,14 +720,8 @@ public struct LiveUpgradeRunner: UpgradeRunner {
             // A write after the client has gone fails with EPIPE instead of a signal that would end Devtop.
             _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
             // Empty data means the client closed it: no more calls, rather than one after another.
-            out.fileHandleForReading.readabilityHandler = { [weak self] h in
-                let d = h.availableData
-                if d.isEmpty { h.readabilityHandler = nil } else { self?.lock.withLock { self?.outData.append(d) } }
-            }
-            err.fileHandleForReading.readabilityHandler = { [weak self] h in
-                let d = h.availableData
-                if d.isEmpty { h.readabilityHandler = nil } else { self?.lock.withLock { self?.errData.append(d) } }
-            }
+            out.fileHandleForReading.onOutput { [weak self] d in self?.lock.withLock { self?.outData.append(d) } }
+            err.fileHandleForReading.onOutput { [weak self] d in self?.lock.withLock { self?.errData.append(d) } }
             do { try p.run() } catch { stopReading(); throw DBTools.Failure(error.localizedDescription) }
         }
         var output: String { lock.withLock { String(decoding: outData, as: UTF8.self) } }

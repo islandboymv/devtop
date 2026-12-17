@@ -88,15 +88,11 @@ struct AMPApp: App {
             model.shares.share(port)
             if UserDefaults.standard.bool(forKey: "demoShareMany") { model.shares.share(port, password: "amber-reef-tide-42", hours: 8); model.shares.share(port, unpublished: true) }
         }
-        // Demo only: `-demoMenuSnap /path.png` draws the menu bar panel into a file.
-        if Demo.on, let path = UserDefaults.standard.string(forKey: "demoMenuSnap") {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [model] in
-                let view = MenuPanel(model: model, live: model.live, store: model.digests, openMain: {})
-                    .background(Color(nsColor: Theme.card)).environment(\.colorScheme, .dark)
-                let r = ImageRenderer(content: view); r.scale = 2
-                if let img = r.nsImage, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) {
-                    try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
-                }
+        // `-demoMenu YES` opens the menu bar panel, for pictures of it.
+        if check, UserDefaults.standard.bool(forKey: "demoMenu") {
+            Task { [model] in
+                for s in model.stacks.stacks { await GitWorkStore.shared.refresh(s.root); for g in GitWorkStore.shared.states[s.root] ?? [] where Demo.on { await CIStore.shared.load(g) } }
+                try? await Task.sleep(for: .seconds(3)); status.toggle()
             }
         }
         Walkthrough.run(model)
@@ -199,6 +195,7 @@ struct AMPApp: App {
         }
     }
     func refresh() {
+        if let p = popover { DispatchQueue.main.async { p.appearance = NSApp.effectiveAppearance } } // changed from its own menu
         if model.menuBar.enabled, item == nil {
             let i = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
             i.button?.image = BrandMark.menuBar
@@ -220,13 +217,16 @@ struct AMPApp: App {
         guard let b = item?.button else { return }
         let p = NSPopover()
         p.behavior = .transient; p.delegate = self; p.animates = false
-        p.contentViewController = NSHostingController(rootView: MenuPanel(model: model, live: model.live, store: model.digests, openMain: { [weak self] in
+        p.contentViewController = NSHostingController(rootView: MenuPanel(model: model) { [weak self] in
             self?.popover?.close(); self?.openWindow()
-        }))
+        })
+        // Light or dark as Devtop is. Left alone it takes the menu bar's, which follows the wallpaper.
+        p.appearance = NSApp.effectiveAppearance
         popover = p
         model.setMenuOpen(true)
         p.show(relativeTo: b.bounds, of: b, preferredEdge: .minY)
         if let w = p.contentViewController?.view.window {
+            PopoverFill.add(to: p.contentViewController?.view)
             Self.showOnCurrentSpace(w)
             w.makeKey()
         }

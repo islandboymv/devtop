@@ -68,7 +68,7 @@ struct PortsScreen: View {
                     } trailing: { EmptyView() }
                 }
                 if tab == "Map" && mappable {
-                    FlowMap(model: model, digest: d, domains: domains, full: true)
+                    FlowMap(model: model, digest: d, domains: domains, traffic: model.traffic, full: true)
                 } else {
                 AttentionList(model: model, store: store, kinds: Self.portKinds, hideWhenEmpty: true)
                 PublicLinks(model: model, tunnels: d.tunnels, servers: page.dev, shares: model.shares, live: live)
@@ -393,7 +393,7 @@ struct RegistryBlock: View {
     private func nextFree(_ procs: [Proc]) -> some View {
         let next: [(String, UInt16)] = registry.declaredNext.isEmpty ? registry.ranges.compactMap { r in registry.nextFree(r).map { (r.short, $0) } } : registry.declaredNext.map { ($0.label, $0.port) }
         return HStack(spacing: 6) {
-            Text("Next free").font(.caption).foregroundStyle(.secondary)
+            Text("Next free").font(.caption).foregroundStyle(.secondary).fixedSize()
             ForEach(next, id: \.1) { label, n in
                 let taken = registry.entries[n] != nil || procs.contains { $0.listeners.contains { $0.port == n } }
                 Button { Format.copy(String(n)) } label: { Chip("", "\(String(n)) \(label)", taken ? .critical : .info).fixedSize() }

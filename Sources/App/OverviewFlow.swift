@@ -7,6 +7,7 @@ struct FlowMap: View {
     let model: Model
     let digest: Digest
     @ObservedObject var domains: DomainStore
+    @ObservedObject var traffic: TrafficStore
     /// The full map (Servers › Map): every app, localhost addresses for apps without a domain, and every database.
     var full = false
     /// One project's own map (its Traffic tab): its addresses, the app, and the data it uses.
@@ -43,7 +44,7 @@ struct FlowMap: View {
     private func addressColumn(_ addresses: [Address]) -> CGFloat {
         let longest = addresses.map { ($0.name as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: .medium)]).width }.max() ?? 0
         let cap: CGFloat = windowSize.width > 0 && windowSize.width < 1100 ? 200 : 290
-        return min(max(sideColumn, ceil(longest) + 66), cap)
+        return min(max(sideColumn, ceil(longest) + 82), cap)
     }
 
     var body: some View {
@@ -245,7 +246,7 @@ struct FlowMap: View {
                     Capsule().fill(Color(nsColor: Tone.good.color).opacity(0.7)).frame(width: 14, height: 2)
                     Text("Traffic now")
                 }
-                .help("A green line carries requests right now; a grey one is idle")
+                .help("Green lines carried requests in the last few seconds, or lead to a localhost app that is busy; grey ones are idle")
             }
             Spacer(minLength: 0)
         }
@@ -259,7 +260,7 @@ struct FlowMap: View {
             HStack(spacing: 6) {
                 Image(systemName: "folder").font(.caption)
                 Text(g[0].project).font(.caption.weight(.semibold))
-                Text("\(g.count) parts").font(.caption).foregroundStyle(.tertiary)
+                Text("\(g.count) running").font(.caption).foregroundStyle(.tertiary)
             }
             .foregroundStyle(.secondary).padding(.leading, 4)
             ForEach(Array(g.enumerated()), id: \.element.id) { i, a in
@@ -339,7 +340,15 @@ struct FlowMap: View {
         apps.flatMap { a -> [App] in
             let saved = (model.stacks.stacks.first { $0.root == a.root }?.parts ?? []).filter { !$0.ports.isEmpty }
             let ps = parts[a.root] ?? []
-            guard saved.count > 1 || ps.count > 1 else { return [a] }
+            let known = a.servers.filter { s in saved.contains { $0.ports.contains(s.port) } }
+            let helpers = Set(a.servers.filter { Frameworks.of($0.proc)?.name == "Vite" }.map(\.port))
+            /// Something else running in the folder (a script, a test's server): its own app, not another door into the
+            /// saved one. Helpers of a part, such as the Vite beside a Laravel app, stay with it.
+            func stranger(_ s: Server) -> Bool {
+                guard !known.isEmpty, !known.contains(where: { $0.port == s.port }), !helpers.contains(s.port) else { return false }
+                return !known.contains { k in k.proc.pid == s.proc.pid || k.proc.pid == s.proc.ppid || k.proc.ppid == s.proc.pid || (k.proc.ppid == s.proc.ppid && s.proc.ppid > 1) }
+            }
+            guard saved.count > 1 || ps.count > 1 || a.servers.contains(where: stranger) else { return [a] }
             func byFolder(_ s: Server) -> ProjectPart? {
                 let cwd = s.proc.cwd
                 return ps.filter { $0.folder.isEmpty ? cwd == a.root || cwd.hasPrefix(a.root + "/") : cwd == a.root + "/" + $0.folder || cwd.hasPrefix(a.root + "/" + $0.folder + "/") }
@@ -351,6 +360,8 @@ struct FlowMap: View {
                 let g: Group
                 if let sp = saved.first(where: { $0.ports.contains(s.port) }) {
                     g = Group(key: "s:" + sp.name, name: sp.name, folder: sp.folder, part: sp.name, detected: ps.first { $0.folder == sp.folder }, servers: [])
+                } else if stranger(s) {
+                    g = Group(key: "x:\(s.proc.pid)", name: s.proc.label, folder: "", part: s.proc.label + " \(s.proc.pid)", detected: nil, servers: [])
                 } else if let p = byFolder(s) {
                     g = Group(key: "f:" + p.folder, name: p.folder.isEmpty ? a.name : p.name, folder: p.folder, part: nil, detected: p, servers: [])
                 } else {
@@ -371,11 +382,17 @@ struct FlowMap: View {
     }
 
     private func edges(_ apps: [App], _ addresses: [Address], _ services: [Service]) -> [Edge] {
+        let asked = Set(traffic.entries.reversed().prefix { -$0.time.timeIntervalSinceNow < 15 }.map(\.asked))
         var out: [Edge] = []
         for a in apps {
-            let busy = a.cpu >= 1 || a.working
             let ports = Set(a.servers.map(\.port))
-            for d in addresses where ports.contains(d.port) { out.append(Edge(from: "a:" + d.name, to: "p:" + a.id, busy: busy)) }
+            var busy = false
+            for d in addresses where ports.contains(d.port) {
+                // Devtop sees the requests to its domains and public links; behind localhost, only how hard the app works.
+                let now = Demo.on || d.local ? a.cpu >= 1 : asked.contains(d.name)
+                busy = busy || now
+                out.append(Edge(from: "a:" + d.name, to: "p:" + a.id, busy: now))
+            }
             for s in services where links(a, s) { out.append(Edge(from: "p:" + a.id, to: "s:\(s.port)", busy: busy)) }
         }
         return out
@@ -387,7 +404,10 @@ struct FlowMap: View {
             let servers = d.servers.filter { $0.proc.projectRoot == p.root }
             guard !servers.isEmpty else { return nil }
             let working = d.agents.contains { $0.projectRoot == p.root && $0.working }
-            return App(root: p.root, name: p.name, servers: servers, cpu: p.cpu, memory: p.memory, working: working)
+            // What its servers use, not everything else running in the folder (an editor, an agent, a build).
+            var seen = Set<Int32>()
+            let procs = servers.flatMap(\.procs).filter { seen.insert($0.pid).inserted }
+            return App(root: p.root, name: p.name, servers: servers, cpu: procs.reduce(0) { $0 + ($1.cpu ?? 0) }, memory: procs.reduce(0) { $0 + ($1.memory ?? 0) }, working: working)
         }
         .sorted { ($0.name.lowercased(), $0.root) < ($1.name.lowercased(), $1.root) }
     }

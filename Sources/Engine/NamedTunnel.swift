@@ -183,6 +183,9 @@ public enum CloudflareAccount {
     }
 }
 
+/// The end of a connector's output, for its last error.
+private final class Tail: @unchecked Sendable { var text = "" }
+
 /// The one cloudflared process that serves every permanent link. Restarted when the list changes.
 public final class TunnelConnector: @unchecked Sendable {
     private var process: Process?
@@ -207,18 +210,16 @@ public final class TunnelConnector: @unchecked Sendable {
         p.executableURL = URL(fileURLWithPath: bin)
         p.arguments = ["tunnel", "--config", configPath, "run", CloudflareAccount.tunnelName]
         p.standardOutput = out; p.standardError = out; p.standardInput = FileHandle.nullDevice
-        var tail = ""
+        let tail = Tail()
         // The connector's own output, next to its settings, for when a link won't come up.
         let logPath = (configPath as NSString).deletingPathExtension + ".log"
         if !FileManager.default.fileExists(atPath: logPath) { FileManager.default.createFile(atPath: logPath, contents: nil) }
         let log = FileHandle(forWritingAtPath: logPath)
         log?.seekToEndOfFile()
-        out.fileHandleForReading.readabilityHandler = { [weak self] h in
-            let d = h.availableData
-            guard !d.isEmpty else { return }
+        out.fileHandleForReading.onOutput { [weak self] d in
             log?.write(d)
             let s = String(decoding: d, as: UTF8.self)
-            tail = String((tail + s).suffix(2000))
+            tail.text = String((tail.text + s).suffix(2000))
             guard s.contains("Registered tunnel connection") else { return }
             DispatchQueue.main.async {
                 guard let self, self.generation == gen else { return }
@@ -231,7 +232,7 @@ public final class TunnelConnector: @unchecked Sendable {
             out.fileHandleForReading.readabilityHandler = nil
             log?.write(Data("devtop: cloudflared exited, status \(proc.terminationStatus)\n".utf8))
             let reason = proc.terminationReason == .uncaughtSignal || proc.terminationStatus == 0 ? nil
-                : tail.components(separatedBy: "\n").last { $0.contains("ERR") }.map { String($0.drop { $0 != "E" }.prefix(200)) }
+                : tail.text.components(separatedBy: "\n").last { $0.contains("ERR") }.map { String($0.drop { $0 != "E" }.prefix(200)) }
             DispatchQueue.main.async {
                 guard let self, self.generation == gen else { return }
                 self.connected?(false, reason)

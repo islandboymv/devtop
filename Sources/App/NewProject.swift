@@ -524,8 +524,8 @@ struct NewProjectSheet: View {
         var env = ProcessInfo.processInfo.environment
         env["CI"] = "1"; env["NO_COLOR"] = "1"; env["npm_config_yes"] = "true" // no prompts, no colour codes
         p.environment = env
-        out.fileHandleForReading.readabilityHandler = { h in
-            let text = LogErrors.strip(String(decoding: h.availableData, as: UTF8.self))
+        out.fileHandleForReading.onOutput { d in
+            let text = LogErrors.strip(String(decoding: d, as: UTF8.self))
             let lines = text.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
             guard !lines.isEmpty else { return }
             Task { @MainActor in output.append(contentsOf: lines); if output.count > 400 { output.removeFirst(output.count - 400) } }

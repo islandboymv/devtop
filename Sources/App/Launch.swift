@@ -168,15 +168,17 @@ struct ProjectLogo: View {
         else { FeatureIcon(symbol: "folder.fill", side: side) }
     }
     private static var known: [String: String] = [:]
-    private var image: NSImage? {
-        if Self.known[root] == nil {
+    private var image: NSImage? { Self.slug(root, stack: stack, serving: serving).flatMap { Icons.logoTile($0, side: side) } }
+    /// Which logo stands for a project, for the widgets too.
+    static func slug(_ root: String, stack: Stack? = nil, serving: Proc? = nil) -> String? {
+        if known[root] == nil {
             let model = Delegate.current?.model
             let saved = stack ?? model?.stacks.stacks.first { $0.root == root }
             let proc = serving ?? model?.live.snapshot?.procs.first { $0.projectRoot == root && !$0.listeners.isEmpty }
             // Once known it stays; one without a logo yet may get one when it runs.
-            Self.known[root] = saved.flatMap { Frameworks.of($0).lazy.compactMap(\.logo).first } ?? Frameworks.project(root)?.logo ?? proc.flatMap { Frameworks.of($0)?.logo }
+            known[root] = saved.flatMap { Frameworks.of($0).lazy.compactMap(\.logo).first } ?? Frameworks.project(root)?.logo ?? proc.flatMap { Frameworks.of($0)?.logo }
         }
-        return Self.known[root].flatMap { Icons.logoTile($0, side: side) }
+        return known[root]
     }
 }
 

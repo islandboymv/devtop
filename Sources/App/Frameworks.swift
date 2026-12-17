@@ -26,9 +26,22 @@ struct Framework: Equatable {
             return f
         }
         // The app's own folder says more than the project around it: api/ of a project whose site is Next.js is FastAPI.
-        if let root = p.projectRoot, p.cwd.hasPrefix(root + "/"), let f = project(p.cwd) { return Framework(name: f.name, logo: f.logo, action: action(p)) }
-        if let root = p.projectRoot, let f = project(root) { return Framework(name: f.name, logo: f.logo, action: action(p)) }
+        // Unless another language runs it: a Python script in a Swift project is Python.
+        if let root = p.projectRoot, p.cwd.hasPrefix(root + "/"), let f = project(p.cwd), !foreign(spoken.runtime, to: f) { return Framework(name: f.name, logo: f.logo, action: action(p)) }
+        if let root = p.projectRoot, let f = project(root), !foreign(spoken.runtime, to: f) { return Framework(name: f.name, logo: f.logo, action: action(p)) }
         return spoken.runtime
+    }
+    /// The language each framework runs in. One not listed is taken at its word.
+    private static let languages: [String: Set<String>] = [
+        "Python": ["Python", "Django", "Flask", "FastAPI", "Gunicorn"], "PHP": ["PHP", "Laravel", "Symfony", "WordPress"], "Ruby": ["Ruby", "Rails"],
+        "Swift": ["Swift"], "Go": ["Go", "Hugo"], "Rust": ["Rust"], "Java": ["Java", "Kotlin", "Spring Boot"], ".NET": [".NET", "ASP.NET Core"], "Elixir": ["Elixir", "Phoenix"], "Dart": ["Dart", "Flutter"],
+        "Node.js": ["Node.js", "Bun", "Deno", "Next.js", "Nuxt", "Astro", "SvelteKit", "Svelte", "Vue", "React", "Solid", "Qwik", "Remix", "Expo", "React Native", "NestJS", "Gatsby", "Storybook", "Electron", "Strapi", "Vite",
+                    "Express", "Fastify", "Hono", "Koa", "AdonisJS", "Angular", "Cloudflare Workers"],
+    ]
+    private static func foreign(_ runtime: Framework?, to f: Framework) -> Bool {
+        func language(_ n: String) -> String? { languages.first { $0.value.contains(n) }?.key }
+        guard let r = runtime.flatMap({ language($0.name) }), let l = language(f.name) else { return false }
+        return r != l
     }
     /// What a process's own words say, kept by those words: every visible row asks at every refresh, and the same words
     /// always say the same. What a project's files say has its own, short-lived memory (`project`).
@@ -88,6 +101,7 @@ struct Framework: Equatable {
         ("react-native", "React Native", "react"), ("react-scripts", "React", "react"), ("nest", "NestJS", "nestjs"),
         ("gatsby", "Gatsby", "gatsby"), ("storybook", "Storybook", "storybook"), ("electron", "Electron", "electron"),
         ("strapi", "Strapi", "strapi"), ("hugo", "Hugo", "hugo"), ("flutter", "Flutter", "flutter"), ("phx.server", "Phoenix", "phoenixframework"),
+        ("http.server", "Static files", "python"),
         ("vite", "Vite", "vite"), ("wrangler", "Cloudflare Workers", "cloudflare"),
         ("artisan", "Laravel", "laravel"), ("symfony", "Symfony", "symfony"), ("rails", "Rails", "rubyonrails"),
         ("manage.py", "Django", "django"), ("django", "Django", "django"), ("flask", "Flask", "flask"),
@@ -162,7 +176,7 @@ struct Framework: Equatable {
     /// Tools, databases and search servers a project runs beside itself, which never say what the project is built with.
     static let helpers: Set<String> = ["ngrok", "Cloudflare Tunnel", "Caddy", "nginx", "Traefik", "Apache", "Docker", "Storybook",
                                       "Meilisearch", "Elasticsearch", "Redis", "PostgreSQL", "MySQL", "MariaDB", "MongoDB", "SQLite", "RabbitMQ", "MinIO",
-                                      "Ollama", "Grafana", "Prometheus", "Mailpit", "MailHog"]
+                                      "Ollama", "Grafana", "Prometheus", "Mailpit", "MailHog", "Static files"]
     /// Languages and runtimes: worth naming only when nothing more specific is known.
     static let runtimes: Set<String> = ["Node.js", "Bun", "Deno", "Python", "PHP", "Ruby", "Java", "Kotlin", ".NET", "Elixir", "Rust", "Swift", "Dart", "Go", "Docker"]
 

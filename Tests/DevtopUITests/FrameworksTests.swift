@@ -23,6 +23,13 @@ import Engine
         Container(id: "c", name: "c", image: image, state: "running", status: "Up", compose: nil, folder: nil, ports: [])
     }
 
+    /// A script in another language isn't the project's own app.
+    func testAnotherLanguagesScriptKeepsItsOwnName() {
+        let swift = project(["Package.swift": "// swift-tools-version:6.0"]), next = project(["package.json": #"{"dependencies":{"next":"16"}}"#])
+        XCTAssertEqual(Frameworks.of(proc("Python", "fake.py", "python3 scripts/fake.py 8198", root: swift))?.name, "Python")
+        XCTAssertEqual(Frameworks.of(proc("Python", "http.server", "python3 -m http.server 4019", root: swift))?.name, "Static files")
+        XCTAssertEqual(Frameworks.of(proc("node", "npm run dev", "node server.js", root: next))?.name, "Next.js")
+    }
     func testCommandNamesTheFramework() {
         XCTAssertEqual(Frameworks.of(proc("node", "Next server", "next-server (v16.0.1)"))?.name, "Next.js")
         XCTAssertEqual(Frameworks.of(proc("node", "Expo run:ios", "node /a/node_modules/.bin/expo run:ios"))?.title, "Expo · iOS")

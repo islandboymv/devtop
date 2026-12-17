@@ -56,10 +56,8 @@ public final class NgrokTunnel: PublicTunnel, @unchecked Sendable {
         process.arguments = args
         let out = Pipe()
         process.standardOutput = out; process.standardError = out; process.standardInput = FileHandle.nullDevice
-        out.fileHandleForReading.readabilityHandler = { [weak self] h in
-            let d = h.availableData
-            guard let self, !d.isEmpty else { return }
-            self.read(String(decoding: d, as: UTF8.self))
+        out.fileHandleForReading.onOutput { [weak self] d in
+            self?.read(String(decoding: d, as: UTF8.self))
         }
         process.terminationHandler = { [weak self] _ in
             out.fileHandleForReading.readabilityHandler = nil

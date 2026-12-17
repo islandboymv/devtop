@@ -26,22 +26,44 @@ struct DevtopProvider: TimelineProvider {
 extension WidgetSnapshot {
     /// What the widget gallery shows before Devtop has written anything.
     static let sample: WidgetSnapshot = {
-        var s = base; s.down = 772_000; s.up = 197_000; s.diskUsed = 582_000_000_000; s.diskTotal = 994_000_000_000
+        func ago(_ minutes: Double) -> Date { .now.addingTimeInterval(-60 * minutes) }
+        var s = WidgetSnapshot(date: .now, cpu: 24, memoryUsed: 21 << 30, memoryTotal: 32 << 30, pressure: 1,
+            servers: [.init(project: "shop-web", framework: "Next.js", port: 4000, exposed: false, icon: "nextdotjs", since: ago(138), cpu: 6.2, memory: 860 << 20, host: "shop.test"),
+                      .init(project: "blog", framework: "Astro", port: 4001, exposed: true, icon: "astro", since: ago(52), cpu: 1.4, memory: 230 << 20, host: "blog.test"),
+                      .init(project: "shop-api", framework: "Laravel", port: 8100, exposed: false, icon: "laravel", since: ago(136), cpu: 1.1, memory: 97 << 20, host: "api.shop.test"),
+                      .init(project: "ml-api", framework: "FastAPI", port: 8103, exposed: false, icon: "fastapi", since: ago(160), cpu: 1.3, memory: 210 << 20)],
+            projects: [], alerts: ["Port 4001 is open to your network", "http.server was left running"],
+            agents: [.init(tool: "Codex", project: "shop-web", working: true, since: ago(44), started: 2),
+                     .init(tool: "Aider", project: "ml-api", working: true, since: ago(12), started: 1),
+                     .init(tool: "Gemini CLI", project: "blog", working: false, since: ago(95), started: 0)])
+        s.down = 772_000; s.up = 197_000; s.diskUsed = 582_000_000_000; s.diskTotal = 994_000_000_000
+        s.services = [.init(name: "PostgreSQL", port: 5432, icon: "postgresql"), .init(name: "MySQL", port: 3306, icon: "appmysql"), .init(name: "Redis", port: 6379, icon: "redis"), .init(name: "Ollama", port: 11434, icon: "ollama")]
+        s.savedCount = 6; s.savedUp = 4
+        s.saved = [.init(name: "shop-web", root: "/shop-web", state: .running, note: "Running", address: "shop.test", icon: "nextdotjs", memory: 1_900 << 20),
+                   .init(name: "shop-api", root: "/shop-api", state: .part, note: "2 of 3 running", address: "api.shop.test", icon: "laravel", memory: 310 << 20),
+                   .init(name: "ml-api", root: "/ml-api", state: .failing, note: "Crashed", address: ":8103", icon: "fastapi", memory: 520 << 20),
+                   .init(name: "blog", root: "/blog", state: .running, note: "Running", address: "blog.test", icon: "astro", memory: 390 << 20),
+                   .init(name: "billing", root: "/billing", state: .stopped, note: "Stopped", address: ":8101", icon: "go"),
+                   .init(name: "admin", root: "/admin", state: .stopped, note: "Stopped", address: ":4005", icon: "rubyonrails")]
+        s.unread = 2
+        s.mail = [.init(from: "orders@shop.test", subject: "Your order #1042 is confirmed", date: ago(3), unread: true),
+                  .init(from: "hello@blog.test", subject: "Reset your password", date: ago(21), unread: true),
+                  .init(from: "orders@shop.test", subject: "Your receipt from Shop", date: ago(64), unread: false),
+                  .init(from: "team@billing.test", subject: "Invoice 2031 is ready", date: ago(150), unread: false),
+                  .init(from: "hello@blog.test", subject: "Welcome to the newsletter", date: ago(1500), unread: false)]
+        s.builds = [.init(project: "ml-api", root: "/ml-api", workflow: "Deploy", branch: "main", state: .running, date: ago(2)),
+                    .init(project: "shop-web", root: "/shop-web", workflow: "Tests", branch: "feature/checkout", state: .failed, date: ago(18)),
+                    .init(project: "shop-api", root: "/shop-api", workflow: "Tests", branch: "main", state: .passed, date: ago(75)),
+                    .init(project: "blog", root: "/blog", workflow: "Publish", branch: "main", state: .passed, date: ago(1440)),
+                    .init(project: "billing", root: "/billing", workflow: "Tests", branch: "main", state: .passed, date: ago(2900))]
+        s.links = [.init(host: "shop.example.com", name: "shop-web", port: 4000, permanent: true, live: true),
+                   .init(host: "quiet-river-demo.trycloudflare.com", name: "blog", port: 4001, permanent: false, live: true)]
+        s.unsaved = [.init(name: "shop-web", root: "/shop-web", branch: "feature/checkout", changed: 5, ahead: 2),
+                     .init(name: "billing", root: "/billing", branch: "invoices", changed: 3, ahead: 0),
+                     .init(name: "blog", root: "/blog", branch: "main", changed: 0, ahead: 1),
+                     .init(name: "ml-api", root: "/ml-api", branch: "main", changed: 1, ahead: 0)]
         return s
     }()
-    private static let base = WidgetSnapshot(date: .now, cpu: 24, memoryUsed: 21 << 30, memoryTotal: 32 << 30, pressure: 1,
-        servers: [.init(project: "shop-web", framework: "Next.js", port: 4000, exposed: false, since: .now.addingTimeInterval(-8280), cpu: 6.2, memory: 860 << 20),
-                  .init(project: "blog", framework: "Astro", port: 4001, exposed: true, since: .now.addingTimeInterval(-3120), cpu: 1.4, memory: 230 << 20),
-                  .init(project: "shop-api", framework: "Laravel", port: 8100, exposed: false, since: .now.addingTimeInterval(-8160), cpu: 1.1, memory: 97 << 20),
-                  .init(project: "ml-api", framework: "FastAPI", port: 8103, exposed: false, since: .now.addingTimeInterval(-9600), cpu: 1.3, memory: 210 << 20)],
-        projects: [.init(name: "shop-web", cpu: 16, memory: 1_900 << 20, branch: "feature/checkout", changed: 5, ahead: 2, ports: [4000]),
-                   .init(name: "ml-api", cpu: 6.6, memory: 520 << 20, branch: "main", changed: 0, ports: [8103]),
-                   .init(name: "mobile", cpu: 2.1, memory: 420 << 20, branch: "release/2.4", changed: 0, ahead: 1, ports: [4002]),
-                   .init(name: "blog", cpu: 1.6, memory: 390 << 20, branch: "main", changed: 0, ports: [4001])],
-        alerts: ["Port 4000 is public at https://shop-preview.ngrok.app", "http.server was left running"],
-        agents: [.init(tool: "Codex", project: "shop-web", working: true, since: .now.addingTimeInterval(-2640), started: 2),
-                 .init(tool: "Aider", project: "ml-api", working: true, since: .now.addingTimeInterval(-720), started: 1),
-                 .init(tool: "Gemini CLI", project: "blog", working: false, since: .now.addingTimeInterval(-5700), started: 0)])
 }
 
 /// "1.86 GB", "520 MB": the same as Devtop's own screens.
@@ -49,58 +71,49 @@ private func bytes(_ b: UInt64) -> String {
     let mb = Double(b) / 1_048_576
     return mb >= 1024 ? String(format: "%.2f GB", mb / 1024) : String(format: "%.0f MB", mb)
 }
-private func link(_ screen: String, _ q: String? = nil) -> URL {
+private func link(_ screen: String, _ items: [String: String] = [:]) -> URL {
     var c = URLComponents(); c.scheme = "devtop"; c.host = screen
-    if let q { c.queryItems = [URLQueryItem(name: "q", value: q)] }
+    if !items.isEmpty { c.queryItems = items.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) } }
     return c.url!
 }
-/// A server's framework logo, saved by Devtop beside the summary.
-private struct ServerIcon: View {
-    let name: String?
-    var body: some View {
-        if let name, let image = NSImage(contentsOfFile: WidgetSnapshot.iconFolder + "/" + name) {
-            Image(nsImage: image).resizable().interpolation(.high).frame(width: 16, height: 16)
-        } else {
-            Image(systemName: "server.rack").font(.caption).foregroundStyle(.secondary).frame(width: 16, height: 16)
-        }
-    }
-}
 private func percent(_ v: Double) -> String { String(format: "%.0f%%", v) }
-
-/// "as of 23:41", or a note to open Devtop when there is nothing yet.
-private struct Freshness: View {
-    let snapshot: WidgetSnapshot?
-    var body: some View {
-        if let s = snapshot { Text("as of \(s.date.formatted(date: .omitted, time: .shortened))").font(.caption2).foregroundStyle(.secondary) }
-        else { Text("Open Devtop to start").font(.caption2).foregroundStyle(.secondary) }
-    }
-}
-
-// MARK: Design
-//
-// The app's language at widget size: a coloured symbol tile beside each title, rows as soft glass tiles, framework
-// logos, and small bars for CPU and memory. Every size fills its space: fewer items get bigger, richer tiles.
-
-private let blue = Color(red: 0.36, green: 0.61, blue: 1), orange = Color(red: 1, green: 0.62, blue: 0.27)
-private let violet = Color(red: 0.66, green: 0.55, blue: 1), teal = Color(red: 0.24, green: 0.85, blue: 0.75)
-
-/// "2h 15m", "44m", "3d".
+/// "754K", "1.2M": a rate short enough for a widget row (per second is implied by the Network label).
+private func short(_ v: Double) -> String { v >= 1_048_576 ? String(format: "%.1fM", v / 1_048_576) : String(format: "%.0fK", v / 1024) }
+/// "2h 15m", "44m", "3d 4h".
 private func age(_ d: Date?) -> String {
     guard let d else { return "" }
     let m = max(0, Int(Date().timeIntervalSince(d) / 60))
     return m < 60 ? "\(m)m" : m < 1440 ? "\(m / 60)h \(m % 60)m" : "\(m / 1440)d \(m % 1440 / 60)h"
 }
-private func memoryShare(_ s: WidgetSnapshot) -> Double { Double(s.memoryUsed) / Double(max(1, s.memoryTotal)) }
-/// "feature/checkout · 5 changed · ↑2".
-private func gitLine(_ p: WidgetSnapshot.Project) -> String {
-    [p.branch, p.changed > 0 ? "\(p.changed) changed" : nil, p.ahead > 0 ? "↑\(p.ahead)" : nil].compactMap { $0 }.joined(separator: " · ")
+/// The same in one unit, for the end of a row: "2h", "44m", "3d".
+private func brief(_ d: Date) -> String { let a = age(d); return a == "0m" ? "now" : a.split(separator: " ").first.map(String.init) ?? a }
+
+// MARK: Design
+//
+// The app's look at widget size, in light and in dark: its solid card colour, its strong colours (darker on white,
+// lighter on black, as in Theme), framework logos, outlined buttons, and rows with hairlines between them. No boxes
+// inside the box.
+// Kept shallow on purpose: WidgetKit lays widgets out on a thread with a small stack, and every modifier layer costs
+// several large frames. Text is styled with Text's own modifiers (which return Text, adding no layer), and each
+// decoration is one padding and one background view.
+
+/// One of the app's colours: its light and its dark version, picked where it is drawn.
+private struct Ink: ShapeStyle, Equatable {
+    let light: UInt32, dark: UInt32
+    var alpha = 1.0
+    func resolve(in e: EnvironmentValues) -> Color { color(light, dark, e.colorScheme == .dark).opacity(alpha) }
+    func soft(_ a: Double) -> Ink { Ink(light: light, dark: dark, alpha: a) }
+    static let blue = Ink(light: 0x2563D9, dark: 0x5B9BFF), orange = Ink(light: 0xC2570C, dark: 0xFF9F45), violet = Ink(light: 0x7C4DE0, dark: 0xA98BFF)
+    static let green = Ink(light: 0x13823A, dark: 0x34D17A), red = Ink(light: 0xC9302C, dark: 0xFF6B61), teal = Ink(light: 0x0B7F72, dark: 0x3ED9C0)
+    static let pink = Ink(light: 0xC43D8E, dark: 0xF48AC6)
+    static let text = Ink(light: 0x15181F, dark: 0xF2F4F8), second = Ink(light: 0x5C6370, dark: 0x9BA3B2), line = Ink(light: 0x000000, dark: 0xFFFFFF, alpha: 0.10), edge = Ink(light: 0x000000, dark: 0xFFFFFF, alpha: 0.16)
 }
 
 /// Opens Devtop on click. (A plain view when rendering previews: the image renderer can't draw links.)
 private struct Go: View {
     let url: URL
     let content: AnyView
-    init<C: View>(url: URL, @ViewBuilder content: () -> C) { self.url = url; self.content = AnyView(content()) }
+    init<C: View>(_ url: URL, @ViewBuilder content: () -> C) { self.url = url; self.content = AnyView(content()) }
     var body: some View {
         #if WIDGET_RENDER
         content
@@ -110,213 +123,116 @@ private struct Go: View {
     }
 }
 
-/// A soft glass tile behind a row, as the app's cards.
-// Kept shallow on purpose: WidgetKit lays widgets out on a thread with a small stack, and every modifier layer costs
-// several large frames. Text is styled with Text's own modifiers (which return Text, adding no layer), and each
-// decoration is one padding and one background view.
-private struct TileShape: View {
-    var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.primary.opacity(0.10))
-            RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5)
-        }
-    }
-}
-extension View {
-    fileprivate func tile() -> some View { padding(EdgeInsets(top: 5, leading: 9, bottom: 5, trailing: 9)).background(TileShape()) }
-}
-
-/// The widget's title: a coloured symbol tile, the name, a count, and when the figures are from.
+/// The widget's title: its symbol, the name, a count, and when the figures are from.
 private struct Header: View {
-    let symbol: String, color: Color, title: String
-    var count: Int? = nil
-    var snapshot: WidgetSnapshot?
-    var fresh = true
-    /// Alerts shown as an orange badge in place of the time (the small overview).
-    var badge: Int? = nil
+    let symbol: String, color: Ink, title: String
+    var count: String? = nil
+    var date: Date?
+    var small = false
+    /// Things that need you, in place of the time.
+    var badge = 0
     var body: some View {
         HStack(spacing: 7) {
-            Image(systemName: symbol).font(.system(size: 11, weight: .bold)).foregroundStyle(.white)
-                .frame(width: 22, height: 22)
-                .background(LinearGradient(colors: [color.opacity(0.95), color.opacity(0.7)], startPoint: .top, endPoint: .bottom), in: RoundedRectangle(cornerRadius: 6.5, style: .continuous))
-            Text(title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
-            if let count { Text("\(count)").font(.system(size: 14)).foregroundStyle(.secondary) }
+            Image(systemName: symbol).font(.system(size: 11, weight: .semibold)).foregroundStyle(color).frame(width: 22, height: 22)
+                .background(ZStack { RoundedRectangle(cornerRadius: 6, style: .continuous).fill(color.soft(0.14)); RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(color.soft(0.45), lineWidth: 1) })
+            Text(title).font(.system(size: 14, weight: .semibold)).foregroundStyle(Ink.text).lineLimit(1)
+            if let count { Text(count).font(.system(size: 13).monospacedDigit()).foregroundStyle(Ink.second).lineLimit(1) }
             Spacer(minLength: 4)
-            if let badge, badge > 0 { Chip(text: "⚠ \(badge)", color: orange) } else if fresh { Freshness(snapshot: snapshot) }
+            if badge > 0 { Chip(text: "\(badge)", color: .orange, symbol: "exclamationmark.triangle.fill") }
+            else if !small { Text(date.map { "as of \($0.formatted(date: .omitted, time: .shortened))" } ?? "Open Devtop to start").font(.system(size: 10).monospacedDigit()).foregroundStyle(Ink.second) }
         }
     }
 }
 
-/// The one row the small widgets use: an icon, a name, one figure on the right.
-private struct SmallRow<Icon: View>: View {
-    let url: URL, title: String, value: String, color: Color
-    var mono = true
-    @ViewBuilder let icon: Icon
-    var body: some View {
-        Go(url: url) {
-            HStack(spacing: 7) {
-                icon
-                Text(title).font(.system(size: 12, weight: .medium)).lineLimit(1)
-                Spacer(minLength: 4)
-                if !value.isEmpty {
-                    Text(value).font(mono ? .system(size: 11, weight: .semibold, design: .monospaced) : .system(size: 11, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(color).lineLimit(1).fixedSize()
-                }
-            }
-            .padding(.vertical, 2)
-        }
-    }
-}
-
-/// A thin bar for a share of something.
-private struct Bar: View {
-    let value: Double, color: Color
-    var body: some View {
-        // No GeometryReader (it keeps macOS from reusing the widget's stored image): the fill is the track scaled.
-        Capsule().fill(color.opacity(0.26)).frame(height: 4)
-            .overlay(alignment: .leading) {
-                Capsule().fill(color).frame(height: 4).scaleEffect(x: max(0.03, min(1, value)), anchor: .leading)
-            }
-    }
-}
-
-/// A logo Devtop saved, or a symbol when there is none.
-private struct Logo: View {
-    let name: String?, fallback: String
-    var size: CGFloat = 18
-    /// The project or service name, for a coloured initial when there is no logo.
-    var title: String = ""
-    var body: some View {
-        if let name, let image = NSImage(contentsOfFile: WidgetSnapshot.iconFolder + "/" + name) {
-            Image(nsImage: image).resizable().interpolation(.high).frame(width: size, height: size)
-                .padding(3).background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(0.09)))
-        } else {
-            // A coloured initial, the colour fixed per name so a project keeps it.
-            let palette: [Color] = [blue, violet, teal, orange, .pink, .green]
-            let c = palette[abs(title.unicodeScalars.reduce(0) { $0 &* 31 &+ Int($1.value) }) % palette.count]
-            Text(title.first.map { String($0).uppercased() } ?? "•").font(.system(size: size * 0.62, weight: .bold, design: .rounded)).foregroundStyle(.white)
-                .frame(width: size + 6, height: size + 6)
-                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(c.gradient))
-        }
-    }
-}
-
-private struct Ring: View {
-    let value: Double, color: Color, label: String
-    var size: CGFloat = 58
-    var body: some View {
-        VStack(spacing: 4) {
-            ZStack {
-                Circle().stroke(color.opacity(0.28), lineWidth: 6)
-                Circle().trim(from: 0, to: min(1, max(0.01, value))).stroke(color, style: StrokeStyle(lineWidth: 6, lineCap: .round)).rotationEffect(.degrees(-90))
-                Text(percent(value * 100)).font(.system(size: size * 0.26, weight: .bold, design: .rounded)).monospacedDigit()
-            }.frame(width: size, height: size)
-            Text(label).font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
-        }
-    }
-}
-
-/// A small coloured capsule: ":4000", "Network", "5 changed".
 private struct Chip: View {
-    let text: String, color: Color
-    var mono = false
+    let text: String, color: Ink
+    var symbol: String? = nil
     var body: some View {
-        Text(text).font(mono ? .system(size: 10.5, weight: .semibold, design: .monospaced) : .system(size: 10, weight: .semibold)).foregroundStyle(color)
-            .padding(EdgeInsets(top: 1.5, leading: 6, bottom: 1.5, trailing: 6))
-            .background(Capsule().fill(color.opacity(0.24)))
+        HStack(spacing: 3) {
+            if let symbol { Image(systemName: symbol).font(.system(size: 8.5, weight: .semibold)).foregroundStyle(color) }
+            Text(text).font(.system(size: 10.5, weight: .semibold).monospacedDigit()).foregroundStyle(color)
+        }
+        .padding(EdgeInsets(top: 2, leading: 6, bottom: 2, trailing: 6))
+        .background(Capsule().fill(color.soft(0.14))).fixedSize()
     }
 }
 
-// MARK: Rows
-//
-// Rows sit straight on the widget, as in Apple's own widgets, with one clear figure each (the port, the memory) and
-// hairlines between them. No boxes inside the box.
-
-/// A hairline between rows.
-private struct Hairline: View { var body: some View { Rectangle().fill(Color.primary.opacity(0.1)).frame(height: 0.5) } }
-
-private struct ServerRow: View {
-    let v: WidgetSnapshot.Server
-    var rich = false
+/// A logo Devtop saved, in the colours for this appearance; a coloured initial when there is none, the same for a
+/// name every time.
+private struct Logo: View {
+    let name: String?, title: String
+    var size: CGFloat = 24
+    @Environment(\.colorScheme) private var scheme
     var body: some View {
-        Go(url: link("processes", "port:\(v.port)")) {
-            HStack(spacing: 9) {
-                Logo(name: v.icon, fallback: "server.rack", size: rich ? 20 : 16, title: v.project)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(v.project).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                    Text(rich ? "\(v.framework) · up \(age(v.since)) · \(percent(v.cpu)) · \(bytes(v.memory))" : "\(v.framework) · up \(age(v.since))")
-                        .font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(1)
-                }
-                Spacer(minLength: 4)
-                if v.exposed { Image(systemName: "wifi").font(.system(size: 10, weight: .semibold)).foregroundStyle(orange) }
-                Text(":\(String(v.port))").font(.system(size: rich ? 15 : 13, weight: .bold, design: .monospaced)).foregroundStyle(blue).fixedSize()
-            }
-            .padding(.vertical, rich ? 5 : 3)
+        if let name, let image = NSImage(contentsOfFile: WidgetSnapshot.iconPath(name, dark: scheme == .dark)) {
+            Image(nsImage: image).resizable().interpolation(.high).frame(width: size, height: size)
+        } else {
+            let palette: [Ink] = [.blue, .violet, .teal, .orange, .pink, .green]
+            let c = palette[abs(title.unicodeScalars.reduce(0) { $0 &* 31 &+ Int($1.value) }) % palette.count]
+            Text(title.first.map { String($0).uppercased() } ?? "•").font(.system(size: size * 0.5, weight: .bold, design: .rounded)).foregroundStyle(c)
+                .frame(width: size, height: size).background(RoundedRectangle(cornerRadius: size * 0.28, style: .continuous).fill(c.soft(0.18)))
         }
     }
 }
-
-private struct ProjectRow: View {
-    let p: WidgetSnapshot.Project, top: UInt64
-    var rich = false
+/// A symbol where a row has no logo.
+private struct Mark: View {
+    let symbol: String, color: Ink
+    var size: CGFloat = 24
     var body: some View {
-        Go(url: link("projects", p.name)) {
-            HStack(spacing: 9) {
-                Logo(name: p.icon, fallback: "folder.fill", size: 16, title: p.name)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(p.name).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                    Text(gitLine(p).isEmpty ? (p.framework ?? "") : gitLine(p)).font(.system(size: 10.5))
-                        .foregroundStyle(p.changed + p.ahead > 0 ? orange : .secondary).lineLimit(1)
-                }
-                Spacer(minLength: 4)
-                VStack(alignment: .trailing, spacing: 1) {
-                    Text(bytes(p.memory)).font(.system(size: 13, weight: .semibold).monospacedDigit()).foregroundStyle(orange)
-                    Text("\(percent(p.cpu)) CPU\(p.ports.first.map { " · :\($0)" } ?? "")").font(.system(size: 10.5).monospacedDigit()).foregroundStyle(.secondary)
-                }
-            }
-            .padding(.vertical, 3)
+        Image(systemName: symbol).font(.system(size: size * 0.5, weight: .semibold)).foregroundStyle(color)
+            .frame(width: size, height: size).background(RoundedRectangle(cornerRadius: size * 0.28, style: .continuous).fill(color.soft(0.14)))
+    }
+}
+/// The app's outlined square button. It opens a devtop:// link, which Devtop acts on from the background.
+private struct Act: View {
+    let symbol: String, color: Ink, url: URL, label: String
+    var body: some View {
+        Go(url) {
+            Image(systemName: symbol).font(.system(size: 10.5, weight: .semibold)).foregroundStyle(color).frame(width: 26, height: 24)
+                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Ink.edge, lineWidth: 1)).contentShape(Rectangle())
+                .accessibilityLabel(label)
         }
     }
 }
+private struct Hairline: View { var body: some View { Rectangle().fill(Ink.line).frame(height: 0.5) } }
 
-private struct AgentRow: View {
-    let a: WidgetSnapshot.Agent
+/// The row every widget uses: a mark, a name over a line about it, and one figure or a button or two at the end.
+/// Small widgets leave out the second line's details but keep the mark.
+private struct Line<Lead: View, Tail: View>: View {
+    let url: URL, title: String
+    var note = "", dot: Ink? = nil, noteColor = Ink.second, strong = true
+    @ViewBuilder let lead: Lead
+    @ViewBuilder let tail: Tail
     var body: some View {
-        Go(url: link("agents")) {
-            HStack(spacing: 9) {
-                Image(systemName: "sparkles").font(.system(size: 11, weight: .semibold)).foregroundStyle(.white)
-                    .frame(width: 22, height: 22).background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill((a.working ? Color.green : Color.gray).gradient))
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(a.project).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                    Text("\(a.tool) · for \(age(a.since))\(a.started > 0 ? " · started \(a.started)" : "")").font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(1)
-                }
-                Spacer(minLength: 4)
-                Text(a.working ? "Working" : "Idle").font(.system(size: 11, weight: .semibold)).foregroundStyle(a.working ? Color.green : Color.secondary)
+        HStack(spacing: 9) {
+            Go(url) {
+                HStack(spacing: 9) {
+                    lead
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(title).font(.system(size: 13, weight: strong ? .semibold : .regular)).foregroundStyle(Ink.text).lineLimit(1).minimumScaleFactor(0.8)
+                        if !note.isEmpty {
+                            HStack(spacing: 4) {
+                                if let dot { Circle().fill(dot).frame(width: 6, height: 6) }
+                                Text(note).font(.system(size: 10.5).monospacedDigit()).foregroundStyle(noteColor).lineLimit(1)
+                            }
+                        }
+                    }
+                    Spacer(minLength: 4)
+                }.contentShape(Rectangle())
             }
-            .padding(.vertical, 3)
+            tail
         }
     }
 }
+private func figure(_ text: String, _ c: Ink, _ size: CGFloat = 12) -> Text { Text(text).font(.system(size: size, weight: .semibold).monospacedDigit()).foregroundStyle(c) }
 
-private struct AlertRow: View {
-    let text: String
-    var body: some View {
-        Go(url: link("overview")) {
-            HStack(alignment: .top, spacing: 8) {
-                Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 12)).foregroundStyle(orange).padding(.top, 1)
-                Text(text).font(.system(size: 12, weight: .medium)).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .padding(.vertical, 3)
-        }
-    }
-}
-
-/// Rows with hairlines between them.
+/// Rows with hairlines between them, spread over the height when there are enough to fill it.
 private struct Rows<Item, Row: View>: View {
     let items: [Item]
-    let row: (Item) -> Row
+    var gap: CGFloat = 6
+    @ViewBuilder let row: (Item) -> Row
     var body: some View {
-        VStack(spacing: 4) {
+        VStack(spacing: gap) {
             ForEach(Array(items.enumerated()), id: \.offset) { i, item in
                 if i > 0 { Hairline() }
                 row(item)
@@ -324,102 +240,73 @@ private struct Rows<Item, Row: View>: View {
         }
     }
 }
-
-private struct ServiceChips: View {
-    let services: [WidgetSnapshot.Service]
+private struct EmptyNote: View {
+    let text: String, symbol: String
+    var color = Ink.second
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text("Databases and services").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
-            HStack(spacing: 12) {
-                ForEach(Array(services.prefix(3).enumerated()), id: \.offset) { _, v in
-                    HStack(spacing: 5) {
-                        Logo(name: v.icon, fallback: "cylinder.split.1x2", size: 12, title: v.name)
-                        Text(v.name).font(.system(size: 11.5, weight: .medium)).lineLimit(1)
-                        Text(":\(String(v.port))").font(.system(size: 11, weight: .semibold, design: .monospaced)).foregroundStyle(blue)
-                    }
-                }
-            }
+        VStack(spacing: 7) {
+            Image(systemName: symbol).font(.system(size: 22)).foregroundStyle(color)
+            Text(text).font(.system(size: 12)).foregroundStyle(Ink.second).multilineTextAlignment(.center)
+        }.frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+/// A number over its label.
+private struct Stat: View {
+    let value: String, label: String, color: Ink, url: URL
+    var body: some View {
+        Go(url) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(value).font(.system(size: 21, weight: .semibold).monospacedDigit()).foregroundStyle(value == "0" ? Ink.second : color).lineLimit(1)
+                Text(label).font(.system(size: 10.5)).foregroundStyle(Ink.second).lineLimit(1)
+            }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
         }
     }
 }
 
-/// A big number over a label: the strip at the top of large widgets.
-private struct Figure: View {
-    let value: String, label: String, color: Color
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(value).font(.system(size: 24, weight: .bold, design: .rounded)).foregroundStyle(color)
-            Text(label).font(.system(size: 10.5, weight: .medium)).foregroundStyle(.secondary)
-        }.frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
+/// How many rows each size holds, under the title.
+private func rows(_ f: WidgetFamily) -> Int { f == .systemSmall ? 3 : f == .systemMedium ? 3 : 7 }
+private let gap = { (f: WidgetFamily) -> CGFloat in f == .systemLarge || f == .systemExtraLarge ? 6 : 4 }
 
-private struct EmptyNote: View {
-    let text: String, symbol: String
+/// A title and its rows, or a word when there is nothing. Every size of every list widget.
+private struct ListWidget<Item, Row: View>: View {
+    let header: Header, items: [Item], most: Int, family: WidgetFamily, empty: EmptyNote
+    @ViewBuilder let row: (Item) -> Row
     var body: some View {
-        VStack(spacing: 6) {
-            Image(systemName: symbol).font(.system(size: 22)).foregroundStyle(.secondary)
-            Text(text).font(.system(size: 12)).foregroundStyle(.secondary).multilineTextAlignment(.center)
-        }.frame(maxWidth: .infinity, maxHeight: .infinity)
+        VStack(alignment: .leading, spacing: family == .systemLarge ? 10 : 8) {
+            header
+            if items.isEmpty { empty } else {
+                Rows(items: Array(items.prefix(most)), gap: gap(family), row: row)
+                Spacer(minLength: 0)
+            }
+        }
     }
 }
 
 // MARK: Devtop (overview)
 
-/// "754 KB/s".
-private func rate(_ v: Double) -> String { v >= 1_048_576 ? String(format: "%.1f MB/s", v / 1_048_576) : String(format: "%.0f KB/s", v / 1024) }
-/// "754K", "1.2M": a rate short enough for a widget row (per second is implied by the Network label).
-private func short(_ v: Double) -> String { v >= 1_048_576 ? String(format: "%.1fM", v / 1_048_576) : String(format: "%.0fK", v / 1024) }
-private func diskShare(_ s: WidgetSnapshot) -> Double { Double(s.diskUsed) / Double(max(1, s.diskTotal)) }
-
-/// One system figure: symbol and label, the value on the right, a thin bar below. Network has no bar, two values.
+/// One system figure: its name, the value, a thin bar below. Network has two values and no bar.
 private struct Metric: View {
-    let symbol: String, label: String, value: String, share: Double?, color: Color
+    let label: String, value: String, share: Double?, color: Ink
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 5) {
-                Image(systemName: symbol).font(.system(size: 10, weight: .semibold)).foregroundStyle(color).frame(width: 13)
-                Text(label).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
-                Spacer(minLength: 4)
-                Text(value).font(.system(size: 12, weight: .semibold).monospacedDigit()).lineLimit(1).minimumScaleFactor(0.8)
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 4) {
+                Text(label).font(.system(size: 11)).foregroundStyle(Ink.second)
+                Spacer(minLength: 2)
+                Text(value).font(.system(size: 11.5, weight: .semibold).monospacedDigit()).foregroundStyle(share == nil ? color : Ink.text).lineLimit(1)
             }
-            if let share { Bar(value: share, color: color) } else { Color.clear.frame(height: 4) }
+            // No GeometryReader (it keeps macOS from reusing the widget's stored image): the fill is the track scaled.
+            if let share {
+                Capsule().fill(color.soft(0.2)).frame(height: 4).overlay(alignment: .leading) { Capsule().fill(color).frame(height: 4).scaleEffect(x: max(0.03, min(1, share)), anchor: .leading) }
+            }
         }
     }
 }
-
-private struct Metrics: View {
-    let s: WidgetSnapshot
-    var columns = 1
-    /// Small widget: a shorter network label so the figures fit.
-    var compact = false
-    var body: some View {
-        let items: [Metric] = [
-            Metric(symbol: "cpu", label: "CPU", value: percent(s.cpu), share: s.cpu / 100, color: blue),
-            Metric(symbol: "memorychip", label: "Memory", value: percent(memoryShare(s) * 100), share: memoryShare(s), color: s.pressure >= 4 ? .red : orange),
-            Metric(symbol: "internaldrive", label: "Disk", value: percent(diskShare(s) * 100), share: diskShare(s), color: teal),
-            Metric(symbol: "arrow.up.arrow.down", label: compact ? "Net" : "Network", value: "↓\(short(s.down)) ↑\(short(s.up))", share: nil, color: violet),
-        ]
-        if columns == 2 {
-            Grid(horizontalSpacing: 18, verticalSpacing: 10) {
-                GridRow { items[0]; items[1] }
-                GridRow { items[2]; items[3] }
-            }
-        } else {
-            VStack(spacing: 4) { ForEach(0..<items.count, id: \.self) { items[$0] } }
-        }
-    }
-}
-
-/// A count with its label, for the right side of the medium overview.
-private struct Stat: View {
-    let value: Int, label: String, color: Color
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("\(value)").font(.system(size: 22, weight: .bold, design: .rounded)).foregroundStyle(value == 0 && color == orange ? .secondary : color)
-            Text(label).font(.system(size: 10.5, weight: .medium)).foregroundStyle(.secondary).lineLimit(1)
-        }.frame(maxWidth: .infinity, alignment: .leading)
-    }
+private func metrics(_ s: WidgetSnapshot, short compact: Bool = false) -> [Metric] {
+    let memory = Double(s.memoryUsed) / Double(max(1, s.memoryTotal)), disk = Double(s.diskUsed) / Double(max(1, s.diskTotal))
+    return [Metric(label: "CPU", value: percent(s.cpu), share: s.cpu / 100, color: .blue),
+            Metric(label: "Memory", value: percent(memory * 100), share: memory, color: s.pressure >= 4 ? .red : .orange),
+            Metric(label: "Disk", value: percent(disk * 100), share: disk, color: .green),
+            Metric(label: compact ? "Net" : "Network", value: "↓\(short(s.down)) ↑\(short(s.up))", share: nil, color: .violet)]
 }
 
 struct GlanceView: View {
@@ -427,133 +314,136 @@ struct GlanceView: View {
     @Environment(\.widgetFamily) private var envFamily
     /// Only for rendering previews outside a widget host (scripts/render-widgets.swift); real widgets use their own size.
     var forced: WidgetFamily? = nil
-    private var family: WidgetFamily { forced ?? envFamily }
+    private var snap: WidgetSnapshot { s ?? .sample }
     // Each size is type-erased, keeping the view types shallow.
     var body: some View {
-        switch family {
+        switch forced ?? envFamily {
         case .systemSmall: AnyView(small)
         case .systemMedium: AnyView(medium)
         default: AnyView(large)
         }
     }
-    private var snap: WidgetSnapshot { s ?? .sample }
-    private var title: some View {
-        HStack(spacing: 6) {
-            Text("Devtop").font(.system(size: 14, weight: .semibold))
-            Spacer(minLength: 4)
-            if !snap.alerts.isEmpty { Chip(text: "⚠ \(snap.alerts.count)", color: orange) } else { Freshness(snapshot: s) }
-        }
+    private func header(_ small: Bool = false) -> Header {
+        Header(symbol: "gauge.with.dots.needle.33percent", color: .blue, title: "Devtop", count: small ? nil : running, date: s?.date, small: small, badge: small ? snap.alerts.count : 0)
     }
+    private var running: String? { snap.savedCount.map { $0 == 0 ? "" : "\(snap.savedUp ?? 0) of \($0) running" } }
     private var small: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Header(symbol: "gauge.with.dots.needle.33percent", color: blue, title: "Devtop", snapshot: s, fresh: false, badge: snap.alerts.count)
-            Metrics(s: snap, compact: true)
+        VStack(alignment: .leading, spacing: 9) {
+            header(true)
+            VStack(spacing: 8) { ForEach(Array(metrics(snap, short: true).enumerated()), id: \.offset) { $0.element } }
             Spacer(minLength: 0)
         }
     }
+    /// What each part of Devtop has for you, in the order it matters. Parts that are off aren't counted.
+    private var stats: [Stat] {
+        let s = snap, failed = s.builds?.filter { $0.state == .failed }.count ?? 0
+        var l = [Stat(value: "\(s.alerts.count)", label: "worth a look", color: .orange, url: link("overview"))]
+        if let u = s.unread { l.append(Stat(value: "\(u)", label: "new mail", color: .blue, url: link("mail"))) }
+        if failed > 0 { l.append(Stat(value: "\(failed)", label: failed == 1 ? "build failed" : "builds failed", color: .red, url: link("git"))) }
+        if let g = s.unsaved { l.append(Stat(value: "\(g.filter { $0.changed > 0 }.count)", label: "to commit", color: .violet, url: link("git"))) }
+        l.append(Stat(value: "\(s.agents.filter(\.working).count)", label: "agents busy", color: .green, url: link("agents")))
+        l.append(Stat(value: "\(s.links?.count ?? 0)", label: "public links", color: .orange, url: link("servers")))
+        return Array(l.prefix(4))
+    }
     private var medium: some View {
-        let s = snap
-        return VStack(alignment: .leading, spacing: 8) {
-            Header(symbol: "gauge.with.dots.needle.33percent", color: blue, title: "Devtop", snapshot: self.s)
-            HStack(alignment: .top, spacing: 18) {
-                Metrics(s: s).frame(maxWidth: .infinity)
-                Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 8) {
-                    GridRow { Stat(value: s.servers.count, label: "servers", color: blue); Stat(value: s.projects.count, label: "projects", color: violet) }
-                    GridRow { Stat(value: s.agents.filter(\.working).count, label: "working", color: .green); Stat(value: s.alerts.count, label: "alerts", color: orange) }
-                }.frame(width: 130)
+        let t = stats
+        return VStack(alignment: .leading, spacing: 10) {
+            header()
+            HStack(alignment: .top, spacing: 20) {
+                VStack(spacing: 8) { ForEach(Array(metrics(snap).enumerated()), id: \.offset) { $0.element } }.frame(maxWidth: .infinity)
+                Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 9) {
+                    GridRow { t[0]; t[1] }
+                    if t.count > 3 { GridRow { t[2]; t[3] } }
+                }.frame(width: 150)
             }
             Spacer(minLength: 0)
         }
     }
     private var large: some View {
-        let s = snap, busy = s.agents.filter(\.working)
-        let rows = s.alerts.isEmpty ? 4 : 3
-        let agentRows = min(busy.count, rows >= 4 ? 2 : 1), serverRows = min(s.servers.count, rows - agentRows)
-        return VStack(alignment: .leading, spacing: 9) {
-            Header(symbol: "gauge.with.dots.needle.33percent", color: blue, title: "Devtop", snapshot: self.s)
-            Metrics(s: s, columns: 2)
+        let s = snap, m = metrics(s)
+        return VStack(alignment: .leading, spacing: 10) {
+            header()
+            Grid(horizontalSpacing: 20, verticalSpacing: 9) { GridRow { m[0]; m[1] }; GridRow { m[2]; m[3] } }
             Hairline()
-            if let a = s.alerts.first { AlertRow(text: a); Hairline() }
-            Rows(items: Array(s.servers.prefix(serverRows))) { ServerRow(v: $0) }
-            if !busy.isEmpty, rows - serverRows > 0 { Hairline(); Rows(items: Array(busy.prefix(rows - serverRows))) { AgentRow(a: $0) } }
+            if let saved = s.saved, !saved.isEmpty { Rows(items: Array(saved.prefix(s.alerts.isEmpty ? 4 : 3))) { ProjectRow(p: $0) } }
+            else { Rows(items: Array(s.servers.prefix(3))) { ServerRow(v: $0) } }
             Spacer(minLength: 0)
+            if let a = s.alerts.first { Hairline(); AlertRow(text: a, lines: 1) }
+            Hairline()
+            HStack(spacing: 8) { ForEach(Array(stats.enumerated()), id: \.offset) { $0.element } }
         }
     }
 }
 
 // MARK: Servers
 
+private struct ServerRow: View {
+    let v: WidgetSnapshot.Server
+    var small = false, rich = false
+    var body: some View {
+        let what = [v.host ?? v.framework, "up \(age(v.since))"] + (rich ? [percent(v.cpu), bytes(v.memory)] : [])
+        Line(url: link("processes", ["q": "port:\(v.port)"]), title: v.project, note: small ? ":\(v.port)" : what.joined(separator: " · "), noteColor: small ? .blue : .second) { Logo(name: v.icon, title: v.project) } tail: {
+            if v.exposed { Image(systemName: "wifi").font(.system(size: 10, weight: .semibold)).foregroundStyle(Ink.orange).accessibilityLabel("Open to your network") }
+            if !small { figure(":\(v.port)", .blue, 13).fixedSize() }
+        }
+    }
+}
 struct ServersView: View {
     let s: WidgetSnapshot?
     @Environment(\.widgetFamily) private var envFamily
-    /// Only for rendering previews outside a widget host (scripts/render-widgets.swift); real widgets use their own size.
     var forced: WidgetFamily? = nil
-    private var family: WidgetFamily { forced ?? envFamily }
     var body: some View { AnyView(content) }
     @ViewBuilder private var content: some View {
-        let s = s ?? .sample
-        VStack(alignment: .leading, spacing: 8) {
-            Header(symbol: "network", color: blue, title: "Servers", count: s.servers.count, snapshot: self.s, fresh: family != .systemSmall)
-            if s.servers.isEmpty { EmptyNote(text: "No dev servers running", symbol: "network") }
-            switch family {
-            case .systemSmall:
-                Rows(items: Array(s.servers.prefix(3))) { v in
-                    SmallRow(url: link("processes", "port:\(v.port)"), title: v.project, value: ":\(v.port)", color: blue) { Logo(name: v.icon, fallback: "server.rack", size: 13, title: v.project) }
+        let f = forced ?? envFamily, s0 = s ?? .sample, small = f == .systemSmall
+        let header = Header(symbol: "globe", color: .blue, title: "Servers", count: s0.servers.isEmpty ? nil : "\(s0.servers.count)", date: s?.date, small: small)
+        if f == .systemExtraLarge || (f == .systemLarge && !s0.services.isEmpty) {
+            let wide = f == .systemExtraLarge
+            VStack(alignment: .leading, spacing: 10) {
+                header
+                let servers = Rows(items: Array(s0.servers.prefix(wide ? 7 : 4))) { ServerRow(v: $0, rich: wide) }
+                let services = VStack(alignment: .leading, spacing: 8) {
+                    Text("Databases and services").font(.system(size: 11, weight: .semibold)).foregroundStyle(Ink.second)
+                    Rows(items: Array(s0.services.prefix(wide ? 6 : 3)), gap: 5) { v in
+                        Line(url: link("services"), title: v.name) { Logo(name: v.icon, title: v.name, size: 20) } tail: { figure(":\(v.port)", .blue) }
+                    }
                 }
-                Spacer(minLength: 0)
-            case .systemMedium:
-                // Two rows fit the height with the margins; the header counts the rest.
-                Rows(items: Array(s.servers.prefix(2))) { ServerRow(v: $0) }
-                Spacer(minLength: 0)
-            case .systemExtraLarge:
-                // Two columns of servers, then databases and services across the bottom.
-                // Servers on the left, databases and services on the right.
-                HStack(alignment: .top, spacing: 26) {
-                    Rows(items: Array(s.servers.prefix(6))) { ServerRow(v: $0, rich: true) }.frame(maxWidth: .infinity)
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Databases and services").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
-                        Rows(items: Array(s.services.prefix(6))) { v in
-                            SmallRow(url: link("services"), title: v.name, value: ":\(v.port)", color: blue) { Logo(name: v.icon, fallback: "cylinder.split.1x2", size: 13, title: v.name) }
-                        }
-                    }.frame(maxWidth: .infinity)
-                }
-                Spacer(minLength: 0)
-            default:
-                // Large: servers as full tiles while they fit, then databases and services below.
-                let rich = s.servers.count <= 3
-                Rows(items: Array(s.servers.prefix(rich ? 4 : 7))) { ServerRow(v: $0, rich: rich) }
-                if !s.services.isEmpty, s.servers.count <= 4 { ServiceChips(services: Array(s.services.prefix(s.servers.count <= 2 ? 6 : s.servers.count == 3 ? 4 : 2))) }
+                if wide { HStack(alignment: .top, spacing: 28) { servers.frame(maxWidth: .infinity); services.frame(maxWidth: .infinity) } }
+                else { if s0.servers.isEmpty { EmptyNote(text: "No dev servers running", symbol: "globe") } else { servers }; Hairline(); services }
                 Spacer(minLength: 0)
             }
+        } else {
+            ListWidget(header: header, items: s0.servers, most: rows(f), family: f, empty: EmptyNote(text: "No dev servers running", symbol: "globe")) { ServerRow(v: $0, small: small) }
         }
     }
 }
 
 // MARK: Projects
 
+private struct ProjectRow: View {
+    let p: WidgetSnapshot.Saved
+    var small = false
+    private var tone: Ink { switch p.state { case .stopped: .second; case .starting: .blue; case .part: .orange; case .running: .green; case .failing: .red } }
+    var body: some View {
+        let about = p.state == .running ? [p.address, small || p.memory == 0 ? nil : bytes(p.memory)].compactMap { $0 }.joined(separator: " · ") : p.note
+        Line(url: link("project", ["root": p.root]), title: p.name, note: about, dot: tone) { Logo(name: p.icon, title: p.name, size: 24) } tail: {
+            // Small widgets are one link, so they have no buttons.
+            if !small {
+                if p.up {
+                    if p.address != nil { Act(symbol: "safari", color: .text, url: link("visit", ["root": p.root]), label: "Open \(p.name)") }
+                    Act(symbol: "stop.fill", color: .red, url: link("stop", ["root": p.root]), label: "Stop \(p.name)")
+                } else if p.state == .stopped { Act(symbol: "play.fill", color: .green, url: link("start", ["root": p.root]), label: "Start \(p.name)") }
+            }
+        }
+    }
+}
 struct ProjectsView: View {
     let s: WidgetSnapshot?
     @Environment(\.widgetFamily) private var envFamily
-    /// Only for rendering previews outside a widget host (scripts/render-widgets.swift); real widgets use their own size.
     var forced: WidgetFamily? = nil
-    private var family: WidgetFamily { forced ?? envFamily }
-    var body: some View { AnyView(content) }
-    @ViewBuilder private var content: some View {
-        let s = s ?? .sample, top = s.projects.map(\.memory).max() ?? 1
-        VStack(alignment: .leading, spacing: 8) {
-            Header(symbol: "folder.fill", color: violet, title: "Projects", count: s.projects.count, snapshot: self.s, fresh: family != .systemSmall)
-            if s.projects.isEmpty { EmptyNote(text: "No projects running", symbol: "folder") }
-            if family == .systemSmall {
-                Rows(items: Array(s.projects.prefix(3))) { p in
-                    SmallRow(url: link("projects", p.name), title: p.name, value: bytes(p.memory), color: orange, mono: false) { Logo(name: p.icon, fallback: "folder.fill", size: 13, title: p.name) }
-                }
-                Spacer(minLength: 0)
-            } else {
-                let n = family == .systemLarge ? 6 : 2
-                Rows(items: Array(s.projects.prefix(n))) { ProjectRow(p: $0, top: top) }
-                Spacer(minLength: 0)
-            }
-        }
+    var body: some View {
+        let f = forced ?? envFamily, s0 = s ?? .sample, small = f == .systemSmall, all = s0.savedCount ?? 0
+        AnyView(ListWidget(header: Header(symbol: "folder.fill", color: .violet, title: "Projects", count: all == 0 ? nil : small ? "\(s0.savedUp ?? 0)/\(all)" : "\(s0.savedUp ?? 0) of \(all) running", date: s?.date, small: small),
+                           items: s0.saved ?? [], most: rows(f), family: f, empty: EmptyNote(text: "Add a project in Devtop\nto start it from here", symbol: "folder.badge.plus")) { ProjectRow(p: $0, small: small) })
     }
 }
 
@@ -562,56 +452,119 @@ struct ProjectsView: View {
 struct AgentsView: View {
     let s: WidgetSnapshot?
     @Environment(\.widgetFamily) private var envFamily
-    /// Only for rendering previews outside a widget host (scripts/render-widgets.swift); real widgets use their own size.
     var forced: WidgetFamily? = nil
-    private var family: WidgetFamily { forced ?? envFamily }
-    var body: some View { AnyView(content) }
-    @ViewBuilder private var content: some View {
-        let s = s ?? .sample, working = s.agents.filter(\.working).count
-        VStack(alignment: .leading, spacing: 8) {
-            Header(symbol: "sparkles", color: .green, title: "Agents", count: s.agents.count, snapshot: self.s, fresh: family != .systemSmall)
-            if s.agents.isEmpty { EmptyNote(text: "No coding agents running", symbol: "sparkles") }
-            if family == .systemSmall {
-                // Working agents first.
-                Rows(items: Array(s.agents.sorted { $0.working && !$1.working }.prefix(3))) { a in
-                    SmallRow(url: link("agents"), title: a.project, value: "", color: .green) {
-                        Circle().fill(a.working ? Color.green : Color.secondary.opacity(0.5)).frame(width: 7, height: 7).frame(width: 19)
-                    }
-                }
-                Spacer(minLength: 0)
-            } else {
-                if family == .systemLarge, !s.agents.isEmpty {
-                    // The day at a glance, as at the top of Devtop's Agents screen.
-                    HStack(spacing: 8) {
-                        Figure(value: "\(working)", label: "working", color: .green)
-                        Figure(value: "\(s.agents.count - working)", label: "idle", color: .secondary)
-                        Figure(value: "\(s.agents.reduce(0) { $0 + $1.started })", label: "started", color: violet)
-                    }
-                }
-                Rows(items: Array(s.agents.prefix(family == .systemLarge ? 5 : 2))) { AgentRow(a: $0) }
-                Spacer(minLength: 0)
+    var body: some View {
+        let f = forced ?? envFamily, s0 = s ?? .sample, small = f == .systemSmall, busy = s0.agents.filter(\.working).count
+        AnyView(ListWidget(header: Header(symbol: "sparkles", color: .green, title: "Agents", count: s0.agents.isEmpty ? nil : small ? "\(busy)/\(s0.agents.count)" : "\(busy) working", date: s?.date, small: small),
+                           items: s0.agents, most: rows(f), family: f, empty: EmptyNote(text: "No coding agents open", symbol: "sparkles")) { a in
+            Line(url: link("agents"), title: a.project, note: small ? a.tool : "\(a.tool) · for \(age(a.since))\(a.started > 0 ? " · started \(a.started)" : "")", dot: small ? (a.working ? .green : .second) : nil) { Mark(symbol: "sparkles", color: a.working ? .green : .second) } tail: {
+                if !small { figure(a.working ? "Working" : "Idle", a.working ? .green : .second, 11.5) }
             }
-        }
+        })
     }
 }
 
 // MARK: Worth a look
 
+private struct AlertRow: View {
+    let text: String
+    var lines = 2
+    var body: some View {
+        Go(link("overview")) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 11)).foregroundStyle(Ink.orange)
+                Text(text).font(.system(size: 12, weight: .medium)).foregroundStyle(Ink.text).lineLimit(lines).frame(maxWidth: .infinity, alignment: .leading)
+            }.contentShape(Rectangle())
+        }
+    }
+}
 struct AlertsView: View {
     let s: WidgetSnapshot?
     @Environment(\.widgetFamily) private var envFamily
-    /// Only for rendering previews outside a widget host (scripts/render-widgets.swift); real widgets use their own size.
     var forced: WidgetFamily? = nil
-    private var family: WidgetFamily { forced ?? envFamily }
-    var body: some View { AnyView(content) }
-    @ViewBuilder private var content: some View {
-        let s = s ?? .sample
-        VStack(alignment: .leading, spacing: 8) {
-            Header(symbol: "exclamationmark.triangle.fill", color: orange, title: family == .systemSmall ? "Alerts" : "Worth a Look", count: s.alerts.isEmpty || family == .systemSmall ? nil : s.alerts.count, snapshot: self.s, fresh: family != .systemSmall)
-            if s.alerts.isEmpty { EmptyNote(text: "Nothing needs you", symbol: "checkmark.circle") }
-            Rows(items: Array(s.alerts.prefix(family == .systemSmall ? 2 : 3))) { AlertRow(text: $0) }
-            Spacer(minLength: 0)
+    var body: some View {
+        let f = forced ?? envFamily, s0 = s ?? .sample, small = f == .systemSmall
+        AnyView(ListWidget(header: Header(symbol: "exclamationmark.triangle.fill", color: .orange, title: "Worth a Look", count: s0.alerts.isEmpty || small ? nil : "\(s0.alerts.count)", date: s?.date, small: small),
+                           items: s0.alerts, most: small ? 2 : 4, family: f, empty: EmptyNote(text: "Nothing needs you", symbol: "checkmark.circle", color: .green)) { AlertRow(text: $0, lines: small ? 3 : 1) })
+    }
+}
+
+// MARK: Mail
+
+struct MailView: View {
+    let s: WidgetSnapshot?
+    @Environment(\.widgetFamily) private var envFamily
+    var forced: WidgetFamily? = nil
+    var body: some View {
+        let f = forced ?? envFamily, s0 = s ?? .sample, small = f == .systemSmall, new = s0.unread ?? 0
+        AnyView(ListWidget(header: Header(symbol: "envelope.fill", color: .blue, title: "Mail", count: new == 0 ? nil : "\(new) new", date: s?.date, small: small),
+                           items: s0.mail ?? [], most: rows(f), family: f, empty: EmptyNote(text: s0.mail == nil ? "Mail is off in Devtop" : "Mail your projects send\nis caught here", symbol: "envelope")) { m in
+            Line(url: link("mail"), title: m.subject, note: small ? brief(m.date) : m.from, strong: m.unread) {
+                Circle().fill(m.unread ? Ink.blue : Ink.line).frame(width: 7, height: 7)
+            } tail: { if !small { figure(brief(m.date), .second, 11) } }
+        })
+    }
+}
+
+// MARK: Builds
+
+struct BuildsView: View {
+    let s: WidgetSnapshot?
+    @Environment(\.widgetFamily) private var envFamily
+    var forced: WidgetFamily? = nil
+    private func look(_ b: WidgetSnapshot.Build.State) -> (String, Ink, String) {
+        switch b {
+        case .failed: ("xmark", .red, "Failed")
+        case .running: ("arrow.triangle.2.circlepath", .blue, "Running")
+        case .passed: ("checkmark", .green, "Passed")
+        case .other: ("minus", .second, "Skipped")
         }
+    }
+    var body: some View {
+        let f = forced ?? envFamily, s0 = s ?? .sample, small = f == .systemSmall, all = s0.builds ?? [], bad = all.filter { $0.state == .failed }.count
+        AnyView(ListWidget(header: Header(symbol: "checkmark.seal.fill", color: bad > 0 ? .red : .green, title: "Builds", count: all.isEmpty ? nil : bad > 0 ? "\(bad) failed" : small ? nil : "All passing", date: s?.date, small: small),
+                           items: all, most: rows(f), family: f, empty: EmptyNote(text: s0.gitOff == true ? "Git is off in Devtop" : s0.builds == nil ? "Reading your builds…" : "No GitHub Actions runs\non your branches", symbol: "checkmark.seal")) { b in
+            let (symbol, tone, word) = look(b.state)
+            Line(url: link("project", ["root": b.root, "tab": "Git"]), title: b.project, note: small ? b.workflow : "\(b.workflow) · \(b.branch) · \(brief(b.date))") { Mark(symbol: symbol, color: tone) } tail: { if !small { figure(word, tone, 11.5) } }
+        })
+    }
+}
+
+// MARK: Git
+
+struct GitView: View {
+    let s: WidgetSnapshot?
+    @Environment(\.widgetFamily) private var envFamily
+    var forced: WidgetFamily? = nil
+    var body: some View {
+        let f = forced ?? envFamily, s0 = s ?? .sample, small = f == .systemSmall, all = s0.unsaved ?? []
+        AnyView(ListWidget(header: Header(symbol: "arrow.triangle.branch", color: .orange, title: small ? "Git" : "Uncommitted Work", count: all.isEmpty ? nil : "\(all.count)", date: s?.date, small: small),
+                           items: all, most: rows(f), family: f, empty: EmptyNote(text: s0.gitOff == true ? "Git is off in Devtop" : s0.unsaved == nil ? "Reading your projects…" : "Everything is committed\nand pushed", symbol: s0.unsaved == nil ? "arrow.triangle.branch" : "checkmark.circle", color: s0.unsaved == nil ? .second : .green)) { g in
+            let what = [g.changed > 0 ? "\(g.changed) changed" : nil, g.ahead > 0 ? g.changed > 0 ? "↑\(g.ahead)" : "\(g.ahead) to push" : nil].compactMap { $0 }
+            Line(url: link("project", ["root": g.root, "tab": "Git"]), title: g.name, note: small ? what.joined(separator: " · ") : g.branch, noteColor: small ? .orange : .second) { Mark(symbol: g.changed > 0 ? "pencil" : "arrow.up", color: g.changed > 0 ? .orange : .blue) } tail: {
+                if !small {
+                    if g.changed > 0 { figure("\(g.changed) changed", .orange, 11.5) }
+                    if g.ahead > 0 { figure("↑\(g.ahead)", .blue, 11.5) }
+                }
+            }
+        })
+    }
+}
+
+// MARK: Public links
+
+struct LinksView: View {
+    let s: WidgetSnapshot?
+    @Environment(\.widgetFamily) private var envFamily
+    var forced: WidgetFamily? = nil
+    var body: some View {
+        let f = forced ?? envFamily, s0 = s ?? .sample, small = f == .systemSmall, all = s0.links ?? []
+        AnyView(ListWidget(header: Header(symbol: "link", color: .orange, title: "Public Links", count: all.isEmpty || small ? nil : "\(all.count)", date: s?.date, small: small),
+                           items: all, most: small ? 2 : rows(f), family: f, empty: EmptyNote(text: "Nothing on this Mac\nis public", symbol: "lock", color: .green)) { l in
+            Line(url: link("servers"), title: l.host, note: small ? "\(l.name) · :\(l.port)" : "\(l.name) · port \(l.port)") { if !small { Mark(symbol: "globe", color: l.live ? .orange : .second) } } tail: {
+                if !small { figure(l.permanent ? "Permanent" : "Temporary", .second, 11) }
+            }
+        })
     }
 }
 
@@ -655,7 +608,8 @@ struct WidgetBackdrop: View {
 /// background dims cleanly and stays readable.
 private struct SolidBackground: View {
     @Environment(\.colorScheme) private var scheme
-    var body: some View { scheme == .dark ? Color(white: 0.11) : Color(white: 0.97) }
+    /// The app's card colour in each.
+    var body: some View { color(0xFFFFFF, 0x171B25, scheme == .dark) }
 }
 
 struct DevtopLook: ViewModifier {
@@ -697,7 +651,19 @@ struct GlanceWidget: Widget {
         }
         .contentMarginsDisabled()
         .configurationDisplayName("Devtop")
-        .description("Your Mac at a glance, as on Overview: CPU, memory, disk and network, with your servers, agents and anything worth a look.")
+        .description("Your Mac and your work at a glance: CPU, memory, disk and network, your projects, and what needs you.")
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+    }
+}
+
+struct ProjectsWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "io.github.islandboymv.devtop.projects", provider: DevtopProvider()) { e in
+            ProjectsView(s: e.snapshot).devtopLook(e.snapshot).widgetURL(link("projects"))
+        }
+        .contentMarginsDisabled()
+        .configurationDisplayName("Projects")
+        .description("Your projects with their addresses. Start, stop or open one right from the desktop.")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
     }
 }
@@ -709,20 +675,8 @@ struct ServersWidget: Widget {
         }
         .contentMarginsDisabled()
         .configurationDisplayName("Servers")
-        .description("Your running dev servers: project, framework, port, uptime, and whether your network can reach them.")
+        .description("Running servers: local address, port, uptime, and whether your network can reach them. The larger sizes add databases.")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .systemExtraLarge])
-    }
-}
-
-struct ProjectsWidget: Widget {
-    var body: some WidgetConfiguration {
-        StaticConfiguration(kind: "io.github.islandboymv.devtop.projects", provider: DevtopProvider()) { e in
-            ProjectsView(s: e.snapshot).devtopLook(e.snapshot).widgetURL(link("projects"))
-        }
-        .contentMarginsDisabled()
-        .configurationDisplayName("Projects")
-        .description("Running projects: CPU, memory, ports, branch, uncommitted files and unpushed commits.")
-        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
     }
 }
 
@@ -738,6 +692,54 @@ struct AlertsWidget: Widget {
     }
 }
 
+struct MailWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "io.github.islandboymv.devtop.mail", provider: DevtopProvider()) { e in
+            MailView(s: e.snapshot).devtopLook(e.snapshot).widgetURL(link("mail"))
+        }
+        .contentMarginsDisabled()
+        .configurationDisplayName("Mail")
+        .description("The newest mail your projects sent, caught by Devtop instead of reaching anyone.")
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+    }
+}
+
+struct BuildsWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "io.github.islandboymv.devtop.builds", provider: DevtopProvider()) { e in
+            BuildsView(s: e.snapshot).devtopLook(e.snapshot).widgetURL(link("git"))
+        }
+        .contentMarginsDisabled()
+        .configurationDisplayName("Builds")
+        .description("GitHub Actions for the branch you're on in each project: failed, running or passed.")
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+    }
+}
+
+struct GitWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "io.github.islandboymv.devtop.git", provider: DevtopProvider()) { e in
+            GitView(s: e.snapshot).devtopLook(e.snapshot).widgetURL(link("git"))
+        }
+        .contentMarginsDisabled()
+        .configurationDisplayName("Uncommitted Work")
+        .description("Projects with changes to commit or commits to push, so nothing stays only on this Mac.")
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+    }
+}
+
+struct LinksWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "io.github.islandboymv.devtop.links", provider: DevtopProvider()) { e in
+            LinksView(s: e.snapshot).devtopLook(e.snapshot).widgetURL(link("servers"))
+        }
+        .contentMarginsDisabled()
+        .configurationDisplayName("Public Links")
+        .description("The addresses that let anyone on the internet open a project on this Mac.")
+        .supportedFamilies([.systemSmall, .systemMedium])
+    }
+}
+
 struct AgentsWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "io.github.islandboymv.devtop.agents", provider: DevtopProvider()) { e in
@@ -745,7 +747,7 @@ struct AgentsWidget: Widget {
         }
         .contentMarginsDisabled()
         .configurationDisplayName("Agents")
-        .description("Coding agents running now: working or idle, in which project, and what they started.")
+        .description("Coding agents open now: working or idle, in which project, and what they started.")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
     }
 }
@@ -756,9 +758,13 @@ struct AgentsWidget: Widget {
 struct DevtopWidgets: WidgetBundle {
     var body: some Widget {
         GlanceWidget()
-        ServersWidget()
         ProjectsWidget()
-        AgentsWidget()
+        ServersWidget()
         AlertsWidget()
+        MailWidget()
+        BuildsWidget()
+        GitWidget()
+        LinksWidget()
+        AgentsWidget()
     }
 }

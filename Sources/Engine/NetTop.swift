@@ -29,11 +29,7 @@ public final class NetTop: @unchecked Sendable {
         p.executableURL = URL(fileURLWithPath: "/usr/bin/script")
         p.arguments = ["-q", "/dev/null", "/usr/bin/nettop", "-P", "-x", "-J", "bytes_in,bytes_out", "-s", "\(seconds)", "-L", "0"]
         let out = Pipe(); p.standardOutput = out; p.standardError = FileHandle.nullDevice; p.standardInput = FileHandle.nullDevice
-        out.fileHandleForReading.readabilityHandler = { [weak self] h in
-            let d = h.availableData
-            if d.isEmpty { h.readabilityHandler = nil; return }
-            self?.feed(d)
-        }
+        out.fileHandleForReading.onOutput { [weak self] d in self?.feed(d) }
         do { try p.run(); process = p } catch { process = nil }
     }
 

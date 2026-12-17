@@ -40,9 +40,7 @@ struct FixRequest: Identifiable {
             p.standardOutput = out; p.standardError = out; p.standardInput = FileHandle.nullDevice
             let buffer = LineBuffer()
             let root = c.root
-            out.fileHandleForReading.readabilityHandler = { h in
-                let d = h.availableData
-                guard !d.isEmpty else { return }
+            out.fileHandleForReading.onOutput { d in
                 for line in buffer.add(d) {
                     let (step, result) = AgentFix.read(line, agent: agent, root: root)
                     if step == nil && result == nil { continue }
