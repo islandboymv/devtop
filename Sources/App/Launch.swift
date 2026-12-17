@@ -197,7 +197,7 @@ struct LaunchStrip: View {
         }.sorted { a, b in
             let k: (Item) -> (Int, Int, Double, String) = { i in (pinned.contains(i.stack.root) ? 0 : 1, i.up > 0 || !i.crashed.isEmpty ? 0 : 1, -(recent[i.stack.root] ?? 0), i.stack.name.lowercased()) }
             return k(a) < k(b)
-        }
+        }.filter { $0.up > 0 || !$0.crashed.isEmpty || !model.board.board.isHidden($0.stack.root) }
         if !list.isEmpty {
             let running = list.filter { $0.up > 0 }.count
             SectionCard(title: "Your projects", detail: running > 0 ? "\(running) of \(list.count) running" : "\(list.count)") {

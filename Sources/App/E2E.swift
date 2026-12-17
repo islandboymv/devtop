@@ -491,6 +491,11 @@ import SwiftUI
                     let file = "\(look)-\(w)-\(s.rawValue.replacingOccurrences(of: " ", with: ""))"
                     var n = await shot(file)
                     if n <= 12 { await wait(1.5); n = await shot(file) } // glass may still be appearing
+                    // Rows can arrive late (Services reads sizes and packages after it opens) and be going in at this very
+                    // moment: that ends by itself. A page that stopped partway is still unfinished two seconds later.
+                    var late = 0.0
+                    while !Frames.idle, late < 2 { await wait(0.1); late += 0.1 }
+                    if late > 0 { print(String(format: "INFO  screen \(s.rawValue) \(look) \(w): built %.1f s later", late)) }
                     check(Frames.idle, "screen \(s.rawValue) \(look) \(w): everything on it is built", "window \(window?.occlusionState.contains(.visible) == true ? "in view" : "covered"), \(Frames.state)")
                     if window?.occlusionState.contains(.visible) != true { covered += 1 }
                     check(n > 12, "screen \(s.rawValue) \(look) \(w)", "\(n) colours")

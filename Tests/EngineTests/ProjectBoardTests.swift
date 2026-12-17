@@ -47,6 +47,24 @@ final class ProjectBoardTests: XCTestCase {
         XCTAssertEqual(now.firstIndex(of: "b")!, now.firstIndex(of: "a")! + 1); XCTAssertEqual(now.first, "e")
         XCTAssertEqual(roots(b, ["a", "b", "new"]).last, "new")
     }
+    func testHiding() throws {
+        var b = ProjectBoard(); let all = ["a", "b", "c"]
+        let work = b.add("Work", with: all)
+        b.hide(["b"])
+        let s = b.shelves(all)[0]
+        XCTAssertEqual(s.roots, ["a", "c"]); XCTAssertEqual(s.all, all); XCTAssertEqual(s.hidden, ["b"])
+        b.drop("c", on: "a", in: work.id, shown: s.roots)
+        XCTAssertEqual(roots(b, all, "Work"), ["c", "a"])
+        b.hide(["b"], false); XCTAssertEqual(roots(b, all, "Work"), ["c", "a", "b"], "back in its place")
+        b.hide(["a"]); b.delete(work.id); XCTAssertTrue(b.isHidden("a"), "deleting the category doesn't show it again")
+        XCTAssertEqual(try JSONDecoder().decode(ProjectBoard.self, from: JSONEncoder().encode(b)), b)
+    }
+    /// A board saved by a Devtop without hiding keeps its categories.
+    func testOlderBoardStillReads() throws {
+        let old = #"{"categories":[{"id":"1","name":"Work","roots":["a"]}],"loose":["b"],"sorted":["1"]}"#
+        let b = try JSONDecoder().decode(ProjectBoard.self, from: Data(old.utf8))
+        XCTAssertEqual(b.categories.map(\.name), ["Work"]); XCTAssertFalse(b.isHidden("a"))
+    }
     func testSavedAndRead() throws {
         var b = ProjectBoard(); let c = b.add("Work", with: ["a"]); b.fold(c.id); b.front("z")
         XCTAssertEqual(try JSONDecoder().decode(ProjectBoard.self, from: JSONEncoder().encode(b)), b)

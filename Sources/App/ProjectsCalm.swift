@@ -170,6 +170,8 @@ struct ProjectTile: View {
                 if pin { model.board.change { $0.front(root) } }
             }
             CategoryMenu(root: root, model: model)
+            let hid = model.board.board.isHidden(root)
+            Button(hid ? "Unhide" : "Hide") { model.board.change { $0.hide([root], !hid) } }.help(hid ? "Show it on Projects again" : "Keep it out of sight; its category says how many are hidden")
             if let r = git?.remote { Button("Open Repository") { NSWorkspace.shared.open(r) } }
             if let stack, !suggested { Menu("Add to a Group") {
                     ForEach(model.groups.groups.filter { !$0.roots.contains(stack.root) }) { g in

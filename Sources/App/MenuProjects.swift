@@ -19,12 +19,14 @@ struct MenuProjects: View {
                 // The order the developer dragged their projects into, after pinned and running ones.
                 let pa = place?[a.0.root] ?? .max, pb = place?[b.0.root] ?? .max
                 return pa != pb && pinned.contains(a.0.root) == pinned.contains(b.0.root) && (a.1 > 0) == (b.1 > 0) ? pa < pb : (pinned.contains(a.0.root) ? 0 : 1, a.1 > 0 ? 0 : 1, a.0.name.lowercased()) < (pinned.contains(b.0.root) ? 0 : 1, b.1 > 0 ? 0 : 1, b.0.name.lowercased()) }
+            // Hidden ones come back while they run.
+            .filter { s, up in up > 0 || !model.board.board.isHidden(s.root) }
         if !list.isEmpty {
             InspectorSection(title: "Projects") {
                 ForEach(model.groups.groups) { g in groupRow(g) }
                 ForEach(list.prefix(7), id: \.0.root) { stack, up in row(stack, up) }
                 if list.count > 7 {
-                    Button("All \(list.count) projects") { model.show(.projects); openMain() }.buttonStyle(.link).font(.caption)
+                    Button("All \(stacks.stacks.count) projects") { model.show(.projects); openMain() }.buttonStyle(.link).font(.caption)
                 }
             }
         }

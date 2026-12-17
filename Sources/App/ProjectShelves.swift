@@ -7,7 +7,7 @@ import SwiftUI
     private static let key = "projectBoard"
     init() {
         if Demo.on {
-            if UserDefaults.standard.bool(forKey: "demoCategories") { board.add("Client work", with: [Demo.shop, Demo.api]); board.add("Experiments") }
+            if UserDefaults.standard.bool(forKey: "demoCategories") { board.add("Client work", with: [Demo.shop, Demo.api]); board.add("Experiments"); if UserDefaults.standard.bool(forKey: "demoHidden") { board.hide([Demo.api]) } }
             return
         }
         if let t = UserDefaults.standard.string(forKey: Self.key), let b = try? JSONDecoder().decode(ProjectBoard.self, from: Data(t.utf8)) { board = b }
@@ -32,6 +32,7 @@ struct CategorySheet: View {
     let projects: [String], stacks: [Stack]
     @State private var name = ""
     @State private var picked: Set<String> = []
+    @State private var away: Set<String> = []   // hidden ones
     @State private var find = ""
     @State private var listed: [String] = []
     @FocusState private var naming: Bool
@@ -69,6 +70,7 @@ struct CategorySheet: View {
                 let roots = listed.filter(picked.contains) + picked.subtracting(listed).sorted()
                 store.change { b in
                     if let id = edit.id { b.rename(id, clean); b.fill(id, with: roots) } else { b.add(clean, with: roots) }
+                    b.hide(listed, false); b.hide(listed.filter(away.contains))
                 }
                 dismiss()
             }.primaryAction().keyboardShortcut(.defaultAction).disabled(clean.isEmpty || taken)
@@ -77,7 +79,7 @@ struct CategorySheet: View {
         .onAppear {
             name = edit.name
             let b = store.board, mine = edit.id.flatMap { id in b.categories.first { $0.id == id }?.roots } ?? []
-            picked = Set(mine + edit.roots)
+            picked = Set(mine + edit.roots); away = Set(projects.filter(b.isHidden))
             // This category's first, then the ones in none, then those in another.
             let rank: (String) -> Int = { picked.contains($0) ? 0 : b.category(of: $0) == nil ? 1 : 2 }
             listed = projects.sorted { (rank($0), ($0 as NSString).lastPathComponent.lowercased()) < (rank($1), ($1 as NSString).lastPathComponent.lowercased()) }
@@ -94,6 +96,10 @@ struct CategorySheet: View {
             Text(((r as NSString).deletingLastPathComponent as NSString).abbreviatingWithTildeInPath).font(.caption).foregroundStyle(.tertiary).lineLimit(1).truncationMode(.middle)
             Spacer(minLength: 8)
             if let other { Text(on ? "moves from \(other.name)" : "in \(other.name)").font(.caption).foregroundStyle(on ? Color.accentColor : .secondary).lineLimit(1) }
+            if on || away.contains(r) {
+                let hid = away.contains(r)
+                IconButton(hid ? "eye.slash" : "eye", hid ? "Hidden on Projects. Click to show it" : "Hide it on Projects; it stays in the category") { if hid { away.remove(r) } else { away.insert(r) } }
+            }
         }
     }
 }
@@ -112,6 +118,10 @@ struct ProjectShelf<Tile: View, Trailing: View>: View {
     @ViewBuilder let tile: (String) -> Tile
     private struct Root: Identifiable { let id: String }
     @State private var over = false
+    /// Hidden projects are shown for now, dimmed.
+    @State private var peeking = false
+    /// A search finds hidden projects too.
+    private var shown: [String] { peeking || searching ? shelf.all : shelf.roots }
     var body: some View {
         let c = shelf.category, folded = c?.folded == true && !searching
         VStack(alignment: .leading, spacing: Metrics.inner) {
@@ -125,21 +135,27 @@ struct ProjectShelf<Tile: View, Trailing: View>: View {
                     }.buttonStyle(.plain).help(folded ? "Show \(c.name)" : "Fold \(c.name)")
                 } else { Text(alone ? "Your projects" : "Other projects").font(.headline) }
                 Text("\(shelf.roots.count)").foregroundStyle(.secondary).monospacedDigit()
+                if !shelf.hidden.isEmpty, !searching {
+                    Button { withAnimation(Motion.content) { peeking.toggle() } } label: {
+                        Label("\(shelf.hidden.count) hidden", systemImage: peeking ? "eye" : "eye.slash").font(.callout).foregroundStyle(peeking ? Color.accentColor : .secondary).contentShape(Rectangle())
+                    }.buttonStyle(.plain).help(peeking ? "Put them out of sight again" : "Show them: \(shelf.all.filter(shelf.hidden.contains).map { ($0 as NSString).lastPathComponent }.joined(separator: ", "))")
+                }
                 Spacer(minLength: 8)
                 trailing
                 if let c { Button("Add Projects…") { edit(CategoryEdit(id: c.id, name: c.name)) }.secondaryAction().help("Tick the projects that belong in \(c.name)") }
-                if c != nil || store.board.isSorted(nil) { menu(c) }
+                if c != nil || store.board.isSorted(nil) || !shelf.hidden.isEmpty { menu(c) }
             }
             .controlSize(.small)
             if !folded {
-                if shelf.roots.isEmpty {
-                    Text("Drag projects here, or tick several with Add Projects…").font(.callout).foregroundStyle(.secondary)
+                if shown.isEmpty {
+                    Text(shelf.all.isEmpty ? "Drag projects here, or tick several with Add Projects…" : "Every project here is hidden.").font(.callout).foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity).padding(.vertical, 22)
                         .background(RoundedRectangle(cornerRadius: Metrics.radius, style: .continuous).strokeBorder(Color.secondary.opacity(0.35), style: StrokeStyle(lineWidth: 1, dash: [5, 4])))
                 } else {
                     FillGrid(count: widest, minimum: 320) {
-                        InSteps(items: shelf.roots.map(Root.init), first: 3, step: 3) { r in
+                        InSteps(items: shown.map(Root.init), first: 3, step: 3) { r in
                             DropCard(root: r.id, drop: { drop($0, on: r.id) }) { tile(r.id) }
+                                .opacity(shelf.hidden.contains(r.id) ? 0.55 : 1)
                                 .accessibilityAction(named: "Move earlier") { step(r.id, -1) }
                                 .accessibilityAction(named: "Move later") { step(r.id, 1) }
                         }
@@ -150,21 +166,22 @@ struct ProjectShelf<Tile: View, Trailing: View>: View {
         // Anywhere else in the category: last in it.
         .contentShape(Rectangle())
         .dropDestination(for: String.self) { items, _ in items.first.map { drop($0, on: nil) } ?? false } isTargeted: { over = $0 }
-        .overlay { if over, shelf.roots.isEmpty || folded { RoundedRectangle(cornerRadius: Metrics.radius, style: .continuous).strokeBorder(Color.accentColor, lineWidth: 2).padding(-6).allowsHitTesting(false) } }
+        .overlay { if over, shown.isEmpty || folded { RoundedRectangle(cornerRadius: Metrics.radius, style: .continuous).strokeBorder(Color.accentColor, lineWidth: 2).padding(-6).allowsHitTesting(false) } }
     }
     /// Text dragged from elsewhere is not a project and is left alone.
     private func drop(_ root: String, on target: String?) -> Bool {
         guard known.contains(root), root != target else { return false }
-        store.change { $0.drop(root, on: target, in: shelf.category?.id, shown: shelf.roots) }
+        store.change { $0.drop(root, on: target, in: shelf.category?.id, shown: shown) }
         return true
     }
     private func step(_ root: String, _ n: Int) {
-        guard let i = shelf.roots.firstIndex(of: root), shelf.roots.indices.contains(i + n) else { return }
-        _ = drop(root, on: shelf.roots[i + n])
+        guard let i = shown.firstIndex(of: root), shown.indices.contains(i + n) else { return }
+        _ = drop(root, on: shown[i + n])
     }
     @ViewBuilder private func menu(_ c: ProjectBoard.Category?) -> some View {
         MoreMenu(help: c.map { "More for \($0.name)" } ?? "Order") {
             if store.board.isSorted(c?.id) { Button("Sort Automatically") { store.change { $0.unsort(c?.id) } }.help("Pinned first, then running, then by name") }
+            if !shelf.hidden.isEmpty { Button("Show All Hidden Projects") { store.change { $0.hide(shelf.all, false) } }.help("None in here stays hidden") }
             if let c {
                 Button("Edit Category…") { edit(CategoryEdit(id: c.id, name: c.name)) }.help("Its name, and which projects are in it")
                 if store.board.categories.first?.id != c.id { Button("Move Up") { store.change { $0.shift(c.id, by: -1) } } }

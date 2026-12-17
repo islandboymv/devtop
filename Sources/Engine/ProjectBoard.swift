@@ -8,21 +8,35 @@ public struct ProjectBoard: Codable, Equatable, Sendable {
         public init(id: String = UUID().uuidString, name: String, roots: [String] = []) { self.id = id; self.name = name; self.roots = roots }
     }
     /// One heading on the page. `category` is nil for the projects in none.
-    public struct Shelf: Equatable, Sendable { public let category: Category?; public let roots: [String] }
+    public struct Shelf: Equatable, Sendable {
+        public let category: Category?
+        /// Every project in it, in order, hidden ones too.
+        public let all: [String]
+        public let hidden: Set<String>
+        public var roots: [String] { all.filter { !hidden.contains($0) } }
+    }
     public var categories: [Category] = []
     /// The order of the projects in no category. Empty until one is dragged.
     public var loose: [String] = []
     /// Categories ("" for none) whose order is the developer's own, from the first time a card is dropped there.
     public var sorted: Set<String> = []
+    /// Projects kept out of sight. Optional, so a board saved before there was hiding still reads.
+    var tucked: Set<String>?
     public init() {}
+    public func isHidden(_ root: String) -> Bool { tucked?.contains(root) == true }
+    public mutating func hide(_ roots: [String], _ on: Bool = true) {
+        let s = on ? (tucked ?? []).union(roots) : (tucked ?? []).subtracting(roots)
+        tucked = s.isEmpty ? nil : s
+    }
 
     public func category(of root: String) -> Category? { categories.first { $0.roots.contains(root) } }
     /// `roots` is every project to show, in the order Devtop would give them. A category the developer hasn't sorted
     /// keeps that order; in one they have, a project they haven't placed goes last.
     public func shelves(_ roots: [String]) -> [Shelf] {
         let filed = Set(categories.flatMap(\.roots))
-        return categories.map { c in Shelf(category: c, roots: order(roots.filter(Set(c.roots).contains), c.roots, c.id)) }
-            + [Shelf(category: nil, roots: order(roots.filter { !filed.contains($0) }, loose, ""))]
+        let shelf = { (c: Category?, l: [String]) in Shelf(category: c, all: l, hidden: Set(l.filter(isHidden))) }
+        return categories.map { c in shelf(c, order(roots.filter(Set(c.roots).contains), c.roots, c.id)) }
+            + [shelf(nil, order(roots.filter { !filed.contains($0) }, loose, ""))]
     }
     private func order(_ shown: [String], _ mine: [String], _ key: String) -> [String] {
         guard sorted.contains(key) else { return shown }

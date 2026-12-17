@@ -356,9 +356,9 @@ struct ProjectsScreen: View {
                         // Each card's status pill says which is which.
                         // The developer's categories come first, each a heading of its own; one grid when there are none.
                         let roots = running.map(\.root) + ready.map(\.root), known = Set(up.map(\.root) + saved.map(\.root))
-                        let shelves = board.board.shelves(roots).filter { !$0.roots.isEmpty || ($0.category != nil && q.isEmpty) }
+                        let shelves = board.board.shelves(roots).filter { !$0.all.isEmpty || ($0.category != nil && q.isEmpty) }
                         ForEach(shelves, id: \.category?.id) { shelf in
-                            ProjectShelf(shelf: shelf, alone: board.board.categories.isEmpty, searching: !q.isEmpty, widest: shelves.map(\.roots.count).max() ?? 1, store: board, known: known, edit: { naming = $0 }) {
+                            ProjectShelf(shelf: shelf, alone: board.board.categories.isEmpty, searching: !q.isEmpty, widest: shelves.map { q.isEmpty ? $0.roots.count : $0.all.count }.max() ?? 1, store: board, known: known, edit: { naming = $0 }) {
                                 if shelf.category?.id == shelves.first?.category?.id {
                                     Button("New Category…") { naming = CategoryEdit() }.secondaryAction().help("A heading of your own to keep some projects together")
                                     if let add { Button(add) { creating = true }.secondaryAction() }
