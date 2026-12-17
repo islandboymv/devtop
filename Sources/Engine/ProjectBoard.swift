@@ -68,6 +68,13 @@ public struct ProjectBoard: Codable, Equatable, Sendable {
         for r in roots { file(r, in: c.id) }
         return c
     }
+    /// Makes exactly these projects the category's: new ones go last, ones left out go to no category, and those that
+    /// stay keep their place.
+    public mutating func fill(_ id: String, with roots: [String]) {
+        guard let c = categories.first(where: { $0.id == id }) else { return }
+        for r in c.roots where !roots.contains(r) { file(r, in: nil) }
+        for r in roots where !c.roots.contains(r) { file(r, in: id) }
+    }
     public mutating func rename(_ id: String, _ name: String) { if let i = categories.firstIndex(where: { $0.id == id }) { categories[i].name = name } }
     /// The category goes; its projects stay, in no category.
     public mutating func delete(_ id: String) {

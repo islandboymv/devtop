@@ -23,29 +23,78 @@ import SwiftUI
     }
 }
 
-/// A category to name: a new one (with the projects to put in it), or one to rename.
-struct CategoryEdit: Identifiable { var id: String?; var name = ""; var roots: [String] = []; var key: String { id ?? "new" } }
+/// A category to make (with the projects ticked to begin with), or one to change.
+struct CategoryEdit: Identifiable { var id: String?; var name = ""; var roots: [String] = [] }
 
+/// A category's name and its projects, ticked in one list: several at once, without dragging each.
 struct CategorySheet: View {
     let edit: CategoryEdit, store: BoardStore
+    let projects: [String], stacks: [Stack]
     @State private var name = ""
+    @State private var picked: Set<String> = []
+    @State private var find = ""
+    @State private var listed: [String] = []
+    @FocusState private var naming: Bool
     @Environment(\.dismiss) private var dismiss
     private var clean: String { name.trimmingCharacters(in: .whitespaces) }
     private var taken: Bool { store.board.categories.contains { $0.id != edit.id && $0.name.lowercased() == clean.lowercased() } }
     var body: some View {
-        SheetFrame(title: edit.id == nil ? "New Category" : "Rename \(edit.name)", symbol: "square.grid.2x2",
-                   subtitle: edit.id == nil ? "A heading on Projects to keep some of them together: a client, a team, things you are trying out." : nil) {
-            TextField("Name, such as Client work", text: $name).inputField()
+        let q = find.trimmingCharacters(in: .whitespaces).lowercased()
+        let shown = q.isEmpty ? listed : listed.filter { ($0 as NSString).abbreviatingWithTildeInPath.lowercased().contains(q) }
+        let all = !shown.isEmpty && shown.allSatisfy(picked.contains)
+        SheetFrame(title: edit.id == nil ? "New Category" : "Edit \(edit.name)", symbol: "square.grid.2x2",
+                   subtitle: "A heading on Projects to keep some of them together: a client, a team, things you are trying out.") {
+            TextField("Name, such as Client work", text: $name).inputField().focused($naming)
             if taken { Text("There is a category called \(clean) already.").font(.caption).foregroundStyle(Color(nsColor: Tone.critical.color)) }
+            HStack(spacing: 8) {
+                Text("Projects").fontWeight(.semibold)
+                Text("\(listed.filter(picked.contains).count) of \(listed.count)").foregroundStyle(.secondary).monospacedDigit()
+                Spacer(minLength: 8)
+                TextField("Find a project", text: $find).inputField().frame(width: 170)
+                Button(all ? "Untick All" : "Tick All") { if all { picked.subtract(shown) } else { picked.formUnion(shown) } }
+                    .secondaryAction().disabled(shown.isEmpty).help(q.isEmpty ? "Every project" : "The projects found")
+            }.controlSize(.small)
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    ForEach(shown, id: \.self) { r in row(r, last: r == shown.last) }
+                }
+            }
+            .frame(height: 340)
+            .overlay { if shown.isEmpty { Text(listed.isEmpty ? "No projects yet" : "No project matches \(find)").foregroundStyle(.secondary) } }
+            .contentPanel(cornerRadius: 10)
         } footer: {
             Button("Cancel") { dismiss() }.secondaryAction().keyboardShortcut(.cancelAction)
-            Button(edit.id == nil ? "Create" : "Rename") {
-                store.change { b in if let id = edit.id { b.rename(id, clean) } else { b.add(clean, with: edit.roots) } }
+            Button(edit.id == nil ? "Create" : "Save") {
+                // In the list's order; ones that aren't on the page just now (a folder that is away) stay as they were.
+                let roots = listed.filter(picked.contains) + picked.subtracting(listed).sorted()
+                store.change { b in
+                    if let id = edit.id { b.rename(id, clean); b.fill(id, with: roots) } else { b.add(clean, with: roots) }
+                }
                 dismiss()
             }.primaryAction().keyboardShortcut(.defaultAction).disabled(clean.isEmpty || taken)
         }
-        .frame(width: 420)
-        .onAppear { name = edit.name }
+        .frame(width: 520)
+        .onAppear {
+            name = edit.name
+            let b = store.board, mine = edit.id.flatMap { id in b.categories.first { $0.id == id }?.roots } ?? []
+            picked = Set(mine + edit.roots)
+            // This category's first, then the ones in none, then those in another.
+            let rank: (String) -> Int = { picked.contains($0) ? 0 : b.category(of: $0) == nil ? 1 : 2 }
+            listed = projects.sorted { (rank($0), ($0 as NSString).lastPathComponent.lowercased()) < (rank($1), ($1 as NSString).lastPathComponent.lowercased()) }
+            naming = edit.name.isEmpty
+        }
+    }
+    private func row(_ r: String, last: Bool) -> some View {
+        let on = picked.contains(r), flip = { if on { picked.remove(r) } else { picked.insert(r) } }
+        let other = store.board.category(of: r).flatMap { $0.id == edit.id ? nil : $0 }
+        return HoverRow(selected: on, last: last, action: { flip() }) {
+            Toggle((r as NSString).lastPathComponent, isOn: Binding(get: { on }, set: { _ in flip() })).toggleStyle(.checkbox).labelsHidden()
+            ProjectLogo(root: r, side: 22, stack: stacks.first { $0.root == r })
+            Text((r as NSString).lastPathComponent).lineLimit(1)
+            Text(((r as NSString).deletingLastPathComponent as NSString).abbreviatingWithTildeInPath).font(.caption).foregroundStyle(.tertiary).lineLimit(1).truncationMode(.middle)
+            Spacer(minLength: 8)
+            if let other { Text(on ? "moves from \(other.name)" : "in \(other.name)").font(.caption).foregroundStyle(on ? Color.accentColor : .secondary).lineLimit(1) }
+        }
     }
 }
 
@@ -78,12 +127,13 @@ struct ProjectShelf<Tile: View, Trailing: View>: View {
                 Text("\(shelf.roots.count)").foregroundStyle(.secondary).monospacedDigit()
                 Spacer(minLength: 8)
                 trailing
+                if let c { Button("Add Projects…") { edit(CategoryEdit(id: c.id, name: c.name)) }.secondaryAction().help("Tick the projects that belong in \(c.name)") }
                 if c != nil || store.board.isSorted(nil) { menu(c) }
             }
             .controlSize(.small)
             if !folded {
                 if shelf.roots.isEmpty {
-                    Text("Drag a project here, or choose Move to Category in its menu.").font(.callout).foregroundStyle(.secondary)
+                    Text("Drag projects here, or tick several with Add Projects…").font(.callout).foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity).padding(.vertical, 22)
                         .background(RoundedRectangle(cornerRadius: Metrics.radius, style: .continuous).strokeBorder(Color.secondary.opacity(0.35), style: StrokeStyle(lineWidth: 1, dash: [5, 4])))
                 } else {
@@ -116,7 +166,7 @@ struct ProjectShelf<Tile: View, Trailing: View>: View {
         MoreMenu(help: c.map { "More for \($0.name)" } ?? "Order") {
             if store.board.isSorted(c?.id) { Button("Sort Automatically") { store.change { $0.unsort(c?.id) } }.help("Pinned first, then running, then by name") }
             if let c {
-                Button("Rename…") { edit(CategoryEdit(id: c.id, name: c.name)) }
+                Button("Edit Category…") { edit(CategoryEdit(id: c.id, name: c.name)) }.help("Its name, and which projects are in it")
                 if store.board.categories.first?.id != c.id { Button("Move Up") { store.change { $0.shift(c.id, by: -1) } } }
                 if store.board.categories.last?.id != c.id { Button("Move Down") { store.change { $0.shift(c.id, by: 1) } } }
                 Divider()

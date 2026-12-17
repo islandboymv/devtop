@@ -27,6 +27,16 @@ final class ProjectBoardTests: XCTestCase {
         b.file("a", in: nil); XCTAssertNil(b.category(of: "a"))
         b.delete(work.id); XCTAssertEqual(Set(roots(b, all)), Set(all), "deleting a category loses no project")
     }
+    /// Ticking several at once: new ones come from wherever they were, the rest keep their place.
+    func testFillingACategory() {
+        var b = ProjectBoard(); let all = ["a", "b", "c", "d"]
+        let work = b.add("Work", with: ["c", "a"]), home = b.add("Home", with: ["d"])
+        b.drop("a", on: "c", in: work.id, shown: ["c", "a"])
+        b.fill(work.id, with: ["a", "b", "d"])
+        XCTAssertEqual(roots(b, all, "Work"), ["a", "b", "d"]); XCTAssertEqual(roots(b, all, "Home"), []); XCTAssertEqual(roots(b, all), ["c"])
+        b.fill("gone", with: ["a"]); XCTAssertEqual(roots(b, all, "Work"), ["a", "b", "d"])
+        b.fill(home.id, with: []); XCTAssertEqual(roots(b, all), ["c"])
+    }
     /// Sorting while a search hides some, or while one isn't running, keeps the hidden ones where they were.
     func testHiddenOnesKeepTheirPlace() {
         var b = ProjectBoard()

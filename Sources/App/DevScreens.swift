@@ -398,7 +398,8 @@ struct ProjectsScreen: View {
         .onReceive(model.$groupRequest) { g in if let g { groupEditing = g; model.groupRequest = nil } }
         .onReceive(model.$stackRequest) { s in if let s { editing = s; model.stackRequest = nil } }
         .onReceive(model.$categoryRequest) { c in if let c { naming = c; model.categoryRequest = nil } }
-        .sheet(item: $naming) { c in CategorySheet(edit: c, store: board) }
+        .sheet(item: $naming) { c in CategorySheet(edit: c, store: board, projects: Array(Set(store.running.map(\.root) + stacks.stacks.map(\.root))), stacks: stacks.stacks) }
+        .onAppear { if let n = UserDefaults.standard.string(forKey: "demoCategory") { naming = n == "new" ? CategoryEdit() : board.board.categories.first.map { CategoryEdit(id: $0.id, name: $0.name) } } }
         .sheet(item: $groupEditing) { g in GroupSheet(model: model, groups: model.groups, stacks: stacks, group: g) }
         .sheet(item: $editing) { s in StackEditor(stack: s, store: stacks, domains: model.localDomains, running: s.parts.contains { p in if case .stopped = stacks.state(p, s.root, procs: model.live.snapshot?.procs ?? []) { false } else { true } }) }
         .onReceive(NotificationCenter.default.publisher(for: Tour.open)) { n in if n.object as? String == "stack" { editing = stacks.stacks.first } else if n.object as? String == "close" { editing = nil } }
