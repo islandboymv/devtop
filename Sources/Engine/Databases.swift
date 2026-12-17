@@ -170,18 +170,20 @@ public struct ProjectDB: Sendable, Hashable {
     public static func read(_ root: String) -> [ProjectDB] {
         let name = (root as NSString).lastPathComponent
         var seen = Set<String>()
-        return EnvFolders.envFiles(root).flatMap { f in (try? String(contentsOfFile: f, encoding: .utf8)).map { parse($0, project: name) } ?? [] }
+        return EnvFolders.envFiles(root).flatMap { f in (try? String(contentsOfFile: f, encoding: .utf8)).map { parse($0, project: name, redisInCode: RedisInCode.found((f as NSString).deletingLastPathComponent)) } ?? [] }
             .filter { seen.insert("\($0.engine)|\($0.port.map(String.init) ?? "")|\($0.database ?? "")").inserted }
     }
 
-    public static func parse(_ text: String, project: String) -> [ProjectDB] {
-        var v: [String: String] = [:]
+    /// `redisInCode`: the app's own code talks to Redis, whatever its drivers say.
+    public static func parse(_ text: String, project: String, redisInCode: @autoclosure () -> Bool = false) -> [ProjectDB] {
+        var v: [String: String] = [:], all: [String: String] = [:]
         var urls: [String] = [] // DATABASE_URL first, then other URL keys and any postgres:// or mysql:// value, in file order
         for raw in text.split(whereSeparator: \.isNewline) {
             let l = raw.trimmingCharacters(in: .whitespaces)
             guard !l.hasPrefix("#"), let eq = l.firstIndex(of: "=") else { continue }
             let k = l[..<eq].trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "export ", with: "")
             let value = l[l.index(after: eq)...].trimmingCharacters(in: CharacterSet(charactersIn: " \"'"))
+            all[k] = value
             if k == "DATABASE_URL" { urls.insert(value, at: 0); continue }
             if isURLKey(k) || urlSchemes.contains(where: { value.lowercased().hasPrefix($0) }) {
                 if urlSchemes.contains(where: { value.lowercased().hasPrefix($0) }) { urls.append(value) }
@@ -206,8 +208,19 @@ public struct ProjectDB: Sendable, Hashable {
         } else if v["MYSQL_DATABASE"] != nil || v["MYSQL_PORT"] != nil {
             out.append(.init(project: project, engine: "mysql", port: v["MYSQL_PORT"].flatMap { UInt16($0) } ?? 3306, database: v["MYSQL_DATABASE"], host: v["MYSQL_HOST"]))
         }
-        if let r = v["REDIS_PORT"].flatMap({ UInt16($0) }) { out.append(.init(project: project, engine: "redis", port: r, database: nil, host: v["REDIS_HOST"])) }
+        if let r = v["REDIS_PORT"].flatMap({ UInt16($0) }), !redisIdle(all) || redisInCode() { out.append(.init(project: project, engine: "redis", port: r, database: nil, host: v["REDIS_HOST"])) }
         return out
+    }
+
+    /// Laravel's .env names a Redis server whether or not the app uses one. It does when one of its drivers is Redis.
+    static func redisIdle(_ v: [String: String]) -> Bool {
+        let drivers = ["CACHE_STORE", "CACHE_DRIVER", "QUEUE_CONNECTION", "SESSION_DRIVER"].compactMap { v[$0] }
+        guard !drivers.isEmpty else { return false }
+        if v["REVERB_SCALING_ENABLED"]?.lowercased() == "true" { return false }
+        return !v.contains { k, x in
+            k != "REDIS_CLIENT" && (x.lowercased() == "redis" || x.lowercased().hasPrefix("redis://"))
+                && (k.hasSuffix("_STORE") || k.hasSuffix("_DRIVER") || k.hasSuffix("_CONNECTION") || k.hasSuffix("_URL"))
+        }
     }
 
     /// Projects in a folder (one level down) and the databases their .env files use. Apps often keep theirs in a
@@ -216,6 +229,31 @@ public struct ProjectDB: Sendable, Hashable {
     public static func scan(_ dir: String) -> [ProjectDB] {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []
         return names.filter { !$0.hasPrefix(".") }.flatMap { read(dir + "/" + $0) }
+    }
+}
+
+/// Whether a Laravel app's own code uses Redis directly (the Redis facade, or the redis store or connection by name).
+/// Remembered for ten minutes: databases are read often, code changes rarely.
+enum RedisInCode {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var known: [String: (at: Date, yes: Bool)] = [:]
+    static func found(_ dir: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        if let k = known[dir], -k.at.timeIntervalSinceNow < 600 { return k.yes }
+        let yes = ["app", "routes"].contains { search(dir + "/" + $0) }
+        known[dir] = (Date(), yes)
+        return yes
+    }
+    private static func search(_ folder: String) -> Bool {
+        guard let e = FileManager.default.enumerator(atPath: folder) else { return false }
+        var seen = 0
+        while let f = e.nextObject() as? String, seen < 3000 {
+            guard f.hasSuffix(".php") else { continue }
+            seen += 1
+            guard let d = FileManager.default.contents(atPath: folder + "/" + f) else { continue }
+            if ["Redis::", "store('redis')", "connection('redis')", "onConnection('redis')"].contains(where: { d.range(of: Data($0.utf8)) != nil }) { return true }
+        }
+        return false
     }
 }
 

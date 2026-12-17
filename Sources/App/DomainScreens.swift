@@ -212,16 +212,16 @@ struct DomainSheet: View {
     @ViewBuilder private func row(_ d: LocalDomain) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                Button(d.url) { URL(string: d.url).map { _ = NSWorkspace.shared.open($0) } }.buttonStyle(.link).font(.body.monospaced())
+                Button(d.url) { URL(string: d.url).map { _ = NSWorkspace.shared.open($0) } }.linkAction().font(.body.monospaced())
                 Text(d.source + (d.port == nil ? "" : d.port == server.port ? "" : " · reaches :\(d.port!)")).font(.caption).foregroundStyle(.secondary)
                 if !d.resolves { Text("This Mac doesn't resolve this name yet.").font(.caption).foregroundStyle(Color(nsColor: Tone.warning.color)) }
             }
             Spacer()
             if !d.resolves && d.via != .devtop {
-                Button("Add to hosts") { run { await Self.fix(d, store) } }.secondaryAction().controlSize(.small).disabled(busy)
+                Button("Add to hosts") { run { await Self.fix(d, store) } }.secondaryAction().smallControls().disabled(busy)
             }
-            if d.ours && d.via != .devtop { Button("Remove") { run { await store.remove(d) } }.destructiveAction().controlSize(.small).disabled(busy) }
-            if d.via == .devtop { Button("Manage") { dismiss(); model.show(.domains) }.secondaryAction().controlSize(.small) }
+            if d.ours && d.via != .devtop { Button("Remove") { run { await store.remove(d) } }.destructiveAction().smallControls().disabled(busy) }
+            if d.via == .devtop { Button("Manage") { dismiss(); model.show(.domains) }.secondaryAction().smallControls() }
         }
     }
     private static func fix(_ d: LocalDomain, _ store: DomainStore) async -> String? {
@@ -248,8 +248,8 @@ struct DomainSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading).padding(10)
                 .well()
             HStack {
-                Button("Copy") { Format.copy(snippet) }.secondaryAction().controlSize(.small)
-                if let file { Button("Open compose file") { NSWorkspace.shared.open(URL(fileURLWithPath: file)) }.secondaryAction().controlSize(.small) }
+                Button("Copy") { Format.copy(snippet) }.secondaryAction().smallControls()
+                if let file { Button("Open compose file") { NSWorkspace.shared.open(URL(fileURLWithPath: file)) }.secondaryAction().smallControls() }
             }
         }
     }
@@ -278,7 +278,7 @@ struct DomainLine: View {
                 Image(systemName: "link").font(.callout).foregroundStyle(Color.accentColor)
                 ForEach(domains.prefix(2)) { d in
                     Button(d.name) { URL(string: d.url).map { _ = NSWorkspace.shared.open($0) } }
-                        .buttonStyle(.link).font(.callout).lineLimit(1).help("\(d.url) · \(d.source)")
+                        .linkAction().font(.callout).lineLimit(1).help("\(d.url) · \(d.source)")
                 }
                 if domains.count > 2 { Text(verbatim: "+\(domains.count - 2)").font(.callout).foregroundStyle(.secondary).help(domains.dropFirst(2).map(\.name).joined(separator: ", ")) }
                 if !first.resolves { Image(systemName: "exclamationmark.triangle").font(.caption).foregroundStyle(Color(nsColor: Tone.warning.color)).help("This Mac doesn't resolve \(first.name) yet") }

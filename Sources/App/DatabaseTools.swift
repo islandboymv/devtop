@@ -173,15 +173,15 @@ struct ProjectDatabases: View {
                 if usage.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("This project's .env doesn't name a database.").font(.callout).foregroundStyle(.secondary)
-                        ActionButton("Set Up a Database…", symbol: "plus") { model.dbSetup = DBSetupRequest(root: root) }.controlSize(.small)
-                    }.padding(12)
+                        ActionButton("Set Up a Database…", symbol: "plus") { model.dbSetup = DBSetupRequest(root: root) }.smallControls()
+                    }.padding(.horizontal, Metrics.cardPadding).padding(.vertical, 12)
                 }
                 ForEach(Array(usage.enumerated()), id: \.offset) { i, u in
                     if i > 0 { RowDivider() }
-                    row(u).padding(12)
+                    row(u).padding(.horizontal, Metrics.cardPadding).padding(.vertical, 12)
                 }
-                if let note { Label(note, systemImage: "checkmark.circle").font(.caption).foregroundStyle(Color(nsColor: Tone.good.color)).padding([.horizontal, .bottom], 12) }
-                if let problem { Label(problem, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(Color(nsColor: Tone.critical.color)).textSelection(.enabled).padding([.horizontal, .bottom], 12) }
+                if let note { Label(note, systemImage: "checkmark.circle").font(.caption).foregroundStyle(Color(nsColor: Tone.good.color)).padding(.horizontal, Metrics.cardPadding).padding(.bottom, 12) }
+                if let problem { Label(problem, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(Color(nsColor: Tone.critical.color)).textSelection(.enabled).padding(.horizontal, Metrics.cardPadding).padding(.bottom, 12) }
             }
         }
         .task(id: usage.map(\.engine).joined() + root) { await reload() }
@@ -221,16 +221,16 @@ struct ProjectDatabases: View {
                 Text("\(s.type) on :\(String(s.port)) is running, but has no database called \(u.database ?? ""). The app will fail to connect until it exists.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 ActionButton(working == key(u) ? "Creating…" : "Create \(u.database ?? "")", symbol: "plus", role: .primary) { create(u, s) }
-                    .controlSize(.small).disabled(working != nil)
+                    .smallControls().disabled(working != nil)
             case .stopped(let s)?:
                 Text("\(s.type) on :\(String(s.port)) is stopped, so the app can't connect.").font(.caption).foregroundStyle(.secondary)
                 if s.managed {
-                    ActionButton(working == key(u) ? "Starting…" : "Start \(s.type)", symbol: "play.fill", role: .start) { start(u, s) }.controlSize(.small).disabled(working != nil)
+                    ActionButton(working == key(u) ? "Starting…" : "Start \(s.type)", symbol: "play.fill", role: .start) { start(u, s) }.smallControls().disabled(working != nil)
                 }
             case .noServer?:
                 Text("Nothing on this Mac serves \(DatabaseAnalysis.engineName(u.engine)) on :\(u.port.map { String($0) } ?? "?"). Set one up, or point .env at a server you have.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                if u.engine != "redis" { ActionButton("Set Up a Database…", symbol: "wrench.and.screwdriver") { model.dbSetup = DBSetupRequest(root: root, name: u.database) }.controlSize(.small) }
+                if u.engine != "redis" { ActionButton("Set Up a Database…", symbol: "wrench.and.screwdriver") { model.dbSetup = DBSetupRequest(root: root, name: u.database) }.smallControls() }
             case .ready(let s)? where u.engine != "redis" && u.database != nil:
                 let db = u.database ?? "", list = backups[key(u)] ?? []
                 HStack(spacing: 6) {
@@ -250,7 +250,7 @@ struct ProjectDatabases: View {
                         Button("Copy .env Lines") { Format.copy(DBTools.envLines(s, database: db, style: DBTools.style(root: root)).joined(separator: "\n")) }
                         Button("Show on Services") { model.show(.databases, query: db) }
                     }
-                }.controlSize(.small)
+                }.smallControls()
                 if let last = list.first { Text("Last backup \(last.date.formatted(.relative(presentation: .named)))").font(.caption).foregroundStyle(.secondary) }
             default: EmptyView()
             }

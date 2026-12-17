@@ -63,7 +63,7 @@ struct RequestComposer: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                TextField("Name", text: $request.name).textFieldStyle(.plain).font(.title3.weight(.semibold))
+                TextField("Name", text: $request.name).plainField().font(.title3.weight(.semibold))
                 Spacer()
                 if let note { Text(note).font(.caption).foregroundStyle(.secondary) }
             }
@@ -97,7 +97,7 @@ struct RequestComposer: View {
                 Spacer()
                 Button("Save") { saved.save(request); note = "Saved in Domains › Activity" }.secondaryAction()
                 Button("Done") { dismiss() }.keyboardShortcut(.cancelAction).secondaryAction()
-            }.controlSize(.small)
+            }.smallControls()
         }
         .padding(20).frame(minWidth: 820, minHeight: 560)
     }
@@ -142,12 +142,13 @@ struct SavedRequestsList: View {
                             }
                             Spacer()
                             if let res = results[r.id] { Text(res).font(.caption).foregroundStyle(.secondary).monospacedDigit() }
-                            Button("Send") { Task { await send(r) } }.controlSize(.small).secondaryAction().disabled(Demo.on)
+                            Button("Send") { Task { await send(r) } }.secondaryAction().disabled(Demo.on)
                             MoreMenu {
                                 Button("Edit…") { editing = r }
                                 Button("Delete") { saved.delete(r) }
                             }
                         }
+                        .smallControls()
                         .padding(.horizontal, Metrics.cardPadding).padding(.vertical, 8) // inside the card's edges, like every table row
                         if r.id != saved.list.last?.id { RowDivider() }
                     }

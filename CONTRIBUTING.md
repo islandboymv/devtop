@@ -38,7 +38,7 @@ You can also open `Package.swift` in Xcode. The `DevtopApp` scheme runs the app;
 
 1. `swift test` passes.
 2. For UI changes, run the end-to-end suite: `scripts/e2e.sh`. It drives the real window for about 10 minutes. It only starts and stops processes it creates itself, on ports 8192–8199, and uses a stand-in Docker engine.
-3. Use the shared components in `Sources/App/DesignSystem.swift` (cards, headers, pills, icon buttons, notices) rather than styling views by hand. See [docs/architecture.md](docs/architecture.md#design-system).
+3. Use the shared components in `Sources/App/DesignSystem.swift` (cards, headers, tags, icon buttons, notices) rather than styling views by hand; `DesignRulesTests` fails otherwise. If a part is missing, add it there. See [docs/architecture.md](docs/architecture.md#design-system).
 4. Keep CPU low. Anything that runs every refresh must be cheap; heavier work belongs in a module, off the main thread, and only while its screen is visible. Say in the pull request if you measured it.
 5. Respect privacy: never read environment variables or send data off the Mac. See [docs/privacy.md](docs/privacy.md).
 6. Keep pull requests focused, one change each, and describe what you tested.

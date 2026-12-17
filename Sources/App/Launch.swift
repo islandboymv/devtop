@@ -138,7 +138,7 @@ struct LaunchCards: View {
                 case .failed: Button("Show Why") { model.openProject(l.root, tab: .overview); store.dismiss(l) }.secondaryAction()
                 }
                 SquareIconButton("xmark", "Close") { store.dismiss(l) }
-            }.controlSize(.small)
+            }.smallControls()
             if l.stage == .starting {
                 TimelineView(.animation(minimumInterval: 1 / 20, paused: Motion.reduced)) { t in
                     // Slows as it nears the end, so it never claims to be done before it is.
@@ -148,7 +148,7 @@ struct LaunchCards: View {
             }
         }
         .padding(12).frame(width: 340).floatingSurface(cornerRadius: 12)
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color(nsColor: tone(l.stage).color).opacity(0.6)))
+        .tonedEdge(tone(l.stage).color, radius: 12)
         .transition(.move(edge: .bottom).combined(with: .opacity))
         .accessibilityElement(children: .contain)
     }
@@ -200,10 +200,10 @@ struct LaunchStrip: View {
         }.filter { $0.up > 0 || !$0.crashed.isEmpty || !model.board.board.isHidden($0.stack.root) }
         if !list.isEmpty {
             let running = list.filter { $0.up > 0 }.count
-            SectionCard(title: "Your projects", detail: running > 0 ? "\(running) of \(list.count) running" : "\(list.count)") {
+            SectionCard(title: "Your projects", detail: running > 0 ? "\(running) of \(list.count) running" : "\(list.count)",
+                        link: list.count > 8 ? "All projects" : nil, go: { model.show(.projects) }) {
                 Button { model.palette = true } label: { HStack(spacing: 6) { Text("Start anything"); KeyCap("⌘K") } }.buttonStyle(.plain).foregroundStyle(.secondary).font(.callout)
-                Button("New Project…") { model.newProject() }.secondaryAction().controlSize(.small)
-                if list.count > 8 { Button("All projects") { model.show(.projects) }.buttonStyle(.link) }
+                Button("New Project…") { model.newProject() }.secondaryAction()
             } content: {
                 FillGrid(count: min(8, list.count), minimum: 250) { ForEach(list.prefix(8), id: \.stack.root) { tile($0) } }.padding(Metrics.cardPadding)
             }
@@ -223,7 +223,7 @@ struct LaunchStrip: View {
                 }
             }.frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 6) {
-                if starting { ProgressView().controlSize(.small) }
+                if starting { Spinner() }
                 else if !i.crashed.isEmpty {
                     SquareIconButton("arrow.clockwise", "Restart \(i.crashed.map(\.name).joined(separator: ", "))", tone: .good) { stacks.start(s, parts: i.crashed, procs: live.snapshot?.procs ?? []) }
                 }
@@ -233,7 +233,7 @@ struct LaunchStrip: View {
                 } else if !starting, i.crashed.isEmpty {
                     SquareIconButton("play.fill", "Start \(s.name) and open it when it's ready", tone: .good) { LaunchStore.shared.start(s, model: model, open: true) }
                 }
-            }.controlSize(.small)
+            }.smallControls()
         }.help("Open \(s.name)'s page")
     }
 }
@@ -244,20 +244,9 @@ private struct LaunchTile<C: View>: View {
     var body: some View {
         HStack(spacing: 10) { content }
             .padding(.horizontal, 12).padding(.vertical, 10).frame(maxWidth: .infinity)
-            .background(Color.primary.opacity(hovering ? 0.05 : 0), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(tone == .neutral || tone == .good ? Color(nsColor: Theme.controlBorder) : Color(nsColor: tone.color).opacity(0.6)))
+            .outlinedBox(fill: Color.primary.opacity(hovering ? 0.05 : 0))
+            .tonedEdge(tone == .neutral || tone == .good ? .clear : tone.color, radius: Metrics.box)
             .contentShape(Rectangle()).onTapGesture(perform: action).onHover { hovering = $0 }
             .accessibilityElement(children: .contain)
-    }
-}
-
-/// A key on the keyboard, beside what it does.
-struct KeyCap: View {
-    let key: String
-    init(_ key: String) { self.key = key }
-    var body: some View {
-        Text(key).font(.caption.weight(.medium)).foregroundStyle(.secondary).padding(.horizontal, 5).padding(.vertical, 1.5)
-            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(Color(nsColor: Theme.controlBorder)))
     }
 }

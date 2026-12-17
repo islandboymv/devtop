@@ -30,16 +30,16 @@ struct JobsCard: View {
                         } else { runner("Queue worker", words: LaravelJobs.workerWords, name: "queue", command: "php artisan queue:work --tries=3") }
                         runner("Scheduler", words: LaravelJobs.schedulerWords, name: "scheduler", command: "php artisan schedule:work")
                         Spacer()
-                        if working { ProgressView().controlSize(.small) }
-                        IconButton("arrow.clockwise", "Read the jobs again") { Task { await load() } }.controlSize(.small)
+                        if working { Spinner() }
+                        IconButton("arrow.clockwise", "Read the jobs again") { Task { await load() } }.smallControls()
                     }
                     Divider()
                     HStack(alignment: .firstTextBaseline) {
                         Text(failed.isEmpty ? (loaded ? "No failed jobs" : "Looking for failed jobs…") : "\(failed.count) failed \(failed.count == 1 ? "job" : "jobs")").font(.callout.weight(.semibold))
                         Spacer()
                         if !failed.isEmpty {
-                            Button("Retry All") { act { LaravelJobs.retryAll(dir) } done: { "Sent \(failed.count) jobs back to the queue." } }.controlSize(.small).secondaryAction()
-                            Button("Clear…") { clear() }.controlSize(.small).destructiveAction()
+                            Button("Retry All") { act { LaravelJobs.retryAll(dir) } done: { "Sent \(failed.count) jobs back to the queue." } }.smallControls().secondaryAction()
+                            Button("Clear…") { clear() }.smallControls().destructiveAction()
                         }
                     }
                     ForEach(failed.prefix(6)) { f in
@@ -48,7 +48,7 @@ struct JobsCard: View {
                             Text(f.queue).font(.caption).foregroundStyle(.secondary)
                             Spacer()
                             Text(f.at).font(.caption).monospacedDigit().foregroundStyle(.secondary)
-                            Button("Retry") { act { LaravelJobs.retry(dir, f.id) } done: { "Retried \(f.job.components(separatedBy: "\\").last ?? f.job)." } }.controlSize(.small).secondaryAction()
+                            Button("Retry") { act { LaravelJobs.retry(dir, f.id) } done: { "Retried \(f.job.components(separatedBy: "\\").last ?? f.job)." } }.smallControls().secondaryAction()
                         }
                     }
                     if failed.count > 6 { Text("and \(failed.count - 6) more").font(.caption).foregroundStyle(.secondary) }
@@ -79,7 +79,7 @@ struct JobsCard: View {
             HStack(spacing: 6) {
                 Dot(tone: up ? .good : .neutral)
                 Text(title).font(.callout)
-                if !up { Button("Start") { stacks.start(st, parts: [p], procs: procs) }.controlSize(.small).startAction() }
+                if !up { Button("Start") { stacks.start(st, parts: [p], procs: procs) }.smallControls().startAction() }
             }
         } else {
             HStack(spacing: 6) {
@@ -92,7 +92,7 @@ struct JobsCard: View {
                     let new = StackPart(name: st.parts.contains { $0.name == name } ? name + "-2" : name, folder: folder, command: command)
                     st.parts.append(new); stacks.save(st)
                     stacks.start(st, parts: [new], procs: procs)
-                }.controlSize(.small).secondaryAction().help("Adds “\(command)” to the project's stack, so it starts with the rest")
+                }.smallControls().secondaryAction().help("Adds “\(command)” to the project's stack, so it starts with the rest")
             }
         }
     }

@@ -32,7 +32,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - **New Project goes step by step and makes whole projects.** Say what you're making (one app, a website with its API, an admin beside them, a phone app), see it as a picture, pick each app's starter and name it; the rest is filled in, and its folder and addresses follow the name as you type. A database can be made on a server that is stopped: Devtop starts it first. Several apps share one folder and one git repository, each with its own port and https address, start in the right order, and know where the API is. Expo joins the starters, and Express and FastAPI ones let the project's own website call them.
 - **⌘K does the likely thing.** Type a few letters of a project (or its initials) and press Return: a stopped one starts and opens in the browser when it answers, a running one opens. ⌘Return is its page, ⌘E your editor, ⌘L its logs, and Tab lists everything else: restart, stop, tests, git, health. With nothing typed it starts with what needs you, such as a crashed part or new errors. What you choose often comes first. ⌃⌥Space does the same from any app.
 - **You see a project start.** A card in the corner fills at the pace the project usually takes, says when its page really answers, with Open, or says why it didn't start.
-- **Your projects lead Overview**, each one click from started, opened, stopped, or restarted after a crash. Cards on Projects have the restart button too.
+- **Your projects on Overview**, right under the Mac's own figures, each one click from started, opened, stopped, or restarted after a crash. Cards on Projects have the restart button too.
 - **Commit, pull and push from the Git screen.** Each repository has its next step on its row: Commit… opens a small box with the files and a message, Pull and Push do it at once. Push at the top does every repository that only has commits to add.
 - **New Project installs what is missing.** When Rails, PHP, Node.js, Python or Go isn't on your Mac, the button says Install Rails and Create, and Devtop does both. If a step fails, Try Again goes on from there.
 - **SSH shows how your servers are doing.** Open one for its memory, disks, load, updates, certificates, failed services and containers with their logs, what needs attention first. It only reads, and only when you open a server or press Check All.
@@ -42,6 +42,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - **A project's server on its Overview.** Link the server it is deployed to, offered when a workflow deploys over SSH, and connect in its folder, read its logs or reach its database from there.
 
 ### Fixed
+- **Projects say what they're really built with.** A Svelte, Vue or React site is named as that instead of Vite, Cloudflare Workers and WordPress plugins are recognised, and Payload, Filament and the library in front of an API are shown beside the main framework. The part you open comes first.
+- **The things to set up are the real ones.** A card's count now covers every app in the project, the same as its Health page. No more warnings about packages when there are none to install, about each package of a workspace, about Node or Go versions that are fine, or about Redis when a Laravel app doesn't use it.
 - The Agents page was empty for an agent whose command-line program comes inside an app bundle in a hidden folder.
 - A project with only a terminal or a coding agent open in it no longer counts as running, and an open terminal no longer adds hours to it in Time per project.
 - A project Devtop itself started is no longer reported as having "no terminal" after Devtop restarts.
@@ -80,6 +82,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Health checks asked every running part for "/" every 15 seconds. Next.js in development keeps about a megabyte for each page it renders, so a dev server left on for a day could reach 12 GB. Devtop now only connects to the port every 15 seconds, and asks for a page when the part starts, when you open its project and every 10 minutes (once a minute for a health path you set), with a few quick repeats to confirm a problem.
 
 ### Changed
+- **Evener everywhere.** Buttons, fields, dropdowns and tags side by side are the same height and level on every screen, dropdown text matches button text, cards side by side have headers of one height, and links are one blue. Sizes are now decided in one place, and tests fail when a screen goes its own way.
+- **The Mac's figures open Overview**, above your projects.
 - **Faster and lighter.** A screen left open uses a small part of what it did (Overview, Processes and Network about a fifth to a tenth of the processor time), and Devtop with its window hidden next to none. Pages show their top at once and fill in below. Figures change without rolling digits.
 - Jobs tells Laravel's own schedule apart from the tasks Devtop runs.
 - On Servers and History the figures come first, then the controls (List and Map; project, range and Export), as on Domains.

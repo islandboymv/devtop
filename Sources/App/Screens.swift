@@ -81,7 +81,7 @@ struct LeftoversView: View {
         SectionCard("Left running", detail: "\(leftovers.count)") {
             VStack(spacing: 0) {
                 ForEach(leftovers) { l in
-                    HStack(alignment: .top, spacing: 10) {
+                    HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 3) {
                             ProcessLine(proc: l.proc, detail: l.proc.listeners.isEmpty ? nil : Set(l.proc.listeners.map(\.port)).sorted().map { ":\($0)" }.joined(separator: " "),
                                         value: "PID \(String(l.proc.pid)) · up \(Format.uptime(l.proc.key)) · \(Format.memory(l.proc.memory))")
@@ -89,10 +89,10 @@ struct LeftoversView: View {
                                 .font(.caption).foregroundStyle(.secondary).lineLimit(1).padding(.leading, Metrics.icon + 8)
                                 .help("\(l.proc.cwd)" + (l.idleFor() != nil ? "\nNo CPU or disk work lately: probably safe to stop if you don't need it." : ""))
                         }
-                        HStack {
+                        HStack(spacing: 6) {
                             SquareIconButton("stop.fill", "Stop it and its children…", tone: .critical) { model.stopTree(l.proc) }
                             SquareIconButton("info.circle", "Show details") { model.inspect(l.proc.key) }
-                        }.controlSize(.small)
+                        }.smallControls()
                     }
                     .padding(.horizontal, Metrics.cardPadding).padding(.vertical, Metrics.rowPadding)
                     if l.id != leftovers.last?.id { RowDivider() }
@@ -356,7 +356,7 @@ struct AgentCard: View {
                     Button("Copy PID") { Format.copy(String(session.proc.pid)) }
                     Button("Copy Folder Path") { Format.copy(folder) }
                 }
-            }.controlSize(.small)
+            }.smallControls()
         }
         .padding(Metrics.cardPadding)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -466,7 +466,7 @@ struct HistoryScreen: View {
                     }.frame(maxWidth: 300, alignment: .leading)
                 } trailing: {
                     Segments(Range.allCases, selection: $range, width: 52) { $0.rawValue }
-                    Button { export() } label: { Label("Export CSV", systemImage: "square.and.arrow.up") }.secondaryAction().controlSize(.large).disabled(points.isEmpty) // as tall as the range control beside it
+                    Button { export() } label: { Label("Export CSV", systemImage: "square.and.arrow.up") }.secondaryAction().disabled(points.isEmpty)
                 }
                 if model.history == nil { Empty(title: "History is unavailable", icon: "chart.xyaxis.line", text: "The history file could not be opened.") }
                 else if points.count < 2 { Empty(title: "Collecting history", icon: "chart.xyaxis.line", text: "One point is saved each minute while the app runs. Come back in a few minutes.").frame(height: 220) }
@@ -529,7 +529,7 @@ struct HistoryScreen: View {
         SectionCard("Response time", detail: ms.isEmpty ? nil : "median \(Int(ms[ms.count / 2])) ms · slowest \(Int(ms.last!)) ms") {
             HStack(spacing: 8) {
                 if failed > 0 { StatusTag("\(failed) failed", .critical) }
-                MenuPicker(options: model.checks.watched, selection: $target) { ":" + $0.dropFirst(5) }.controlSize(.small)
+                MenuPicker(options: model.checks.watched, selection: $target) { ":" + $0.dropFirst(5) }
             }
         } content: {
           VStack(alignment: .leading, spacing: Metrics.inner) {
@@ -693,7 +693,7 @@ struct StorageScreen: View {
                     .help("Dependency and build folders in projects untouched this long, plus old device files, simulators and Docker leftovers. Nothing goes without asking; folders go to the Bin.")
                     if folders.count > 1 {
                         Button("Move All to Bin") { store.trashAllFolders(ask: model.ask) }
-                            .destructiveAction().controlSize(.small).disabled(!store.removing.isEmpty)
+                            .destructiveAction().disabled(!store.removing.isEmpty)
                             .help("Moves all \(folders.count) folders (\(Format.bytes(folders.compactMap(\.bytes).reduce(0, +)))) to the Bin")
                     }
                 }
@@ -712,8 +712,8 @@ struct StorageScreen: View {
                             Text(i.bytes.map { Format.bytes($0) } ?? "–").monospacedDigit().foregroundStyle(.secondary).frame(width: 80, alignment: .trailing)
                                 .help(i.bytes == nil ? "Docker doesn't report this container's size." : "")
                             Group {
-                                if store.removing.contains(i.id) { ProgressView().controlSize(.small) }
-                                else { Button("Remove…") { store.remove(i, docker: model.docker.client, ask: model.ask) }.controlSize(.small).destructiveAction().fixedSize() }
+                                if store.removing.contains(i.id) { Spinner() }
+                                else { Button("Remove…") { store.remove(i, docker: model.docker.client, ask: model.ask) }.destructiveAction().fixedSize() }
                             }.frame(minWidth: Metrics.rowActions, alignment: .trailing)
                         }
                     }
@@ -734,8 +734,8 @@ struct StorageScreen: View {
         let top = Double(max(1, items.first?.bytes ?? 1))
         return SectionCard(title: t, detail: "\(items.count) · \(Format.bytes(items.reduce(0) { $0 + $1.bytes }))") {
             if t == "Caches" {
-                if store.scanning || store.finding { ProgressView().controlSize(.small) }
-                else { SquareIconButton("arrow.clockwise", "Scan again") { scan() }.controlSize(.small) }
+                if store.scanning || store.finding { Spinner() }
+                else { SquareIconButton("arrow.clockwise", "Scan again") { scan() } }
             }
         } content: {
             VStack(spacing: 0) {

@@ -93,9 +93,9 @@ struct NewProjectSheet: View {
             default: progress
             }
         } leading: {
-            if page == 0 { Button("Add Existing Folder…") { dismiss(); DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { existing() } }.buttonStyle(.link) }
+            if page == 0 { Button("Add Existing Folder…") { dismiss(); DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { existing() } }.linkAction() }
             if page == 1 {
-                Button("Choose Your Starters…") { choosing = true }.buttonStyle(.link).help("Pick which starters come first")
+                Button("Choose Your Starters…") { choosing = true }.linkAction().help("Pick which starters come first")
             }
         } trailing: {
             if let done {
@@ -254,7 +254,7 @@ struct NewProjectSheet: View {
                         let rest = ProjectTemplate.all.filter { !top.contains($0) }
                         grid(several ? top : top + [.custom(create: "", run: "")], i)
                         if !several, custom { own }
-                        Button(allStarters ? "Fewer Starters" : "All Starters (\(rest.count) more)") { withAnimation(Motion.content) { allStarters.toggle() } }.buttonStyle(.link).font(.callout)
+                        Button(allStarters ? "Fewer Starters" : "All Starters (\(rest.count) more)") { withAnimation(Motion.content) { allStarters.toggle() } }.linkAction().font(.callout)
                         if allStarters || (!several && !custom && !top.contains(apps[i].template)) { grid(rest, i) }
                     }
                 }.padding(2)
@@ -294,14 +294,13 @@ struct NewProjectSheet: View {
     private var details: some View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 6) {
-                TextField("Project name", text: $name).textFieldStyle(.plain).font(.title3.weight(.semibold)).focused($naming)
-                    .padding(.horizontal, 12).frame(height: 42).modifier(ControlBox())
+                TextField("Project name", text: $name).titleField().focused($naming)
                 HStack(spacing: 6) {
                     if let nameProblem { note(nameProblem) } else {
                         Image(systemName: "folder").foregroundStyle(.secondary)
                         Text((preview.root as NSString).abbreviatingWithTildeInPath).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                     }
-                    Button("Change Folder…") { choose() }.buttonStyle(.link)
+                    Button("Change Folder…") { choose() }.linkAction()
                 }.font(.callout)
             }
             ScrollView {
@@ -313,7 +312,7 @@ struct NewProjectSheet: View {
                             row($a)
                             if a.id != apps.last?.id { RowDivider() }
                         }
-                    }.modifier(ControlBox())
+                    }.outlinedBox()
                     HStack(alignment: .top, spacing: 12) {
                         if domains { option("lock", "HTTPS address", several ? "A .test address for each, on this Mac" : "A .test address, on this Mac", $domain) }
                         option("play", "Start when ready", several ? "Run them as soon as they're made" : "Run it as soon as it's made", $start)
@@ -356,10 +355,9 @@ struct NewProjectSheet: View {
         return optionText("cylinder.split.1x2", "Database", text ?? "Creates one and connects \(several ? holder.name : "your app") to it") {
             MenuPicker(options: [""] + servers.map(\.id), selection: $database) { id in
                 servers.first { $0.id == id }.map { "\($0.type) :\(String($0.port))" } ?? "None"
-            }.controlSize(.small)
+            }.smallControls()
         }
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(s != nil ? Color.accentColor : Color(nsColor: Theme.controlBorder), lineWidth: s != nil ? 2 : 1).allowsHitTesting(false))
-        .background(s != nil ? Color.accentColor.opacity(0.10) : .clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .choiceBox(s != nil)
     }
     /// The app a database is for: the API, else the one there is.
     private var holder: ProjectPlan.App { plan.api ?? plan.front ?? apps[0] }
@@ -396,7 +394,7 @@ struct NewProjectSheet: View {
                     HStack(spacing: 10) {
                         Group {
                             switch s.state {
-                            case .working: ProgressView().controlSize(.small)
+                            case .working: Spinner()
                             case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(Color(nsColor: Tone.good.color))
                             case .failed: Image(systemName: "xmark.octagon.fill").foregroundStyle(Color(nsColor: Tone.critical.color))
                             case .skipped: Image(systemName: "minus.circle").foregroundStyle(.tertiary)
@@ -409,7 +407,7 @@ struct NewProjectSheet: View {
             }
             if let problem { Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(Color(nsColor: Tone.critical.color)).fixedSize(horizontal: false, vertical: true) }
             if done != nil {
-                ProjectMap(apps: apps, addresses: plan).frame(maxWidth: .infinity, minHeight: 150).padding(14).modifier(ControlBox())
+                ProjectMap(apps: apps, addresses: plan).frame(maxWidth: .infinity, minHeight: 150).padding(14).outlinedBox()
             } else if !output.isEmpty {
                 ScrollView {
                     Text(output.suffix(60).joined(separator: "\n")).font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary)
@@ -546,9 +544,7 @@ struct ChoiceTile<Content: View>: View {
     let action: () -> Void
     @ViewBuilder var content: Content
     var body: some View {
-        content.contentShape(Rectangle())
-            .background(on ? Color.accentColor.opacity(0.10) : .clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(on ? Color.accentColor : Color(nsColor: Theme.controlBorder), lineWidth: on ? 2 : 1))
+        content.choiceBox(on)
             .onTapGesture(perform: action).help(help)
             .accessibilityElement(children: .contain).accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton).accessibilityAction(.default, action)
     }
@@ -591,8 +587,7 @@ struct ProjectMap: View {
             }
         }
         .padding(.horizontal, 10).frame(minWidth: 96, maxWidth: .infinity, minHeight: addresses == nil ? 40 : 46, maxHeight: addresses == nil ? 40 : 46, alignment: .leading)
-        .background(Color(nsColor: Theme.card), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color(nsColor: Theme.controlBorder), lineWidth: 1))
+        .outlinedBox(fill: Color(nsColor: Theme.card))
     }
     private func role(_ a: ProjectPlan.App) -> (title: String, symbol: String) {
         if apps.count == 1 { return ("Your app", "macwindow") }

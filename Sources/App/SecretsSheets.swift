@@ -26,7 +26,7 @@ struct ShareSecretsSheet: View {
         SheetFrame(title: "Share Secrets", symbol: "lock.doc",
                    subtitle: "Encrypts the settings you tick into \(EnvSecrets.teamFile). Send the passphrase separately.") {
             VStack(alignment: .leading, spacing: 14) {
-                if !loaded { ProgressView().controlSize(.small) }
+                if !loaded { Spinner() }
                 else if entries.isEmpty {
                     Empty(title: "No .env yet", icon: "doc.badge.ellipsis", text: "There are no settings in this project's .env files to share.").frame(height: 160)
                 } else {
@@ -36,7 +36,7 @@ struct ShareSecretsSheet: View {
                             Spacer()
                             Button(chosen.count == entries.count ? "Untick All" : "Tick All") {
                                 chosen = chosen.count == entries.count ? [] : Set(entries.map(\.id))
-                            }.buttonStyle(.link).font(.caption)
+                            }.linkAction().font(.caption)
                         }
                         .padding(.horizontal, Metrics.cardPadding).padding(.vertical, 8)
                         RowDivider()
@@ -62,7 +62,7 @@ struct ShareSecretsSheet: View {
                             HStack(spacing: 8) {
                                 SecureInput("\(EnvSecrets.minimumPassphrase) characters or more", text: $passphrase).frame(width: 300)
                                     .help("Anyone with the file and this passphrase can read the values. Share it another way than the file, such as in person or a password manager.")
-                                Button("Suggest") { suggest() }.secondaryAction().controlSize(.small).fixedSize()
+                                Button("Suggest") { suggest() }.secondaryAction().fixedSize()
                                     .help("Make up a strong random passphrase and fill it in")
                             }
                         }
@@ -73,7 +73,7 @@ struct ShareSecretsSheet: View {
                                     Text(suggestion).font(.callout.monospaced()).textSelection(.enabled)
                                     Button("Copy") {
                                         NSPasteboard.general.clearContents(); NSPasteboard.general.setString(suggestion, forType: .string)
-                                    }.secondaryAction().controlSize(.small).fixedSize().help("Copy it, to keep in your password manager and send to your teammate another way than the file")
+                                    }.secondaryAction().smallControls().fixedSize().help("Copy it, to keep in your password manager and send to your teammate another way than the file")
                                 }
                             }
                         }
@@ -193,7 +193,7 @@ struct ImportSecretsSheet: View {
                             HStack(spacing: 8) {
                                 Text(file.map { ($0 as NSString).lastPathComponent } ?? "None chosen").font(.callout.monospaced())
                                     .foregroundStyle(file == nil ? .secondary : .primary).lineLimit(1).truncationMode(.middle).help(file ?? "")
-                                Button("Choose…") { choose() }.secondaryAction().controlSize(.small)
+                                Button("Choose…") { choose() }.secondaryAction().smallControls()
                             }
                         }
                         GridRow {

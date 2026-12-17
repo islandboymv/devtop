@@ -22,8 +22,8 @@ struct SnapshotTimeline: View {
                         HStack {
                             Text("Saved before migrations, when you switch branches, and whenever you take one.").font(.caption).foregroundStyle(.secondary)
                             Spacer()
-                            if working { ProgressView().controlSize(.small) }
-                            Button("Take Snapshot") { Task { await take() } }.controlSize(.small).secondaryAction().disabled(working)
+                            if working { Spinner() }
+                            Button("Take Snapshot") { Task { await take() } }.smallControls().secondaryAction().disabled(working)
                         }
                         .padding(.bottom, 8)
                         ForEach(Array(items.prefix(all ? 50 : 6).enumerated()), id: \.element.1.path) { i, item in
@@ -35,16 +35,16 @@ struct SnapshotTimeline: View {
                                     Text("\(b.database) · \(b.date.formatted(date: .abbreviated, time: .shortened)) · \(Format.memory(b.bytes))").font(.caption).foregroundStyle(.secondary)
                                 }
                                 Spacer()
-                                Button("Restore…") { restoring = (s, b) }.controlSize(.small).secondaryAction().disabled(working)
+                                Button("Restore…") { restoring = (s, b) }.secondaryAction().disabled(working)
                                 MoreMenu {
                                     Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: b.path)]) }
                                     Button("Move to Bin") { trash(b) }
                                 }
                             }
-                            .padding(.vertical, 6)
+                            .smallControls().padding(.vertical, 6)
                             if i < min(items.count, all ? 50 : 6) - 1 { Divider() }
                         }
-                        if items.count > 6 { Button(all ? "Show Fewer" : "Show All \(items.count)") { withAnimation(Motion.content) { all.toggle() } }.buttonStyle(.link).padding(.top, 10).frame(maxWidth: .infinity) }
+                        if items.count > 6 { Button(all ? "Show Fewer" : "Show All \(items.count)") { withAnimation(Motion.content) { all.toggle() } }.linkAction().padding(.top, 10).frame(maxWidth: .infinity) }
                     }
                     .padding(.horizontal, Metrics.cardPadding).padding(.vertical, 12)
                 }

@@ -187,7 +187,7 @@ struct FixSheet: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(c.part == nil ? "What's wrong?" : "Anything to add? (optional)").font(.callout.weight(.medium))
                     TextEditor(text: $problem).font(.body).frame(height: 64).scrollContentBackground(.hidden)
-                        .padding(6).modifier(ControlBox(radius: Metrics.controlRadius))
+                        .padding(6).outlinedBox()
                 }
                 agentRow
             }
@@ -212,7 +212,7 @@ struct FixSheet: View {
                         .help("It may read and edit files in the project and run its package managers and framework commands (composer, npm, php artisan…). It can't commit or push. Devtop's tools let it restart the project and read its logs.")
                 }.font(.callout)
             }
-        } else { ProgressView().controlSize(.small) }
+        } else { Spinner() }
     }
 
     private func begin() {
@@ -274,7 +274,7 @@ private struct StepLine: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Group {
-                if current { ProgressView().controlSize(.mini) }
+                if current { Spinner(.mini) }
                 else { Image(systemName: symbol).foregroundStyle(tint) }
             }.frame(width: 14)
             Text(step.text).font(step.kind == .say ? .callout : .callout.monospaced())
@@ -367,7 +367,7 @@ struct FixesList: View {
     }
     @ViewBuilder private func status(_ r: FixRun) -> some View {
         switch r.status {
-        case .running: ProgressView().controlSize(.mini)
+        case .running: Spinner(.mini)
         case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(Color(nsColor: Tone.good.color))
         case .failed: Image(systemName: "xmark.octagon.fill").foregroundStyle(Color(nsColor: Tone.critical.color))
         case .stopped: Image(systemName: "stop.circle").foregroundStyle(.secondary)

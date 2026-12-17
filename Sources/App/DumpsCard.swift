@@ -131,11 +131,11 @@ struct DumpsCard: View {
         VStack(alignment: .leading, spacing: Metrics.section) {
             SectionCard(title: "Dumps", detail: mine.isEmpty || !store.on ? nil : "\(mine.count)") {
                 if store.on && !mine.isEmpty {
-                    TextField("Filter", text: $filter).textFieldStyle(.roundedBorder).frame(width: 160).controlSize(.small)
-                    ActionButton("Clear", symbol: "trash") { store.clear(root, roots: roots) }.controlSize(.small)
+                    SearchInput("Filter", text: $filter).frame(width: 160)
+                    ActionButton("Clear", symbol: "trash") { store.clear(root, roots: roots) }
                 }
                 Toggle("Catch dumps", isOn: Binding(get: { store.on }, set: { store.set($0, roots: roots) }))
-                    .toggleStyle(.switch).controlSize(.mini)
+                    .smallSwitch()
                     .help("dump() calls from every PHP project Devtop starts land here instead of in the page or terminal. dd() still stops the request. Port \(String(PHPDev.dumpPort)).")
             } content: {
                 VStack(spacing: 0) {
@@ -165,11 +165,11 @@ struct DumpsCard: View {
             VStack(alignment: .leading, spacing: 10) {
                 Text("See what dump() prints without it landing in your page or JSON. Each dump keeps the request or command it came from and the line that made it, and opens in your editor. Nothing in the project changes.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                ActionButton("Catch Dumps", symbol: "ant", role: .primary) { store.set(true, roots: roots) }.controlSize(.small)
+                ActionButton("Catch Dumps", symbol: "ant", role: .primary) { store.set(true, roots: roots) }.smallControls()
             }
             .frame(maxWidth: .infinity, alignment: .leading).padding(Metrics.cardPadding)
         case .starting:
-            HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Starting…").foregroundStyle(.secondary) }
+            HStack(spacing: 8) { Spinner(); Text("Starting…").foregroundStyle(.secondary) }
                 .frame(maxWidth: .infinity, alignment: .leading).padding(Metrics.cardPadding)
         case .failed(let why):
             HStack(spacing: 8) {
@@ -177,7 +177,7 @@ struct DumpsCard: View {
                 Spacer()
                 ActionButton("Try Again", symbol: "arrow.clockwise") { store.stop(); store.set(true, roots: roots) }
             }
-            .font(.callout).controlSize(.small).padding(Metrics.cardPadding)
+            .font(.callout).smallControls().padding(Metrics.cardPadding)
             RowDivider()
         case .listening:
             let stale = staleParts
@@ -190,7 +190,7 @@ struct DumpsCard: View {
                         for (s, p) in stale { stacks.relaunch(s, p, model: model) }
                     }
                 }
-                .font(.callout).controlSize(.small).padding(.horizontal, Metrics.cardPadding).padding(.vertical, 10)
+                .font(.callout).smallControls().padding(.horizontal, Metrics.cardPadding).padding(.vertical, 10)
                 RowDivider()
             }
         }
@@ -223,13 +223,13 @@ struct DumpRow: View {
                 if let f = dump.file {
                     let shown = f.hasPrefix(root + "/") ? String(f.dropFirst(root.count + 1)) : (f as NSString).lastPathComponent
                     Button("\(shown)\(dump.line.map { ":\($0)" } ?? "")") { Integrations.openFile(f, line: dump.line ?? 1) }
-                        .buttonStyle(.link).font(.caption.monospaced()).lineLimit(1).truncationMode(.head)
+                        .linkAction().font(.caption.monospaced()).lineLimit(1).truncationMode(.head)
                         .help("Open in your editor")
                         .disabled(!FileManager.default.fileExists(atPath: f))
                 }
                 Spacer(minLength: 8)
                 Text(dump.time, format: .relative(presentation: .named)).font(.caption).foregroundStyle(.secondary)
-                SquareIconButton("doc.on.doc", "Copy") { Format.copy(dump.text) }.controlSize(.small)
+                SquareIconButton("doc.on.doc", "Copy") { Format.copy(dump.text) }.smallControls()
             }
             Text(long && !open ? lines.prefix(12).joined(separator: "\n") + "\n…" : dump.text)
                 .font(.system(.callout, design: .monospaced)).textSelection(.enabled)
@@ -237,7 +237,7 @@ struct DumpRow: View {
                 .contentPanel(cornerRadius: 8)
             if long {
                 Button(open ? "Show less" : "Show all \(lines.count) lines") { withAnimation(.snappy) { open.toggle() } }
-                    .buttonStyle(.link).font(.caption)
+                    .linkAction().font(.caption)
             }
         }
         .padding(.horizontal, Metrics.cardPadding).padding(.vertical, 12)

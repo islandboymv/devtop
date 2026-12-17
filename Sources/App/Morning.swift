@@ -93,7 +93,7 @@ struct MorningCard: View {
         let items = store.items
         if dismissed != Morning.day(), !items.isEmpty {
             SectionCard(title: "Since yesterday", detail: "\(items.count)", trailing: {
-                SquareIconButton("xmark", "Hide until tomorrow") { withAnimation { dismissed = Morning.day() } }.controlSize(.small)
+                SquareIconButton("xmark", "Hide until tomorrow") { withAnimation { dismissed = Morning.day() } }.smallControls()
             }) {
                 VStack(spacing: 0) {
                     ForEach(items) { i in

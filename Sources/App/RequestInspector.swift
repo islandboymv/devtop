@@ -31,7 +31,7 @@ struct RequestInspector: View {
                 Notice(symbol: "clock.arrow.circlepath", tone: .neutral, title: "Details are no longer kept",
                        text: "devtopd keeps headers and bodies for the latest 100 requests. Send it again to see a new one.").card()
             } else {
-                ProgressView().frame(maxWidth: .infinity, minHeight: 200)
+                Spinner().frame(maxWidth: .infinity, minHeight: 200)
             }
             HStack(spacing: 8) {
                 if let x = exchange {
@@ -40,13 +40,13 @@ struct RequestInspector: View {
                         .disabled(sending || Demo.on).help(Demo.on ? "Not in demo mode" : "Send the same request again, through the same domain")
                     Button { composing = SavedRequest.from(x) } label: { Label("Edit and Send…", systemImage: "pencil") }.secondaryAction()
                         .help("Change the body, headers or address, send it, and save it for later")
-                    if sending { ProgressView().controlSize(.small) }
+                    if sending { Spinner() }
                     if let resent { Text(resent).font(.callout).foregroundStyle(.secondary) }
                 }
                 Spacer()
                 Button("Done") { dismiss() }.keyboardShortcut(.defaultAction).primaryAction()
             }
-            .controlSize(.small)
+            .smallControls()
         }
         .padding(20)
         .frame(width: 720, height: 600)

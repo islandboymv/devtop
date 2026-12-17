@@ -59,7 +59,7 @@ struct AMPApp: App {
             }
         }
         // Demo only: `-demoURL devtop://project?root=…&tab=Dumps` follows a link the way the widgets and CLI do.
-        if Demo.on, let u = UserDefaults.standard.string(forKey: "demoURL").flatMap(URL.init(string:)) {
+        if Demo.on || ProcessInfo.processInfo.environment["DEVTOP_CHECK"] == "1", let u = UserDefaults.standard.string(forKey: "demoURL").flatMap(URL.init(string:)) {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [model] in model.open(u) }
         }
         if Demo.on, let o = UserDefaults.standard.string(forKey: "demoOpen") {

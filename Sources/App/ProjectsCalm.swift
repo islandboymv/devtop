@@ -26,7 +26,7 @@ struct ProjectTile: View {
         if let usage {
             out.append("\(Format.memory(usage.memory)) · \(Format.cpu(usage.cpu))")
             if let e = stacks.errors(root) { out.append("\(e.count) \(e.count == 1 ? "error" : "errors")") }
-        } else if let stack, !suggested { out.append("\(stack.parts.count) parts ready to start") }
+        } else if let stack, !suggested { out.append("\(stack.parts.count) \(stack.parts.count == 1 ? "part" : "parts")") }
         else if suggested { out.append("Suggested stack") }
         if let git, Module.git.isOn { out.append(git.summary) }
         if let a = agents.first { out.append(a.working ? "\(a.tool) working" : a.tool) }
@@ -70,7 +70,7 @@ struct ProjectTile: View {
                         }.buttonStyle(.plain)
                     }
                 } else if let stack, !suggested, up == 0 {
-                    Chip("moon", "\(stack.parts.count) \(stack.parts.count == 1 ? "part" : "parts") ready to start", .neutral)
+                    Chip("moon", "\(stack.parts.count) \(stack.parts.count == 1 ? "part" : "parts")", .neutral, help: stack.parts.map(\.name).joined(separator: "\n"))
                 } else if suggested {
                     Chip("sparkles", "Suggested stack", .info, help: stack?.parts.map(\.command).joined(separator: "\n") ?? "")
                 }
@@ -101,9 +101,10 @@ struct ProjectTile: View {
                 if let e = Integrations.editor { SquareIconButton("chevron.left.forwardslash.chevron.right", "Open in \(e.name)") { Integrations.open(root, in: e) } }
                 if stack != nil, !suggested { SquareIconButton("doc.text", "Logs") { model.showProjectLogs(root) } }
                 Spacer()
-                if suggested, let stack { Button("Use Stack") { stacks.save(stack) }.secondaryAction().controlSize(.small) }
+                if suggested, let stack { Button("Use Stack") { stacks.save(stack) }.secondaryAction() }
                 more
             }
+            .smallControls() // as on Overview and Agents
         }
         .padding(Metrics.cardPadding)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -146,7 +147,7 @@ struct ProjectTile: View {
         else if let f = failing { StatusTag("Not answering", .critical).help("\(f.name) is failing its health check") }
         else if usage != nil || up > 0 || !servers.isEmpty { StatusTag("Running", .good) }
         else if suggested { EmptyView() }
-        else { StoppedTag(store: model.healthSummary, root: root) }
+        else { StoppedTag(store: model.healthSummary, root: root, parts: stack?.parts ?? []) }
     }
 
     private var more: some View {
@@ -183,7 +184,6 @@ struct ProjectTile: View {
             if let usage { Button("Copy Report") { Format.copy(Integrations.report(name, usage.procs, git: git)) } }
             Button("Copy Path") { Format.copy(root) }
         }
-        .controlSize(.small)
     }
 }
 
@@ -191,12 +191,13 @@ struct ProjectTile: View {
 struct StoppedTag: View {
     @ObservedObject var store: HealthSummaryStore
     let root: String
+    let parts: [StackPart]
     var body: some View {
         Group {
             if let n = store.issues[root], n > 0 { StatusTag(n == 1 ? "1 thing to set up" : "\(n) things to set up", .warning).help("Open the page to fix them in one click") }
             else { StatusTag("Stopped", .neutral) }
         }
-        .task(id: root) { store.check(root) }
+        .task(id: root) { store.check(root, parts: parts) }
     }
 }
 
@@ -229,10 +230,10 @@ struct ResumeBanner: View {
                 }
                 .primaryAction()
             }
-            .controlSize(.small)
+            .smallControls()
             .padding(.horizontal, Metrics.cardPadding).padding(.vertical, 12)
             .contentPanel(cornerRadius: Metrics.radius)
-            .overlay(RoundedRectangle(cornerRadius: Metrics.radius, style: .continuous).strokeBorder(Color.accentColor.opacity(0.45)))
+            .tonedEdge(.controlAccentColor)
             .transition(.opacity.combined(with: .move(edge: .top)))
         }
     }
@@ -307,9 +308,9 @@ struct ErrorStrip: View {
             Button("Clear", action: clear).secondaryAction()
             Button("Show Logs", action: open).primaryAction()
         }
-        .controlSize(.small)
+        .smallControls()
         .padding(.horizontal, Metrics.cardPadding).padding(.vertical, 12)
         .contentPanel(cornerRadius: Metrics.radius)
-        .overlay(RoundedRectangle(cornerRadius: Metrics.radius, style: .continuous).strokeBorder(Color(nsColor: Tone.critical.color).opacity(0.5)))
+        .tonedEdge(Tone.critical.color)
     }
 }

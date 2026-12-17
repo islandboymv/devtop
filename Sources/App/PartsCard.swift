@@ -72,7 +72,7 @@ struct PartsCard: View {
                     if let m = p.mail { mailChip(m) }
                 }
                 if let m = p.mail, !m.sendsTo(port: MailStore.port), m.mailer == "smtp" || m.mailer == "log" {
-                    Button("Send Its Mail to Devtop") { sendMail(p) }.buttonStyle(.link).font(.caption)
+                    Button("Send Its Mail to Devtop") { sendMail(p) }.linkAction().font(.caption)
                         .help("Writes MAIL_HOST=127.0.0.1 and MAIL_PORT=\(MailStore.port) into \(p.folder.isEmpty ? "" : p.folder + "/").env, keeping a copy of the old file")
                 }
             }

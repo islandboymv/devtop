@@ -141,7 +141,7 @@ struct MailScreen: View {
                             ForEach(list) { m in row(m); if m.id != list.last?.id { Divider() } }
                         }
                     }
-                    .padding(6).card().frame(width: listWidth)
+                    .padding(6).contentPanel(cornerRadius: Metrics.radius).frame(width: listWidth)
                     // Drag the list's edge to resize it; the width is remembered.
                     .overlay(alignment: .trailing) { ResizeHandle(width: $savedListWidth, range: 220...520).offset(x: (Metrics.gap + 8) / 2) }
                     // ↑ ↓ move through the mail, Return opens it in Mail, ⌫ deletes it.
@@ -178,9 +178,6 @@ struct MailScreen: View {
         }
     }
     private func readerActions(_ m: CaughtMail) -> some View {
-        mailActions(m).controlSize(.small)
-    }
-    private func mailActions(_ m: CaughtMail) -> some View {
         HStack(spacing: 6) {
             SquareIconButton("envelope.open", "Open in Mail") { NSWorkspace.shared.open(store.fileURL(m)) }
             SquareIconButton("trash", "Delete this email") { store.delete(m); selected = nil }
@@ -188,8 +185,8 @@ struct MailScreen: View {
     }
 
     private func header(_ list: [CaughtMail]) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Heading(title: "Mail", count: store.mails.isEmpty ? nil : list.count)
+        HStack(spacing: 10) {
+            Heading(title: "Mail", count: store.mails.isEmpty ? nil : list.count).fixedSize()
             Label(store.running ? "Catching on 127.0.0.1:\(String(MailStore.port))" : "Not catching", systemImage: "circle.fill")
                 .font(.caption).foregroundStyle(store.running ? Color(nsColor: Tone.good.color) : .secondary)
                 .labelStyle(DotLabel())
@@ -198,7 +195,7 @@ struct MailScreen: View {
             let projects = Array(Set(store.mails.compactMap(\.project))).sorted()
             if !projects.isEmpty {
                 MenuPicker(options: [""] + projects, selection: $project) { $0.isEmpty ? "All projects" : ($0 as NSString).lastPathComponent }
-                    .controlSize(.small)
+                    .smallControls()
             }
             if !store.mails.isEmpty {
                 MoreMenu(help: "More") {
@@ -209,7 +206,7 @@ struct MailScreen: View {
                         a.addButton(withTitle: "Delete"); a.addButton(withTitle: "Cancel")
                         if model.ask(a) { store.clear() }
                     }
-                }.controlSize(.small)
+                }.smallControls()
             }
         }
     }
@@ -263,14 +260,14 @@ struct MailScreen: View {
                         }
                     }
                     .padding(8).frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color(nsColor: Tone.warning.color).opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+                    .tonedBox(.warning)
                 }
                 // One row when the reader is wide enough; otherwise the view switch sits above the actions.
                 ViewThatFits(in: .horizontal) {
-                    HStack { readerViews(m); Spacer(); readerOptions(m); readerActions(m) }
+                    HStack(spacing: 6) { readerViews(m); Spacer(); readerOptions(m); readerActions(m) }
                     VStack(alignment: .leading, spacing: 8) {
                         readerViews(m)
-                        HStack { readerOptions(m); Spacer(); readerActions(m) }
+                        HStack(spacing: 6) { readerOptions(m); Spacer(); readerActions(m) }
                     }
                 }
                 Divider()
@@ -432,7 +429,7 @@ struct MailSettings: View {
                 fact("Encryption", "None")
             }
             .padding(12).frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(nsColor: Theme.background), in: RoundedRectangle(cornerRadius: Metrics.controlRadius))
+            .outlinedBox(fill: Color(nsColor: Theme.background))
             HStack {
                 Segments(options: Kind.allCases, selection: $kind, width: 72) { k, on in Text(k.rawValue).font(.callout.weight(on ? .semibold : .regular)) }
                 Spacer()
@@ -447,7 +444,7 @@ struct MailSettings: View {
             Text(key).font(.caption).foregroundStyle(.secondary)
             HStack(spacing: 4) {
                 Text(value).font(.system(.body, design: .monospaced).weight(.medium)).textSelection(.enabled)
-                if copy { IconButton("doc.on.doc", "Copy \(key.lowercased())") { Format.copy(value) }.controlSize(.small) }
+                if copy { IconButton("doc.on.doc", "Copy \(key.lowercased())") { Format.copy(value) }.smallControls() }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -485,8 +482,7 @@ struct CodeBlock: View {
         Group {
             if scrolls { ScrollView { content } } else { content }
         }
-        .background(Color(nsColor: Theme.background), in: RoundedRectangle(cornerRadius: Metrics.controlRadius))
-        .overlay(RoundedRectangle(cornerRadius: Metrics.controlRadius).strokeBorder(Color(nsColor: Theme.border)))
+        .outlinedBox(fill: Color(nsColor: Theme.background))
         .overlay(alignment: .topTrailing) {
             IconButton(copied ? "checkmark" : "doc.on.doc", copied ? "Copied" : "Copy") {
                 Format.copy(styled.map { String($0.characters) } ?? text); copied = true

@@ -15,7 +15,7 @@ struct SharingSettings: View {
                 toolRow(.cloudflared)
                 LabeledContent {
                     HStack(spacing: 8) {
-                        if shares.connecting { ProgressView().controlSize(.small); Text("Approve in your browser…").foregroundStyle(.secondary) }
+                        if shares.connecting { Spinner(); Text("Approve in your browser…").foregroundStyle(.secondary) }
                         else if shares.accountConnected {
                             Text(shares.domain ?? "Signed in").foregroundStyle(.secondary)
                             Button("Switch Domain…") { Task { shares.toolProblem = await shares.switchDomain() } }
@@ -68,7 +68,7 @@ struct SharingSettings: View {
                         LabeledContent {
                             HStack(spacing: 8) {
                                 Text("\(l.ngrok ? "ngrok" : "Cloudflare") · to :\(String(l.port))").foregroundStyle(.secondary)
-                                Toggle("", isOn: Binding(get: { l.on }, set: { shares.setOn(l.hostname, $0) })).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                                Toggle("", isOn: Binding(get: { l.on }, set: { shares.setOn(l.hostname, $0) })).labelsHidden().smallSwitch()
                             }
                         } label: { label(l.hostname, l.name) }
                     }
@@ -99,9 +99,9 @@ struct SharingSettings: View {
         return LabeledContent {
             HStack(spacing: 8) {
                 if shares.updatingTool == t || (shares.installing && s?.version == nil) {
-                    ProgressView().controlSize(.small); Text(s?.version == nil ? "Installing…" : "Updating…").foregroundStyle(.secondary)
+                    Spinner(); Text(s?.version == nil ? "Installing…" : "Updating…").foregroundStyle(.secondary)
                 } else if s == nil {
-                    ProgressView().controlSize(.small)
+                    Spinner()
                 } else if let v = s?.version {
                     if let n = s?.newer {
                         Text("\(v) → \(n)").foregroundStyle(Color(nsColor: Tone.warning.color)).fixedSize().help("\(n) is available")

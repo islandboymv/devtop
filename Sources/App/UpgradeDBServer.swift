@@ -37,7 +37,7 @@ struct UpgradeDBServerSheet: View {
             }
         } footer: {
             if let step = progress.step, let plan, report == nil {
-                HStack(spacing: 8) { ProgressView().controlSize(.small); Text(plan.title(step) + "…").foregroundStyle(.secondary).lineLimit(1) }
+                HStack(spacing: 8) { Spinner(); Text(plan.title(step) + "…").foregroundStyle(.secondary).lineLimit(1) }
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else { Spacer() }
             if report != nil || blocker != nil { Button("Done") { dismiss(); done() }.primaryAction().keyboardShortcut(.defaultAction) }
@@ -65,7 +65,7 @@ struct UpgradeDBServerSheet: View {
                         return "\(server.type) \(o.version)" + (o.installed && o.formula != server.formula ? " · installed" : "") + (o.deprecated ? " · old" : "")
                     }.fixedSize()
                 } else if offers == nil && !loadFailed {
-                    HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Asking Homebrew…").foregroundStyle(.secondary) }
+                    HStack(spacing: 6) { Spinner(); Text("Asking Homebrew…").foregroundStyle(.secondary) }
                 } else { Text(loadFailed ? "Homebrew didn't answer." : "Homebrew has nothing newer than \(server.version).").foregroundStyle(.secondary) }
             }
             if let plan, plan.needsInstall {
@@ -129,7 +129,7 @@ struct UpgradeDBServerSheet: View {
     @ViewBuilder private func icon(_ s: StepState) -> some View {
         switch s {
         case .waiting: Image(systemName: "circle").foregroundStyle(.tertiary)
-        case .running: ProgressView().controlSize(.mini)
+        case .running: Spinner(.mini)
         case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(Color(nsColor: Tone.good.color))
         case .failed: Image(systemName: "xmark.circle.fill").foregroundStyle(Color(nsColor: Tone.critical.color))
         }

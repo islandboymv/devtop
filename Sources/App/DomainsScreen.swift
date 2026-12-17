@@ -34,7 +34,7 @@ struct DomainsScreen: View {
         Screen {
             summary
             if let w = store.working {
-                HStack(spacing: 10) { ProgressView().controlSize(.small); Text(w).foregroundStyle(.secondary) }.card()
+                HStack(spacing: 10) { Spinner(); Text(w).foregroundStyle(.secondary) }.card()
             }
             if let p = store.problem {
                 Notice(symbol: "exclamationmark.triangle.fill", tone: .critical, title: "That didn't work", text: p) {
@@ -210,8 +210,9 @@ struct DomainsScreen: View {
             Image(systemName: "arrow.right").font(.caption).foregroundStyle(.tertiary)
             Text("https://" + name).font(.callout.monospaced()).foregroundStyle(.secondary).lineLimit(1)
             SquareIconButton("pencil", "Choose another name") { editing = route }
-            Button("Add") { store.add(route) }.secondaryAction().controlSize(.small).disabled(store.working != nil)
+            Button("Add") { store.add(route) }.secondaryAction().disabled(store.working != nil)
         }
+        .smallControls()
     }
 
     // MARK: HTTPS
@@ -227,7 +228,7 @@ struct DomainsScreen: View {
             HStack(alignment: .center, spacing: 14) {
                 Image(nsImage: Icons.symbolTile(store.trust == .trusted ? "checkmark.shield" : "exclamationmark.shield", side: 44, color: trustTone.color))
                 VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 8) { Text(ca?.name ?? LocalDomainsConfig.caName).font(.title3.weight(.semibold)); Pill(trustTitle, trustTone) }
+                    HStack(spacing: 8) { Text(ca?.name ?? LocalDomainsConfig.caName).font(.title3.weight(.semibold)); StatusTag(trustTitle, trustTone) }
                     Text(trustDetail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 12)
@@ -259,7 +260,7 @@ struct DomainsScreen: View {
                 Text("Certificates").font(.title3.weight(.semibold))
                 Text("\(store.certificates.count)").foregroundStyle(.secondary).monospacedDigit()
                 Spacer()
-                Button("Renew All") { store.renewCertificates() }.secondaryAction().controlSize(.small)
+                Button("Renew All") { store.renewCertificates() }.secondaryAction().smallControls()
                     .disabled(!store.running || store.working != nil || store.certificates.isEmpty)
                     .help("Make new certificates for every local-HTTPS domain. Devtop also renews each one 30 days before it expires.")
             }
@@ -280,14 +281,14 @@ struct DomainsScreen: View {
         let file = LocalDomainsConfig.caCertificate
         ActionTile(icon: Icons.symbolTile("flame.fill", side: 30, color: .systemOrange), name: "Firefox",
                  detail: "Keeps its own list. Settings › Privacy & Security › Certificates › Import, then pick the file.") {
-            Button("Show File") { NSWorkspace.shared.selectFile(file, inFileViewerRootedAtPath: "") }.secondaryAction().controlSize(.small)
+            Button("Show File") { NSWorkspace.shared.selectFile(file, inFileViewerRootedAtPath: "") }.secondaryAction().smallControls()
         }
         ActionTile(icon: Icons.logoTile("nodedotjs", side: 30), name: "Node.js", detail: "Add it to your shell profile, so fetch and axios trust Devtop's domains.") {
-            Button("Copy export") { Format.copy("export NODE_EXTRA_CA_CERTS=\(Shell.quote(file))") }.secondaryAction().controlSize(.small)
+            Button("Copy export") { Format.copy("export NODE_EXTRA_CA_CERTS=\(Shell.quote(file))") }.secondaryAction().smallControls()
                 .help("export NODE_EXTRA_CA_CERTS=…/devtop-local-ca.pem")
         }
         ActionTile(icon: Icons.logoTile("python", side: 30), name: "Python", detail: "For requests and anything else that reads REQUESTS_CA_BUNDLE.") {
-            Button("Copy export") { Format.copy("export REQUESTS_CA_BUNDLE=\(Shell.quote(file))") }.secondaryAction().controlSize(.small)
+            Button("Copy export") { Format.copy("export REQUESTS_CA_BUNDLE=\(Shell.quote(file))") }.secondaryAction().smallControls()
                 .help("export REQUESTS_CA_BUNDLE=…/devtop-local-ca.pem")
         }
     }
@@ -318,12 +319,12 @@ struct DomainsScreen: View {
                         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 12)
-                IconButton("arrow.clockwise", "Check again") { store.refresh(logs: true) }
-                IconButton("stethoscope", "Test \(LocalDomainsConfig.statusDomain) end to end") { store.runTest(LocalDomainsConfig.statusDomain) }.disabled(!store.running)
+                SquareIconButton("arrow.clockwise", "Check again") { store.refresh(logs: true) }
+                SquareIconButton("stethoscope", "Test \(LocalDomainsConfig.statusDomain) end to end") { store.runTest(LocalDomainsConfig.statusDomain) }.disabled(!store.running)
                 if !bad.isEmpty { Button(store.installed ? "Fix All" : "Set Up") { store.setUp() }.primaryAction().disabled(store.working != nil) }
             }
             if let w = store.working {
-                HStack(spacing: 8) { ProgressView().controlSize(.small); Text(w).font(.callout).foregroundStyle(.secondary) }
+                HStack(spacing: 8) { Spinner(); Text(w).font(.callout).foregroundStyle(.secondary) }
             }
             // The chain a request follows, one row per check: rows fill any width without gaps.
             VStack(spacing: 0) {
@@ -343,12 +344,12 @@ struct DomainsScreen: View {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 8) {
                         Text("devtopd").font(.headline.monospaced())
-                        Pill(store.running ? "Running" : store.installed ? "Stopped" : "Not installed", store.running ? .good : store.installed ? .warning : .neutral)
+                        StatusTag(store.running ? "Running" : store.installed ? "Stopped" : "Not installed", store.running ? .good : store.installed ? .warning : .neutral)
                     }
                     Text(serviceLine).font(.callout).foregroundStyle(.secondary).lineLimit(2)
                 }
                 Spacer(minLength: 12)
-                IconButton("doc.text.magnifyingglass", "Open devtopd's log") { model.showLogs("devtopd", extra: [LogSource(name: "devtopd", path: LocalDomainsConfig.log)]) }
+                SquareIconButton("doc.text.magnifyingglass", "Open devtopd's log") { model.showLogs("devtopd", extra: [LogSource(name: "devtopd", path: LocalDomainsConfig.log)]) }
                 if store.running {
                     Button("Restart") { store.restartService() }.secondaryAction()
                     Button("Stop") { store.stopService() }.destructiveAction()
@@ -465,10 +466,10 @@ struct DomainsScreen: View {
 
     @ViewBuilder private func fixButton(_ f: SetupCheck.Fix) -> some View {
         switch f {
-        case .setUp: Button("Set Up") { store.setUp() }.secondaryAction().controlSize(.small)
-        case .startService: Button("Start") { store.start() }.secondaryAction().controlSize(.small)
-        case .installHelper: Button("Install") { store.setUp() }.secondaryAction().controlSize(.small)
-        case .trust: Button("Trust") { store.trustAuthority() }.secondaryAction().controlSize(.small)
+        case .setUp: Button("Set Up") { store.setUp() }.secondaryAction().smallControls()
+        case .startService: Button("Start") { store.start() }.secondaryAction().smallControls()
+        case .installHelper: Button("Install") { store.setUp() }.secondaryAction().smallControls()
+        case .trust: Button("Trust") { store.trustAuthority() }.secondaryAction().smallControls()
         case .none: EmptyView()
         }
     }
@@ -481,7 +482,7 @@ struct DomainsScreen: View {
             (q.isEmpty || (e.domain + " " + e.path + " " + e.method).lowercased().contains(q)) && (!errorsOnly || e.status >= 400 || e.error != nil)
         }
         HStack(spacing: 10) {
-            TextInput("Filter by domain or path", text: $filter).frame(maxWidth: 280)
+            SearchInput("Filter by domain or path", text: $filter)
             Toggle("Live", isOn: $liveLog).toggleStyle(.checkbox)
             Toggle("Problems only", isOn: $errorsOnly).toggleStyle(.checkbox)
             Spacer()
@@ -651,7 +652,7 @@ struct DomainCard: View {
     private func compact(_ r: DomainRoute, url: String, app: Proc?) -> some View {
         let (text, tone) = state(r, app)
         return VStack(alignment: .leading, spacing: 12) {
-            HStack { identity(r, app); Spacer(minLength: 8); Pill(text, tone) }
+            HStack { identity(r, app); Spacer(minLength: 8); StatusTag(text, tone) }
             target(r, app)
             chips(r)
             activity(r)
@@ -677,7 +678,7 @@ struct DomainCard: View {
 
     private func actions(_ r: DomainRoute, url: String) -> some View {
         HStack(spacing: 6) {
-            Toggle("On", isOn: Binding(get: { r.enabled }, set: { store.setEnabled(r, $0) })).toggleStyle(.switch).labelsHidden().controlSize(.mini).padding(.trailing, 4)
+            Toggle("On", isOn: Binding(get: { r.enabled }, set: { store.setEnabled(r, $0) })).labelsHidden().smallSwitch().padding(.trailing, 4)
                 .help(r.enabled ? "Switch off: keep the settings, stop answering" : "Switch on")
             let idle = r.enabled && (r.localPort.map { p in !procs.contains { $0.listeners.contains { $0.port == p } } } ?? false)
             if idle, let s = starter {
@@ -696,7 +697,7 @@ struct DomainCard: View {
                 Button("Remove…", role: .destructive) { delete(r) }
             }
         }
-        .controlSize(.small)
+        .smallControls()
     }
 
     private func subtitle(_ app: Proc?) -> String {
@@ -731,7 +732,7 @@ struct DomainCard: View {
             Image(systemName: symbol).font(.callout).foregroundStyle(Color(nsColor: tone.color)).frame(width: 16)
             VStack(alignment: .leading, spacing: 0) {
                 if let link {
-                    Button(title) { URL(string: link).map { _ = NSWorkspace.shared.open($0) } }.buttonStyle(.link).font(.callout.weight(.medium)).lineLimit(1).truncationMode(.middle)
+                    Button(title) { URL(string: link).map { _ = NSWorkspace.shared.open($0) } }.linkAction().font(.callout.weight(.medium)).lineLimit(1).truncationMode(.middle)
                 } else { Text(title).font(.callout.weight(.medium).monospacedDigit()).lineLimit(1).truncationMode(.middle) }
                 Text(caption).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
             }
@@ -854,7 +855,7 @@ struct FoundDomainRow: View {
             Image(nsImage: Self.icon(d)).frame(width: 22, height: 22)
             Image(systemName: d.secure ? "lock.fill" : "lock.open").font(.caption)
                 .foregroundStyle(Color(nsColor: (d.secure ? Tone.good : Tone.neutral).color))
-            Button(d.name) { URL(string: d.url).map { _ = NSWorkspace.shared.open($0) } }.buttonStyle(.link).lineLimit(1).help(d.url)
+            Button(d.name) { URL(string: d.url).map { _ = NSWorkspace.shared.open($0) } }.linkAction().lineLimit(1).help(d.url)
             if !d.resolves { Chip("exclamationmark.triangle", "Doesn't resolve", .warning, help: "This Mac doesn't find \(d.name) yet") }
             Spacer(minLength: 8)
             if let p = d.port { Chip("arrow.right", ":\(p)", .neutral, help: "Reaches port \(p) on this Mac") }
@@ -936,7 +937,7 @@ struct DomainEditor: View {
                             IconButton("minus.circle", "Remove path") { route.paths.remove(at: i) }
                         }
                     }
-                    Button { route.paths.append(PathRoute(prefix: "/api", target: "http://127.0.0.1:8100")) } label: { Label("Add Path", systemImage: "plus") }.secondaryAction().controlSize(.small)
+                    Button { route.paths.append(PathRoute(prefix: "/api", target: "http://127.0.0.1:8100")) } label: { Label("Add Path", systemImage: "plus") }.secondaryAction().smallControls()
                 }.toggleStyle(.checkbox).padding(.top, 6)
             }
             if !route.domain.isEmpty, let p = problems.first { Text(p).font(.caption).foregroundStyle(Color(nsColor: Tone.warning.color)) }

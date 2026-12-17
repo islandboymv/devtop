@@ -175,7 +175,7 @@ struct TestsCard: View {
                     Button("Copy Command") { Format.copy(p.command) }
                 }
             }
-            .controlSize(.small)
+            
         } content: {
             VStack(alignment: .leading, spacing: 0) {
                 summary(p, job: job, last: last)
@@ -212,7 +212,7 @@ struct TestsCard: View {
     @ViewBuilder private func summary(_ p: TestPlan, job: TestJob?, last: TestResult?) -> some View {
         HStack(alignment: .center, spacing: 18) {
             if job != nil {
-                HStack(spacing: 6) { ProgressView().controlSize(.small); StatusTag("Running", .info) }
+                HStack(spacing: 6) { Spinner(); StatusTag("Running", .info) }
                 if let l = store.live[TestFile.key(root, p.folder)] {
                     if l.run.done > 0 {
                         KeyValue("Passed", "\(l.run.passed)", tint: l.run.passed > 0 ? Tone.good.color : nil)

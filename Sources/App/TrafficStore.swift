@@ -138,7 +138,7 @@ struct TrafficCard: View {
             SectionCard(title: "Pages", detail: list.isEmpty ? "No requests seen yet" : "\(list.count) \(list.count == 1 ? "request" : "requests") through \(only ?? (several ? "its domains" : "its address")) this session", trailing: {
                 if domains.count > 1 {
                     MenuPicker(options: [nil] + domains.map(Optional.some), selection: Binding(get: { only }, set: { picked = $0; all = false })) { $0 ?? "All domains" }
-                        .fixedSize().controlSize(.small)
+                        .fixedSize().smallControls()
                 }
             }) {
                 VStack(alignment: .leading, spacing: 0) {
@@ -236,7 +236,7 @@ struct TrafficCard: View {
                 if let f = bypass.first?.file { ActionButton("Open \((f as NSString).lastPathComponent)", symbol: "doc.text") { Integrations.openFile(root + "/" + f, line: 1) } }
                 if !off.isEmpty { ActionButton("Turn On in Domains", symbol: "link") { model.show(.domains) } }
             }
-            .controlSize(.small)
+            .smallControls()
         }
     }
 }

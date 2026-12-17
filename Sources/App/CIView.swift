@@ -63,8 +63,8 @@ struct CIView: View {
             HStack(spacing: 8) {
                 if store.isWatching(s.id) { Text("Watching your push").font(.caption).foregroundStyle(.secondary).help("A notification says how it ends") }
                 if let p = r.pull, let u = p.url { Button("Pull Request #\(p.number)") { NSWorkspace.shared.open(u) }.secondaryAction().help(p.title + (p.draft ? " (draft)" : "")) }
-                if store.loading.contains(s.id) { ProgressView().controlSize(.small) } else { IconButton("arrow.clockwise", "Check again (read \(r.at.formatted(date: .omitted, time: .shortened)))") { Task { await store.load(s) } } }
-            }.controlSize(.small)
+                if store.loading.contains(s.id) { Spinner() } else { SquareIconButton("arrow.clockwise", "Check again (read \(r.at.formatted(date: .omitted, time: .shortened)))") { Task { await store.load(s) } } }
+            }
         } content: {
             VStack(spacing: 0) {
                 if r.branch == nil { line("Not published yet, so nothing has run for it. Runs on other branches are below.") }
@@ -112,7 +112,7 @@ struct CIView: View {
             HStack(spacing: 8) {
                 if bots > 0 { Toggle("Dependabot", isOn: $automatic).toggleStyle(.checkbox).help("Also lists the runs GitHub starts by itself") }
                 if let b = r.branch { MenuPicker(options: [false, true], selection: $everywhere) { $0 ? "Every branch" : b } }
-            }.controlSize(.small)
+            }
         } content: {
             LazyVStack(spacing: 0) {
                 if shown.isEmpty { line("No runs here.") }
@@ -126,15 +126,15 @@ struct CIView: View {
                         }
                         Spacer(minLength: 8)
                         TimelineView(.periodic(from: .now, by: c.state.active ? 1 : 3600)) { _ in Text(c.state == .queued ? "queued" : CILook.span(c.took)).font(.caption).monospacedDigit().foregroundStyle(.secondary) }
-                        if store.acting.contains(c.id) { ProgressView().controlSize(.mini) }
+                        if store.acting.contains(c.id) { Spinner(.mini) }
                         menu(c)
                         Image(systemName: open == c.id ? "chevron.down" : "chevron.right").font(.caption).foregroundStyle(.tertiary)
                     }
                     if let p = store.actProblem[c.id] { Text(p).font(.caption).foregroundStyle(Color(nsColor: Tone.warning.color)).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, Metrics.cardPadding + 28).padding(.vertical, 6) }
                     if open == c.id { RunDetail(s: s, project: project, run: c, model: model); RowDivider() }
                 }
-                if all.count > limit { Button("Show Older") { limit += 25 }.buttonStyle(.link).padding(.vertical, 10) }
-                else if let w = s.web { Button("All Runs on GitHub") { NSWorkspace.shared.open(CIRepo.page(w)) }.buttonStyle(.link).padding(.vertical, 10) }
+                if all.count > limit { Button("Show Older") { limit += 25 }.linkAction().padding(.vertical, 10) }
+                else if let w = s.web { Button("All Runs on GitHub") { NSWorkspace.shared.open(CIRepo.page(w)) }.linkAction().padding(.vertical, 10) }
             }
         }
         .onAppear { if Demo.on || UserDefaults.standard.bool(forKey: "demoOpenRun"), open == nil, let f = all.first(where: { $0.state == .failed }) { toggle(f) } }
@@ -151,7 +151,7 @@ struct CIView: View {
                     Button("Run All Again…") { ask(c, .rerun) }
                 }
             }
-        }.controlSize(.small).disabled(store.acting.contains(c.id))
+        }.smallControls().disabled(store.acting.contains(c.id))
     }
     private func ask(_ c: CIRun, _ a: CI.Action) { CIAsk.act(s, project, c, a, model) }
 }
@@ -171,7 +171,7 @@ struct CIView: View {
 struct CIMark: View {
     let state: CIState
     var body: some View {
-        Group { if state == .running { ProgressView().controlSize(.mini) } else { Image(systemName: CILook.icon(state)).foregroundStyle(Color(nsColor: CILook.tone(state).color)) } }
+        Group { if state == .running { Spinner(.mini) } else { Image(systemName: CILook.icon(state)).foregroundStyle(Color(nsColor: CILook.tone(state).color)) } }
             .frame(width: 18).help(CILook.word(state))
     }
 }
@@ -187,7 +187,7 @@ private struct RunDetail: View {
             if let jobs = store.jobs[run.id] {
                 if jobs.isEmpty { Text(run.state == .failed ? "It failed before any job began. The workflow file may have a mistake; GitHub's page says which." : "No jobs yet.").font(.callout).foregroundStyle(.secondary).padding(.vertical, 8) }
                 ForEach(jobs) { j in job(j) }
-            } else { ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(10) }
+            } else { Spinner().frame(maxWidth: .infinity).padding(10) }
         }
         .padding(.leading, Metrics.cardPadding + 28).padding(.trailing, Metrics.cardPadding).padding(.vertical, 6).background(Color.primary.opacity(0.02))
     }
@@ -210,7 +210,7 @@ private struct RunDetail: View {
                     Button("Fix with Agent…") { fix(j, failed?.name) }.secondaryAction().help("Opens a sheet to hand this failure and its log to a coding agent, working on the files in this folder. Nothing starts until you press Fix there.")
                 }
                 if let u = j.url { IconButton("arrow.up.right", "Open on GitHub") { NSWorkspace.shared.open(u) } }
-            }.controlSize(.small).padding(.vertical, 5)
+            }.smallControls().padding(.vertical, 5)
             if open {
                 ForEach(Array(j.steps.enumerated()), id: \.offset) { _, x in
                     HStack(spacing: 10) {

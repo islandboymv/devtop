@@ -80,8 +80,7 @@ struct StarterTile: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(10).frame(maxWidth: .infinity, minHeight: 78, alignment: .topLeading).contentShape(Rectangle())
-            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(on ? Color.accentColor : Color.secondary.opacity(0.35), lineWidth: on ? 2 : 1))
+            .padding(10).frame(maxWidth: .infinity, minHeight: 78, alignment: .topLeading).choiceBox(on)
         }
         .buttonStyle(.plain)
     }

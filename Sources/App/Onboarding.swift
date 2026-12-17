@@ -240,7 +240,7 @@ struct WelcomeSheet: View {
                         .help(imported.map { ($0.root as NSString).abbreviatingWithTildeInPath }.joined(separator: "\n"))
                 }
                 Spacer()
-                Button("Choose Folder…") { choose() }.secondaryAction().controlSize(.small)
+                Button("Choose Folder…") { choose() }.secondaryAction().smallControls()
             }
             Group {
                 if let found {
@@ -265,7 +265,7 @@ struct WelcomeSheet: View {
                 HStack {
                     Button(picked.count == found.count ? "Untick All" : "Tick All") {
                         picked = picked.count == found.count ? [] : Set(found.map(\.root))
-                    }.buttonStyle(.link)
+                    }.linkAction()
                     Spacer()
                     Text("\(picked.count) of \(found.count) ticked").font(.caption).foregroundStyle(.secondary).monospacedDigit()
                 }
@@ -338,7 +338,7 @@ struct WelcomeSheet: View {
     private func moduleRow(_ m: Module) -> some View {
         FeatureRow(symbol: m.symbol, tint: .controlAccentColor, title: m.title, text: m.unavailable ?? m.short, dimmed: m.unavailable != nil) {
             Toggle(m.title, isOn: Binding(get: { features.contains(m) }, set: { if $0 { features.insert(m) } else { features.remove(m) } }))
-                .toggleStyle(.switch).labelsHidden().controlSize(.small)
+                .labelsHidden().smallSwitch()
         }
         .help(m.summary)
     }
@@ -396,8 +396,7 @@ struct WelcomeSheet: View {
                         Notice(symbol: "key.fill", tone: .info, title: "macOS asks for your password twice",
                                text: "Once to install Devtop's small network helper, and once to trust its certificates. Both can be removed later from Domains › Setup.")
                             .padding(10).frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color(nsColor: Theme.border)))
+                            .outlinedBox()
                             .padding(.leading, 44)
                             .help("The helper adds a resolver file for each name and forwards ports 80 and 443 on Devtop's own address, 127.77.0.1, so nothing else on 127.0.0.1 is touched. The certificates come from a certificate authority made on this Mac, trusted for your user only.")
                     }
@@ -442,7 +441,7 @@ struct WelcomeSheet: View {
                 HStack {
                     number(1, "Press Connect", "Adds Devtop to that app's list of MCP servers.", done: linked)
                     Spacer(minLength: 8)
-                    if waiting.count > 1 { ActionButton("Connect All", symbol: "link") { links.connect(waiting) }.controlSize(.small).disabled(!links.busy.isEmpty) }
+                    if waiting.count > 1 { ActionButton("Connect All", symbol: "link") { links.connect(waiting) }.smallControls().disabled(!links.busy.isEmpty) }
                 }
                 ConnectAgents(embedded: true)
                 number(2, "Start a new session in it", "An agent that is already open doesn't see Devtop until then.")
@@ -450,7 +449,7 @@ struct WelcomeSheet: View {
                     .help("What an agent reads through Devtop goes to the service that agent runs on.")
                 HStack(spacing: 10) {
                     Text(question).font(.callout.monospaced()).textSelection(.enabled).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
-                    Button(copied ? "Copied" : "Copy") { Format.copy(question); copied = true }.secondaryAction().controlSize(.small)
+                    Button(copied ? "Copied" : "Copy") { Format.copy(question); copied = true }.secondaryAction().smallControls()
                 }
                 .padding(Metrics.cardPadding).contentPanel(cornerRadius: Metrics.radius)
             }
@@ -485,7 +484,7 @@ struct WelcomeSheet: View {
                     ForEach(items.indices, id: \.self) { i in
                         let t = items[i]
                         FeatureRow(symbol: t.symbol, tint: t.tint, title: t.title, text: t.text) {
-                            Button(t.button) { finish(then: t.go) }.secondaryAction().controlSize(.small)
+                            Button(t.button) { finish(then: t.go) }.secondaryAction().smallControls()
                         }
                         .padding(.vertical, 9).arrives(i + 2)
                         if i < items.count - 1 { RowDivider() }

@@ -176,8 +176,9 @@ struct ServerTableRow: View {
             HStack(spacing: 6) {
                 if web { SquareIconButton("safari", "Open in browser") { server.url.map { _ = NSWorkspace.shared.open($0) } } }
                 else { Color.clear.frame(width: Metrics.smallControl, height: 1) }
-                MoreMenu { menu }.controlSize(.small)
+                MoreMenu { menu }
             }
+             // both buttons, so they are the same size
             .frame(width: Metrics.rowActions, alignment: .trailing)
         }
         .help(server.proc.command)
@@ -258,10 +259,10 @@ struct AttentionList: View {
         HoverRow(last: last) {
             Image(systemName: n.symbol).foregroundStyle(Color(nsColor: n.tone.color)).frame(width: 18)
             Text(n.title).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading).help(n.help)
-            if let a = n.action { SquareIconButton(a.symbol, a.help) { a.run() }.controlSize(.small) }
+            if let a = n.action { SquareIconButton(a.symbol, a.help) { a.run() } }
             MoreMenu {
                 Button("Dismiss") { dismissed = (dismissed.split(separator: "\n").suffix(60).map(String.init) + [n.id]).joined(separator: "\n") }
-            }.controlSize(.small)
+            }
         }
     }
     private func row(_ i: Insight, last: Bool) -> some View {
@@ -272,19 +273,19 @@ struct AttentionList: View {
             // Stopping fixes a tunnel or a runaway; a port note needs a look, not a stop. A part that has swollen is
             // wanted back, so it's restarted.
             if i.kind == .leak, let (st, p) = model.stacks.part(of: i.key, procs: model.live.snapshot?.procs ?? []) {
-                SquareIconButton("arrow.clockwise", "Restart \(p.name)") { model.stacks.restartRunning(st, p, model: model) }.controlSize(.small)
+                SquareIconButton("arrow.clockwise", "Restart \(p.name)") { model.stacks.restartRunning(st, p, model: model) }
             } else if let root {
-                SquareIconButton("folder", "Show project") { model.openProject(root) }.controlSize(.small)
+                SquareIconButton("folder", "Show project") { model.openProject(root) }
             } else if ![.unregistered, .wrongPort, .conflict, .exposed].contains(i.kind) {
                 SquareIconButton("stop.fill", "Stop it…", tone: .critical) { if let p = model.live.snapshot?.procs.first(where: { $0.key == i.key }) { model.stopTree(p) } }
-                    .controlSize(.small)
+                    
             } else {
-                SquareIconButton("info.circle", "Show details") { model.inspect(i.key) }.controlSize(.small)
+                SquareIconButton("info.circle", "Show details") { model.inspect(i.key) }
             }
             MoreMenu {
                 if root == nil { Button("Show Details") { model.inspect(i.key) } }
                 Button("Dismiss") { dismissed = (dismissed.split(separator: "\n").suffix(60).map(String.init) + [i.id]).joined(separator: "\n") }
-            }.controlSize(.small)
+            }
         }
     }
 }

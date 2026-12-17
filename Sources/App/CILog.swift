@@ -67,15 +67,15 @@ struct CILog: View {
     }
     private func box(lines: Int, copy: [String], @ViewBuilder _ content: () -> some View) -> some View {
         ScrollView { content().padding(10) }
-            .defaultScrollAnchor(.bottom).frame(height: min(height, CGFloat(lines) * 16 + 24)).modifier(ControlBox())
+            .defaultScrollAnchor(.bottom).frame(height: min(height, CGFloat(lines) * 16 + 24)).outlinedBox()
             .overlay(alignment: .topTrailing) {
                 HStack(spacing: 4) {
                     if job.state.active, let u = job.url { IconButton("arrow.up.right", "Watch it line by line on GitHub") { NSWorkspace.shared.open(u) } }
                     IconButton("doc.on.doc", "Copy") { Format.copy(copy.joined(separator: "\n")) }
-                }.controlSize(.small).padding(6)
+                }.smallControls().padding(6)
             }
     }
-    private var waiting: some View { ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(10) }
+    private var waiting: some View { Spinner().frame(maxWidth: .infinity).padding(10) }
 }
 
 /// A run's log on a project's page: the job that runs or failed, or another you choose.
@@ -88,9 +88,9 @@ struct CIRunLog: View {
         let usual = jobs.first { $0.state == .running } ?? jobs.first { $0.state == .failed } ?? jobs.first
         VStack(alignment: .leading, spacing: 8) {
             if let j = jobs.first(where: { $0.id == chosen }) ?? usual {
-                if jobs.count > 1 { MenuPicker(options: jobs.map(\.id), selection: Binding { j.id } set: { chosen = $0 }) { id in jobs.first { $0.id == id }?.name ?? "" }.controlSize(.small) }
+                if jobs.count > 1 { MenuPicker(options: jobs.map(\.id), selection: Binding { j.id } set: { chosen = $0 }) { id in jobs.first { $0.id == id }?.name ?? "" }.smallControls() }
                 CILog(s: s, run: run, job: j, height: 260).id(j.id)
-            } else { ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(10) }
+            } else { Spinner().frame(maxWidth: .infinity).padding(10) }
         }
         .task(id: run.id) { if store.jobs[run.id] == nil { await store.loadJobs(s, run) } }
     }

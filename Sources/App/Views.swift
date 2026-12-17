@@ -215,7 +215,7 @@ struct RootView: View {
                         SquareIconButton(model.paused ? "play.fill" : "pause.fill", model.paused ? "Resume updates (⌘.)" : "Pause updates (⌘.)",
                                          tone: model.paused ? .warning : nil) { model.paused.toggle(); if !model.paused { model.tick() } }
                             .keyboardShortcut(".", modifiers: .command)
-                    }.controlSize(.small)
+                    }.smallControls()
                 }.plainToolbarItem()
                 // Search is a toolbar item of its own rather than `.searchable`, which always sits at the toolbar's
                 // trailing end: over the inspector while it's open. Here it stays with the other actions on every screen.
@@ -243,7 +243,7 @@ struct RootView: View {
                 if model.section.isTable { toolbarGap(.flexible); ToolbarItem(placement: .primaryAction) { inspectorButton.toolbarTrailing() }.plainToolbarItem() }
                 else if model.peek != nil {
                     toolbarGap(.flexible)
-                    ToolbarItem(placement: .primaryAction) { SquareIconButton("xmark", "Close (esc)") { model.closePeek() }.controlSize(.small).toolbarTrailing() }.plainToolbarItem()
+                    ToolbarItem(placement: .primaryAction) { SquareIconButton("xmark", "Close (esc)") { model.closePeek() }.smallControls().toolbarTrailing() }.plainToolbarItem()
                 }
             }
             // Like the sidebar: its piece of the one window backdrop, so the inspector continues the window instead of
@@ -296,7 +296,7 @@ struct RootView: View {
         .task { DumpStore.shared.start(roots: model.stacks.stacks.map(\.root)) } // dumps keep arriving while Devtop is open
         .modifier(PortMoveHost(stacks: model.stacks))
         .onReceive(NotificationCenter.default.publisher(for: Tour.open)) { n in
-            if n.object as? String == "welcome" { welcome = true } else if n.object as? String == "close" { welcome = false; model.whatsNew = nil }
+            if n.object as? String == "welcome" { welcome = true } else if n.object as? String == "close" { welcome = false; model.whatsNew = nil; demoSheet = nil }
             // Screenshots: "palette", "palette:shop", "launch".
             if Demo.on, let o = n.object as? String {
                 if o.hasPrefix("palette") { model.paletteSeed = o.split(separator: ":").dropFirst().first.map(String.init); model.palette = true }
@@ -347,7 +347,7 @@ extension RootView {
 
     var inspectorButton: some View {
         SquareIconButton("sidebar.right", "Show or hide the inspector (⌥⌘I)") { model.inspector.toggle() }
-            .controlSize(.small).keyboardShortcut("i", modifiers: [.command, .option])
+            .smallControls().keyboardShortcut("i", modifiers: [.command, .option])
     }
 }
 
@@ -568,10 +568,10 @@ struct Overview: View {
         ScrollView {
             VStack(alignment: .leading, spacing: Metrics.section) {
                 Sections {
+                SystemStrip(model: model, live: model.live)
                 GettingStartedCard(model: model, stacks: model.stacks, digests: model.digests, domains: model.localDomains, mail: model.mail, modules: model.modules)
                 ResumeBanner(model: model, stacks: model.stacks, live: model.live)
                 if Module.stacks.isOn { LaunchStrip(model: model, stacks: model.stacks, live: model.live) }
-                SystemStrip(model: model, live: model.live)
                 OverviewBody(model: model, store: model.digests, docker: model.docker, domains: model.domains, wide: width >= 1080, sideWidth: min(420, max(320, width * 0.28)))
                 }
             }.padding(Metrics.page)
@@ -929,7 +929,7 @@ struct ServerCard: View, Equatable {
                     if !DevServer.isService(server.proc) || [80, 443, 8080].contains(server.port) { IconButton("safari", "Open in browser") { server.url.map { _ = NSWorkspace.shared.open($0) } } }
                     if !DevServer.isContainerHost(server.proc) { IconButton("text.alignleft", "Logs") { model.showLogs(server.proc.project.map { "\($0) :\(server.port)" } ?? server.proc.label, proc: server.proc, root: server.proc.projectRoot) } }
                     if container != nil || !DevServer.isContainerHost(server.proc) { IconButton("stop.circle", "Stop server") { model.stopServer(server) } }
-                }.buttonStyle(.borderless)
+                }
             }
         }
         .card(fill: true)
@@ -978,7 +978,7 @@ struct Inspector: View {
                         Button("Stop…") { model.stop([p], what: p.label, force: false) }.destructiveAction()
                         Button("Stop with Children…") { model.stopTree(p) }.destructiveAction()
                         Button("Logs") { model.showLogs(p.label, proc: p, root: p.projectRoot) }
-                    }.controlSize(.small).secondaryAction()
+                    }.smallControls().secondaryAction()
                     UsageGraphs(proc: p, detail: store.detail)
                     ProcessFacts(proc: p, store: store)
                 }.padding(Metrics.page).frame(maxWidth: .infinity, alignment: .leading)
@@ -1055,7 +1055,7 @@ struct MenuPanel: View {
                 Spacer()
                 Button("Hide from Menu Bar") { shown = false }.secondaryAction()
                 Button("Quit") { NSApp.terminate(nil) }.secondaryAction()
-            }.controlSize(.small)
+            }.smallControls()
         }
         .padding(16).frame(width: 340)
     }
@@ -1105,7 +1105,7 @@ struct ToolbarSearch: View {
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
             TextField("Search", text: $text).help("Search by name, or filter: port:3000  project:name  cpu>20  mem>500")
-                .textFieldStyle(.plain).focused(focus).onSubmit(submit)
+                .plainField().focused(focus).onSubmit(submit)
                 .onExitCommand { text = ""; focus.wrappedValue = false }
             if !text.isEmpty {
                 Button { text = "" } label: { Image(systemName: "xmark.circle.fill") }
@@ -1114,7 +1114,7 @@ struct ToolbarSearch: View {
         }
         .padding(.horizontal, 9)
         .frame(width: 240, height: Metrics.smallControl)
-        .modifier(ControlBox())
+        .controlBox()
         .accessibilityElement(children: .contain).accessibilityLabel("Search")
     }
 }

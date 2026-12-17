@@ -248,12 +248,7 @@ extension DevtopTools {
     static func projectHealth(_ a: [String: Any], _ env: Env) throws -> String {
         let root = try projectRoot(a, env)
         typealias Check = ProjectHealth.Check
-        var checks: [(check: Check, folder: String)] = []
-        for part in ProjectPart.read(root) {
-            let dir = part.folder.isEmpty ? root : root + "/" + part.folder
-            let report = EnvCheck.check(dir) { EnvCheck.installed($0, in: dir) }
-            checks += ProjectHealth.files(dir, env: report).map { ($0, part.folder) }
-        }
+        var checks: [(check: Check, folder: String)] = ProjectHealth.all(root, parts: env.stacks().first { $0.root == root }?.parts ?? [])
         // Each saved part's program, found the way Devtop starts it.
         checks += commandChecks(env.stacks().first { $0.root == root }?.parts ?? [], root: root, env: env.partEnv()).map { ($0, "") }
         // Background parts its code needs.

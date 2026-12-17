@@ -106,7 +106,7 @@ struct GitTab: View {
         let shown = allRepos ? sorted : Array(sorted.prefix(6)), pull = all.filter(GitWorkStore.pullable).count, push = all.filter(GitWorkStore.pushable), waiting = all.filter(\.needsAttention).count
         return SectionCard(title: "Repositories", detail: "\(all.count) · " + (waiting == 0 ? "nothing waiting" : "\(waiting) with work to finish")) {
             HStack(spacing: 8) {
-                if let w = store.sweep { ProgressView().controlSize(.small); Text("\(w.done) of \(w.of)").font(.caption).monospacedDigit().foregroundStyle(.secondary) }
+                if let w = store.sweep { Spinner(); Text("\(w.done) of \(w.of)").font(.caption).monospacedDigit().foregroundStyle(.secondary) }
                 if pull > 0 { Button("Pull \(pull)") { store.pullAll(all.map { (project, $0) }, of: project) }.secondaryAction().help("Brings in the remote's commits for the repositories with nothing changed here") }
                 if !push.isEmpty {
                     Button("Push \(push.count)…") {
@@ -117,7 +117,7 @@ struct GitTab: View {
                     }.secondaryAction().help("Pushes every repository that has commits for a branch already on its remote")
                 }
                 Button("Fetch All") { store.fetchAll(all.map { (project, $0) }, of: project) }.secondaryAction().help("Asks each remote what's new. Your files aren't changed.")
-            }.controlSize(.small).disabled(store.sweep != nil)
+            }.disabled(store.sweep != nil)
         } content: {
             VStack(spacing: 0) {
                 ForEach(shown) { s in
@@ -145,7 +145,7 @@ struct GitTab: View {
                             Text(startProblem ?? "Not in git, unlike the others: its changes aren't kept or shared").font(.caption).foregroundStyle(.secondary).lineLimit(2)
                         }
                         Spacer(minLength: 8)
-                        Button("Start Using Git") { start(project + "/" + f) }.secondaryAction().controlSize(.small).help("Makes \(f) a repository of its own. Nothing is committed or sent anywhere.")
+                        Button("Start Using Git") { start(project + "/" + f) }.secondaryAction().help("Makes \(f) a repository of its own. Nothing is committed or sent anywhere.")
                     }
                 }
             }
@@ -186,7 +186,7 @@ struct SyncMark: View {
     let id: String
     @ObservedObject private var store = GitWorkStore.shared
     var body: some View {
-        if let b = store.busy[id] { HStack(spacing: 6) { ProgressView().controlSize(.mini); Text(b.label).font(.caption).foregroundStyle(.secondary) }.fixedSize() }
+        if let b = store.busy[id] { HStack(spacing: 6) { Spinner(.mini); Text(b.label).font(.caption).foregroundStyle(.secondary) }.fixedSize() }
         else if let r = store.synced[id] {
             Label(r.text, systemImage: r.tone == .warning ? "exclamationmark.triangle.fill" : "checkmark").font(.caption.weight(.medium)).lineLimit(1)
                 .foregroundStyle(Color(nsColor: r.tone.color)).help("\(r.text), \(r.at.formatted(date: .omitted, time: .shortened))")
@@ -203,7 +203,7 @@ private struct AppsCard: View {
         let sorted = s.apps.filter { !$0.quiet } + s.apps.filter(\.quiet), shown = all ? sorted : Array(sorted.prefix(8))
         let shared = s.files.filter { GitApp.of($0.path, s.apps.map(\.folder)) == nil }.count
         SectionCard(title: "Monorepo", detail: "\(s.apps.count) \(s.apps.count == 1 ? "app" : "apps"), one repository") {
-            if app != nil { Button("Show Everything") { app = nil }.buttonStyle(.link) }
+            if app != nil { Button("Show Everything") { app = nil }.linkAction() }
             Image(systemName: "info.circle").foregroundStyle(.tertiary).help("All of them share one branch, so pulling, pushing and switching are for all at once. Commits can be for one app: pick it, and Changes and History keep to it.")
         } content: {
             VStack(spacing: 0) {
@@ -261,9 +261,9 @@ private struct RepoHeader: View {
                 }
                 Spacer(minLength: 8)
                 if let busy {
-                    ProgressView().controlSize(.small)
+                    Spinner()
                     Text(busy.label).font(.callout).foregroundStyle(.secondary).fixedSize()
-                    if ["Fetching…", "Pulling…", "Pushing…", "Committing…"].contains(busy.label) { Button("Stop") { store.stop(s.id) }.secondaryAction().controlSize(.small) }
+                    if ["Fetching…", "Pulling…", "Pushing…", "Committing…"].contains(busy.label) { Button("Stop") { store.stop(s.id) }.secondaryAction().smallControls() }
                 } else { buttons(locked) }
             }
             if s.repo.kind == .enclosing {
@@ -401,7 +401,7 @@ private struct AfterCard: View {
             let left = items.filter { $0.what.command != nil && $0.state == .waiting }
             SectionCard(title: "The code changed", detail: "what it needs now") {
                 HStack(spacing: 8) {
-                    if left.count > 1 { Button("Do All") { Task { for i in left { await store.run(s.id, i) }; if !running.isEmpty { restart(running) } } }.secondaryAction().controlSize(.small).help("Runs each in order, then restarts what's running") }
+                    if left.count > 1 { Button("Do All") { Task { for i in left { await store.run(s.id, i) }; if !running.isEmpty { restart(running) } } }.secondaryAction().help("Runs each in order, then restarts what's running") }
                     IconButton("xmark", "Close") { store.dismissAfter(s.id) }
                 }
             } content: {
@@ -409,7 +409,7 @@ private struct AfterCard: View {
                     ForEach(items) { i in
                         row(symbol(i.what.kind), i.what.title, i.what.command.map { "\(i.what.detail) · \($0)" } ?? i.what.detail, failed: { if case .failed(let m) = i.state { m } else { nil } }()) {
                             switch i.state {
-                            case .working: ProgressView().controlSize(.small)
+                            case .working: Spinner()
                             case .done: StatusTag("Done", .good)
                             default:
                                 if i.what.command == nil { Button("Open Health") { model.openProject(project, tab: .health) }.secondaryAction() }
@@ -452,7 +452,7 @@ private struct AfterCard: View {
                 Text(failed ?? text).font(.caption).foregroundStyle(failed == nil ? Color.secondary : Color(nsColor: Tone.critical.color)).lineLimit(failed == nil ? 1 : 4).truncationMode(.middle).textSelection(.enabled)
             }
             Spacer(minLength: 8)
-            button().controlSize(.small)
+            button().smallControls()
         }.padding(.horizontal, Metrics.cardPadding).padding(.vertical, 10)
     }
 }
@@ -525,8 +525,8 @@ private struct ChangesView: View {
             SectionCard(title: only.map { "Changed in \($0)" } ?? "Changed files", detail: "\(on.count) of \(n) ticked") {
                 HStack(spacing: 8) {
                     if pieces { MenuPicker(options: [true, false], selection: $asStaged) { $0 ? "What's staged" : "Whole files" }.help("Some files are staged piece by piece. Commit just those pieces, or every change in the files you tick.") }
-                    if !staged { Button(on.count == n ? "Untick All" : "Tick All") { store.tick(s, files, on.count != n) }.buttonStyle(.link) }
-                    MoreMenu(help: "More") { Button("Discard Ticked…") { GitAsk.discard(s, project, ticked, model) }.disabled(on.isEmpty || staged || locked) }.controlSize(.small)
+                    if !staged { Button(on.count == n ? "Untick All" : "Tick All") { store.tick(s, files, on.count != n) }.linkAction() }
+                    MoreMenu(help: "More") { Button("Discard Ticked…") { GitAsk.discard(s, project, ticked, model) }.disabled(on.isEmpty || staged || locked) }
                 }
             } content: {
                 LazyVStack(spacing: 0) {
@@ -538,7 +538,7 @@ private struct ChangesView: View {
                                 Spacer()
                                 if !staged {
                                     let whole = g.files.allSatisfy { on.contains($0.path) || $0.blocked != nil }
-                                    Button(whole ? "Untick" : "Tick") { store.tick(s, g.files, !whole) }.buttonStyle(.link).font(.caption)
+                                    Button(whole ? "Untick" : "Tick") { store.tick(s, g.files, !whole) }.linkAction().font(.caption)
                                 }
                             }
                             .padding(.horizontal, Metrics.cardPadding).padding(.vertical, 7).background(Color.primary.opacity(0.03))
@@ -584,7 +584,7 @@ private struct ChangesView: View {
             if let c = f.count { Text("\(c) \(c == 1 ? "file" : "files")").font(.caption).foregroundStyle(.secondary).fixedSize() }
             if let a = f.added, let r = f.removed { PlusMinus(added: a, removed: r) }
             if f.kind == .conflicted, s.operation == .merge {
-                Button("Settled") { let repo = s.repo; Task { _ = await store.perform(s, project, label: "Checking…", done: nil) { try GitWork.markResolved(repo, f) } } }.secondaryAction().controlSize(.small).disabled(store.busy[s.id] != nil)
+                Button("Settled") { let repo = s.repo; Task { _ = await store.perform(s, project, label: "Checking…", done: nil) { try GitWork.markResolved(repo, f) } } }.secondaryAction().disabled(store.busy[s.id] != nil)
                     .help("Checks that no conflict markers are left, then marks it as settled")
             }
             Image(systemName: open == f.path ? "chevron.down" : "chevron.right").font(.caption).foregroundStyle(.tertiary)
@@ -631,7 +631,7 @@ struct CommitBox: View {
         let text = Binding(get: { store.drafts[s.id] ?? "" }, set: { store.drafts[s.id] = $0 }), first = text.wrappedValue.split(separator: "\n", omittingEmptySubsequences: false).first ?? ""
         let can = !files.isEmpty && !text.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && store.busy[s.id] == nil && s.branch != nil
         VStack(alignment: .leading, spacing: 10) {
-            TextField("What changed, and why", text: text, axis: .vertical).textFieldStyle(.plain).lineLimit(2...8).padding(9).modifier(ControlBox())
+            TextField("What changed, and why", text: text, axis: .vertical).lineLimit(2...8).padding(.vertical, 5).inputField()
             HStack(spacing: 8) {
                 if first.count > 72 { Text("The first line is long (\(first.count)). Put details below it.").font(.caption).foregroundStyle(.secondary) }
                 else if let f = files.first(where: { $0.warning != nil }) { Label("\((f.path as NSString).lastPathComponent) is included", systemImage: "eye.slash").font(.caption).foregroundStyle(Color(nsColor: Tone.warning.color)) }
@@ -655,7 +655,7 @@ struct DiffBox: View {
     var body: some View {
         let lines = diff?.lines ?? []
         Group {
-            if diff == nil { ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(14) }
+            if diff == nil { Spinner().frame(maxWidth: .infinity).padding(14) }
             else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
@@ -715,7 +715,7 @@ private struct HistoryView: View {
                                 Spacer(minLength: 8)
                                 if c.local { StatusTag("Not pushed", .info) }
                                 if c.id == commits.first?.id, c.parents == 1, c.local || s.remotes.isEmpty, app.isEmpty, s.repo.scope.isEmpty {
-                                    Button("Take Back") { store.undoCommit(s, project) }.secondaryAction().controlSize(.small).disabled(store.busy[s.id] != nil || s.operation != nil).help("Undoes this commit and keeps its changes, to fix the message or add a file")
+                                    Button("Take Back") { store.undoCommit(s, project) }.secondaryAction().disabled(store.busy[s.id] != nil || s.operation != nil).help("Undoes this commit and keeps its changes, to fix the message or add a file")
                                 }
                             }
                             .contextMenu {
@@ -724,7 +724,7 @@ private struct HistoryView: View {
                             }
                             if open == c.id { detail(c); RowDivider() }
                         }
-                        if commits.count >= limit { Button("Show Older") { limit += 100 }.buttonStyle(.link).padding(.vertical, 10) }
+                        if commits.count >= limit { Button("Show Older") { limit += 100 }.linkAction().padding(.vertical, 10) }
                     }
                 }
             }
@@ -775,7 +775,7 @@ private struct BranchesView: View {
             SectionCard(title: "Branches", detail: "\(list.count)") {
                 HStack(spacing: 8) {
                     if list.count > 8 { SearchInput("Find a branch", text: $find).frame(maxWidth: 180) }
-                    Button("New Branch…") { naming = true }.secondaryAction().controlSize(.small).disabled(locked || s.head == nil)
+                    Button("New Branch…") { naming = true }.secondaryAction().disabled(locked || s.head == nil)
                 }
             } content: {
                 VStack(spacing: 0) {
@@ -804,9 +804,9 @@ private struct BranchesView: View {
             if b.behind > 0 { Chip("arrow.down", "\(b.behind)", .info, help: "Commits to pull").fixedSize() }
             if b.gone { Chip("", "Deleted on the remote", .neutral).fixedSize() }
             if let f = b.folder {
-                Button("Open") { model.openProject(f) }.secondaryAction().controlSize(.small).help("Checked out in \((f as NSString).abbreviatingWithTildeInPath); a branch can only be open in one folder")
+                Button("Open") { model.openProject(f) }.secondaryAction().help("Checked out in \((f as NSString).abbreviatingWithTildeInPath); a branch can only be open in one folder")
             } else if !b.current {
-                Button("Switch") { switchTo(b) }.secondaryAction().controlSize(.small).disabled(locked)
+                Button("Switch") { switchTo(b) }.secondaryAction().disabled(locked)
             }
             MoreMenu(help: "More") {
                 Button("Copy Name") { Format.copy(b.name) }
@@ -815,7 +815,7 @@ private struct BranchesView: View {
                     Divider()
                     Button("Delete…") { delete(b) }.disabled(locked)
                 }
-            }.controlSize(.small)
+            }
         }
     }
     private func switchTo(_ b: GitWork.Branch) {
@@ -911,7 +911,7 @@ private struct SetAsideView: View {
                                 }
                                 Spacer(minLength: 8)
                                 Button("Bring Back") { let r = s.repo; Task { _ = await store.perform(s, project, label: "Bringing them back…", done: ("Your changes are back", "")) { try GitWork.bringBack(r, x) } } }
-                                    .secondaryAction().controlSize(.small).disabled(locked).help(x.branch != nil && x.branch != s.branch ? "Puts them into \(s.place). They were left on \(x.branch!)." : "Puts them back into your files")
+                                    .secondaryAction().disabled(locked).help(x.branch != nil && x.branch != s.branch ? "Puts them into \(s.place). They were left on \(x.branch!)." : "Puts them back into your files")
                             }
                         }
                     }
@@ -926,7 +926,7 @@ private struct SetAsideView: View {
                                 Text(c.date.formatted(date: .abbreviated, time: .shortened))
                                 Text(String(c.ref.dropFirst(Checkpoint.prefix.count)).components(separatedBy: "/").first ?? "").font(.callout).foregroundStyle(.secondary).lineLimit(1)
                                 Spacer(minLength: 8)
-                                Button("Restore…") { restore(c) }.secondaryAction().controlSize(.small).disabled(locked)
+                                Button("Restore…") { restore(c) }.secondaryAction().disabled(locked)
                             }
                         }
                     }

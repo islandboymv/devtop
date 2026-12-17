@@ -12,7 +12,7 @@ struct ServerDetail: View {
         VStack(alignment: .leading, spacing: 14) {
             if let t = store.trouble[host.alias] { trouble(t) }
             else if let h = store.health[host.alias] { health(h) }
-            else { HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Signing in…").foregroundStyle(.secondary) }.frame(height: 40) }
+            else { HStack(spacing: 8) { Spinner(); Text("Signing in…").foregroundStyle(.secondary) }.frame(height: 40) }
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -64,12 +64,12 @@ struct ServerDetail: View {
             if !services.isEmpty {
                 label("Bring here") {
                     ForEach(services, id: \.port) { s in
-                        ActionButton(s.name, symbol: "arrow.left.arrow.right") { forward(s.port) }.controlSize(.small).help("Reach its \(s.name) as a port on this Mac, through ssh")
+                        ActionButton(s.name, symbol: "arrow.left.arrow.right") { forward(s.port) }.smallControls().help("Reach its \(s.name) as a port on this Mac, through ssh")
                     }
                 }
             }
             if !h.failed.isEmpty {
-                label("Failed") { ForEach(h.failed.prefix(4), id: \.self) { f in ActionButton(f, symbol: "text.alignleft") { SSHOpen.service(host, f) }.controlSize(.small).help("Shows its log in your terminal") } }
+                label("Failed") { ForEach(h.failed.prefix(4), id: \.self) { f in ActionButton(f, symbol: "text.alignleft") { SSHOpen.service(host, f) }.smallControls().help("Shows its log in your terminal") } }
             }
         }
         if !h.containers.isEmpty {
@@ -81,12 +81,12 @@ struct ServerDetail: View {
                         Text(c.image).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                         Spacer(minLength: 8)
                         Text(c.status).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                        ActionButton("Logs", symbol: "text.alignleft") { SSHOpen.container(host, c.name) }.controlSize(.small).help("Follows its log in your terminal")
+                        ActionButton("Logs", symbol: "text.alignleft") { SSHOpen.container(host, c.name) }.smallControls().help("Follows its log in your terminal")
                     }.padding(.horizontal, 10).padding(.vertical, 6)
                     if c.id != h.containers.prefix(12).last?.id { RowDivider() }
                 }
                 if h.containers.count > 12 { Text("and \(h.containers.count - 12) more").font(.caption).foregroundStyle(.secondary).padding(.vertical, 6) }
-            }.modifier(ControlBox())
+            }.outlinedBox()
         }
         HStack(spacing: 8) {
             ForEach(links.projects(on: host.alias), id: \.self) { r in
@@ -94,7 +94,7 @@ struct ServerDetail: View {
             }
             ActionButton("Check Again", symbol: "arrow.clockwise") { Task { await store.look(host) } }.disabled(store.asking.contains(host.alias))
             Text("Checked \(h.at.formatted(date: .omitted, time: .shortened))").font(.caption).foregroundStyle(.tertiary)
-        }.controlSize(.small)
+        }.smallControls()
     }
     private func gauge(_ title: String, _ share: Double?, _ text: String, warn: Double, full: Double) -> some View {
         VStack(alignment: .leading, spacing: 5) {
@@ -206,7 +206,7 @@ struct SSHKeysCard: View {
                                 Divider()
                                 Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: k.path)]) }
                             }
-                        }.controlSize(.small)
+                        }
                     }
                 }
             }
@@ -270,11 +270,11 @@ struct ProjectServerCard: View {
                             Menu("Change Server") { choices }
                             Button("Remove from Project") { links.set(root, nil) }
                         }
-                    }.controlSize(.small)
+                    }
                 } else {
                     Text(store.loaded ? "\(l.server) is no longer in your SSH config" : l.server).foregroundStyle(.secondary)
                     Spacer(minLength: 8)
-                    if store.loaded { MoreMenu { Menu("Change Server") { choices }; Button("Remove from Project") { links.set(root, nil) } }.controlSize(.small) }
+                    if store.loaded { MoreMenu { Menu("Change Server") { choices }; Button("Remove from Project") { links.set(root, nil) } } }
                 }
             }
         }
@@ -294,7 +294,7 @@ struct ProjectServerCard: View {
                         if named != nil || seen != nil { Menu("Another Server") { choices } }
                         Button("Don't Ask for This Project") { hidden += (hidden.isEmpty ? "" : "\n") + root }
                     }
-                }.controlSize(.small)
+                }
             }
         }
     }

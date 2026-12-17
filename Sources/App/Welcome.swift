@@ -73,8 +73,7 @@ struct LineupCard: View {
                 Group {
                     if let slug = kind.logo, let img = Icons.logoTile(slug, side: 30) { Image(nsImage: img) }
                     else {
-                        Image(systemName: kind.symbol).font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
-                            .frame(width: 30, height: 30).background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        SymbolMark(kind.symbol)
                     }
                 }
                 VStack(alignment: .leading, spacing: 2) {
@@ -86,9 +85,7 @@ struct LineupCard: View {
                     .foregroundStyle(on ? Color.accentColor : Color.secondary.opacity(0.5))
             }
             .padding(10).frame(maxWidth: .infinity, minHeight: 58, alignment: .topLeading)
-            .background(Color.primary.opacity(on ? 0.06 : hovering ? 0.035 : 0.015), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(on ? Color.accentColor.opacity(0.7) : Color(nsColor: Theme.controlBorder), lineWidth: on ? 1.5 : 1))
-            .contentShape(Rectangle())
+            .choiceBox(on, hovering: hovering)
         }
         .buttonStyle(.plain).onHover { hovering = $0 }
         .accessibilityAddTraits(on ? .isSelected : [])

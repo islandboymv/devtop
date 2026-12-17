@@ -111,7 +111,7 @@ struct ProjectCICard: View {
                 if c.state != .queued, c.state != .waiting {
                     SquareIconButton("text.alignleft", log ? "Hide the log" : "Show the log") {
                         if log { opened.remove(c.id); shut.insert(c.id) } else { opened.insert(c.id); shut.remove(c.id) }
-                    }.controlSize(.small)
+                    }
                 }
                 Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
             }.help("Opens its jobs and steps")

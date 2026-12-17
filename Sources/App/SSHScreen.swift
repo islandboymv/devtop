@@ -71,7 +71,7 @@ struct SSHScreen: View {
                 }
                 ActionButton("Add Server", symbol: "plus") { adding = NewServer() }
                 MoreMenu { Button("Open ~/.ssh/config") { SSHOpen.config() } }
-            }.controlSize(.small)
+            }
         } content: {
             if store.hosts.isEmpty {
                 HStack(spacing: 12) {
@@ -103,7 +103,7 @@ struct SSHScreen: View {
             }
             ForEach(links.projects(on: h.alias).prefix(3), id: \.self) { r in Chip("folder", (r as NSString).lastPathComponent, .neutral, help: "Deployed here") }
             Spacer(minLength: 8)
-            if store.asking.contains(h.alias) { ProgressView().controlSize(.small) }
+            if store.asking.contains(h.alias) { Spinner() }
             else if let w = store.word(h) { StatusTag(w.text, w.tone).help(w.help) }
             HStack(spacing: 6) {
                 SquareIconButton("terminal", "Connect in \(Integrations.terminal?.name ?? "Terminal")") { SSHOpen.connect(h) }
@@ -116,7 +116,7 @@ struct SSHScreen: View {
                     Divider()
                     Button("Show in SSH Config") { SSHOpen.config(h.file) }
                 }
-            }.controlSize(.small)
+            }
             Image(systemName: on ? "chevron.down" : "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary).frame(width: 12)
         }.help(on ? "" : "Shows how it's doing")
     }
@@ -137,7 +137,7 @@ struct SSHScreen: View {
                                 Button("Copy Address") { Format.copy(k.address) }
                                 Button("Hide") { hidden += (hidden.isEmpty ? "" : "\n") + k.id }
                             }
-                        }.controlSize(.small)
+                        }
                     }
                 }
                 if known.count > 5 { ShowAllButton(count: known.count, expanded: everyKnown) { everyKnown.toggle() } }
@@ -176,7 +176,7 @@ struct SSHScreen: View {
                                 } else if let pr = t.proc {
                                     SquareIconButton("stop.fill", "Close this tunnel", tone: .critical) { model.stop([pr], what: "the tunnel to \(t.host)", force: false) }
                                 }
-                            }.controlSize(.small).frame(width: 70, alignment: .trailing)
+                            }.frame(width: 70, alignment: .trailing)
                         }
                     }
                 }

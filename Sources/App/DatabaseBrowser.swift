@@ -119,7 +119,7 @@ struct DatabaseBrowser: View {
     private var queryBox: some View {
         VStack(alignment: .trailing, spacing: 6) {
             TextEditor(text: $sql).font(.body.monospaced()).scrollContentBackground(.hidden)
-                .padding(6).frame(height: 110).modifier(ControlBox())
+                .padding(6).frame(height: 110).outlinedBox()
             HStack {
                 Text("One statement that reads: SELECT, WITH, SHOW or EXPLAIN.").font(.caption).foregroundStyle(.secondary)
                     .help("The connection is read only on the server too, so nothing can be changed from here, even by mistake.")
@@ -185,7 +185,7 @@ struct DatabaseBrowser: View {
                 ActionButton("Save CSV…", symbol: "square.and.arrow.down") { save(r) }
             }
         }
-        .controlSize(.small)
+        .smallControls()
     }
 
     private func summary(_ r: DBBrowser.Result) -> String {

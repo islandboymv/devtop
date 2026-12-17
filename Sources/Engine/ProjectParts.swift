@@ -57,7 +57,7 @@ public struct ProjectPart: Sendable, Equatable, Identifiable {
             let dir = f.isEmpty ? root : root + "/" + f
             // The development files too, in the order Next.js and Vite apply them (a later one wins): front ends keep the API's address there.
             let text = [".env", ".env.development", ".env.local", ".env.development.local"].compactMap { try? String(contentsOfFile: dir + "/" + $0, encoding: .utf8) }.joined(separator: "\n")
-            var part = ProjectPart(folder: f, databases: ProjectDB.parse(text, project: (root as NSString).lastPathComponent), mail: MailSetting.parse(text))
+            var part = ProjectPart(folder: f, databases: ProjectDB.parse(text, project: (root as NSString).lastPathComponent, redisInCode: RedisInCode.found(dir)), mail: MailSetting.parse(text))
             part.calls = calls(text)
             return part
         }

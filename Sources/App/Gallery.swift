@@ -51,7 +51,7 @@ struct ComponentGallery: View {
                 Block(title: "Status and tags") {
                     VStack(alignment: .leading, spacing: 12) {
                         row("StatusTag") { StatusTag("Running", .good); StatusTag("Starting", .info); StatusTag("Not running", .warning); StatusTag("Failed", .critical); StatusTag("Off", .neutral) }
-                        row("Pill") { Pill("Working", .good); Pill("Idle", .neutral); Pill("Trusted", .good); Pill("Public", .critical) }
+                        row("Boxes") { Text("Chosen").padding(8).choiceBox(true); Text("Not chosen").padding(8).choiceBox(false); Text("Crashed").padding(8).tonedBox(.critical); Text("Plain").padding(8).outlinedBox(); Spinner(); Button("A link") {}.linkAction() }
                         row("Chip") { Chip("lock.fill", "HTTPS", .good); Chip("asterisk", "Any subdomain", .neutral); Chip("exclamationmark.triangle", "Needs :8143", .warning) }
                         row("PortTag") { PortTag(port: 4000); PortTag(port: 443, secure: true); PortTag(port: 1025, label: "SMTP") }
                         row("Dot") { Dot(tone: .good); Dot(tone: .warning); Dot(tone: .critical); Dot(tone: .neutral) }
@@ -64,7 +64,7 @@ struct ComponentGallery: View {
                             Button("Start") {}.startAction(); Button("Stop…") {}.destructiveAction()
                         }
                         row("Small") {
-                            Group { Button("Primary") {}.primaryAction(); Button("Secondary") {}.secondaryAction(); Button("Stop…") {}.destructiveAction() }.controlSize(.small)
+                            Group { Button("Primary") {}.primaryAction(); Button("Secondary") {}.secondaryAction(); Button("Stop…") {}.destructiveAction() }.smallControls()
                         }
                         row("ActionButton") { ActionButton("Open", symbol: "safari") {}; ActionButton("Logs", symbol: "text.alignleft") {}; MoreMenu { Button("More") {} } }
                         row("SquareIcon") { SquareIconButton("stop.fill", "Stop") {}; SquareIconButton("arrow.clockwise", "Restart") {}; MoreMenu { Button("More") {} } }
@@ -116,7 +116,7 @@ struct ComponentGallery: View {
                                 HStack(spacing: 6) {
                                     SquareIconButton(s.2 ? "stop.fill" : "play.fill", s.2 ? "Stop" : "Start") {}
                                     MoreMenu { Button("Open Log") {}; Button("Restart") {} }
-                                }.controlSize(.small).frame(width: Metrics.rowActions, alignment: .trailing)
+                                }.smallControls().frame(width: Metrics.rowActions, alignment: .trailing)
                             }
                         }
                     }
@@ -141,8 +141,8 @@ struct ComponentGallery: View {
                         HStack(spacing: 8) {
                             ActionButton("Open Log", symbol: "doc.text") {}
                             ActionButton("Settings", symbol: "gearshape") {}
-                        }.controlSize(.small)
-                        ActionButton("Stop \(s.0)", symbol: "stop", role: .destructive) {}.controlSize(.small)
+                        }.smallControls()
+                        ActionButton("Stop \(s.0)", symbol: "stop", role: .destructive) {}.smallControls()
                     }.card()
                 }
             }
@@ -150,7 +150,7 @@ struct ComponentGallery: View {
             Block(title: "Tiles, notices and wells") {
                 HStack(alignment: .top, spacing: Metrics.gap) {
                     ActionTile(icon: Icons.logoTile("nodedotjs", side: 30), name: "ActionTile", detail: "A small card for one thing to do, with its button pinned to the bottom.") {
-                        ActionButton("Copy export", symbol: "doc.on.doc") {}.controlSize(.small)
+                        ActionButton("Copy export", symbol: "doc.on.doc") {}.smallControls()
                     }
                     VStack(alignment: .leading, spacing: 10) {
                         Notice(symbol: "exclamationmark.triangle", tone: .warning, title: "Notice", text: "Something worth a look, with what to do about it.")

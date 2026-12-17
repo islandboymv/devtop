@@ -21,7 +21,7 @@ public enum EnvCheck {
         public init(tool: String, wanted: String, file: String, found: String? = nil) { self.tool = tool; self.wanted = wanted; self.file = file; self.found = found }
     }
 
-    static let examples = [".env.example", ".env.sample", ".env.dist", ".env.template", "example.env"]
+    static let examples = [".env.example", ".env.sample", ".env.dist", ".env.template", "example.env", ".env.local.example"]
 
     public static func check(_ root: String, installed: (String) -> String? = { _ in nil }) -> Report {
         var r = Report()
@@ -76,7 +76,10 @@ public enum EnvCheck {
         set("php", (json("composer.json")?["require"] as? [String: Any])?["php"] as? String, "composer.json")
         set("python", line(".python-version"), ".python-version")
         set("ruby", line(".ruby-version"), ".ruby-version")
-        if let go = read(root + "/go.mod").split(whereSeparator: \.isNewline).first(where: { $0.hasPrefix("go ") }) { set("go", String(go.dropFirst(3)), "go.mod") }
+        if let go = read(root + "/go.mod").split(whereSeparator: \.isNewline).first(where: { $0.hasPrefix("go ") }) {
+            // go.mod names the oldest Go that will do, not the one to use.
+            set("go", ">=" + go.dropFirst(3).trimmingCharacters(in: .whitespaces), "go.mod")
+        }
         for l in read(root + "/.tool-versions").split(whereSeparator: \.isNewline) {
             let p = l.split(separator: " ")
             guard p.count >= 2 else { continue }
@@ -86,12 +89,12 @@ public enum EnvCheck {
         return out.values.sorted { $0.tool < $1.tool }
     }
 
-    /// Does a version meet a requirement? Handles "20", "20.11.1", ">=18", ">=18 <21", "^8.2", "~3.11", "8.2.*", "^8.1|^8.2".
+    /// Does a version meet a requirement? Handles "20", "20.11.1", ">=18", ">=18 <21", "^8.2", "~3.11", "8.2.*", "^8.1|^8.2", and a space after the sign (">= 20.4").
     public static func satisfies(_ found: String, _ spec: String) -> Bool {
         let v = parts(found)
         guard !v.isEmpty else { return true }
         for alt in spec.components(separatedBy: "||").flatMap({ $0.components(separatedBy: "|") }) {
-            let terms = alt.split(separator: " ").map(String.init).filter { !$0.isEmpty }
+            let terms = alt.replacingOccurrences(of: #"([<>=^~])\s+"#, with: "$1", options: .regularExpression).split(separator: " ").map(String.init).filter { !$0.isEmpty }
             if !terms.isEmpty, terms.allSatisfy({ term($0, v) }) { return true }
         }
         return false

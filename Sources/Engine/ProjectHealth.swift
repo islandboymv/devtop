@@ -73,7 +73,50 @@ public enum ProjectHealth {
         return false
     }
 
-    public static func files(_ root: String, env: EnvCheck.Report) -> [Check] {
+    /// The folders to check: the project's own, each app found in it, and wherever its saved parts run.
+    public static func folders(_ root: String, parts: [StackPart]) -> [String] {
+        var seen = Set<String>()
+        return ([""] + ProjectPart.read(root).map(\.folder) + parts.map(\.folder)).filter { f in
+            seen.insert(f).inserted && FileManager.default.fileExists(atPath: f.isEmpty ? root : root + "/" + f)
+        }
+    }
+    /// Every file check of a project, each with the folder it's about. The card's badge, the Health page and the tools
+    /// all count these, so they agree.
+    public static func all(_ root: String, parts: [StackPart]) -> [(check: Check, folder: String)] {
+        folders(root, parts: parts).flatMap { f -> [(check: Check, folder: String)] in
+            let dir = f.isEmpty ? root : root + "/" + f
+            var checks = files(dir, env: EnvCheck.check(dir) { EnvCheck.installed($0, in: dir) }, project: root)
+            // Run in containers, an app uses the packages and versions inside them, not this Mac's.
+            let here = parts.filter { $0.folder == f }
+            if !here.isEmpty, here.allSatisfy({ $0.command.hasPrefix("docker ") || $0.command.hasPrefix("docker-compose ") }) {
+                checks.removeAll { ["node", "composer", "python", "ruby"].contains($0.id) || $0.id.hasPrefix("version-") }
+            }
+            return checks.map { ($0, f) }
+        }
+    }
+    /// package.json names something to install, or a workspace whose packages do.
+    static func needsPackages(_ dir: String) -> Bool {
+        guard let j = (try? JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: dir + "/package.json")))) as? [String: Any] else { return true }
+        return ["dependencies", "devDependencies", "optionalDependencies"].contains { !((j[$0] as? [String: Any]) ?? [:]).isEmpty } || isWorkspace(dir)
+    }
+    static func isWorkspace(_ dir: String) -> Bool {
+        if FileManager.default.fileExists(atPath: dir + "/pnpm-workspace.yaml") { return true }
+        return ((try? JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: dir + "/package.json")))) as? [String: Any])?["workspaces"] != nil
+    }
+    static let locks = ["pnpm-lock.yaml", "yarn.lock", "bun.lockb", "bun.lock", "package-lock.json"]
+    /// The app is a package of a workspace further up in the project, which installs for all of them at once. One with a
+    /// lock file of its own installs for itself.
+    static func inWorkspace(_ dir: String, project: String) -> Bool {
+        guard dir.hasPrefix(project + "/"), !locks.contains(where: { FileManager.default.fileExists(atPath: dir + "/" + $0) }) else { return false }
+        var up = (dir as NSString).deletingLastPathComponent
+        while up == project || up.hasPrefix(project + "/") {
+            if isWorkspace(up) { return true }
+            up = (up as NSString).deletingLastPathComponent
+        }
+        return false
+    }
+
+    public static func files(_ root: String, env: EnvCheck.Report, project: String? = nil) -> [Check] {
         let fm = FileManager.default
         func has(_ p: String) -> Bool { fm.fileExists(atPath: root + "/" + p) }
         var out: [Check] = []
@@ -88,7 +131,7 @@ public enum ProjectHealth {
             } else {
                 out.append(Check(id: "env", title: ".env", detail: "Has every setting \(ex) names", ok: true))
             }
-            if env.hasEnv, let e = try? String(contentsOfFile: root + "/.env", encoding: .utf8), let x = try? String(contentsOfFile: root + "/" + ex, encoding: .utf8) {
+            if env.hasEnv, let e = Optional([".env", ".env.local"].compactMap { try? String(contentsOfFile: root + "/" + $0, encoding: .utf8) }.joined(separator: "\n")), let x = try? String(contentsOfFile: root + "/" + ex, encoding: .utf8) {
                 let left = placeholders(env: e, example: x)
                 if !left.isEmpty {
                     out.append(Check(id: "env-values", title: "Settings to fill in",
@@ -117,7 +160,7 @@ public enum ProjectHealth {
         }
 
         // A Laravel API keeps the stock package.json even when no page loads its assets: only count it when a view does.
-        if has("package.json"), !has("artisan") || usesAssets(root) {
+        if has("package.json"), !has("artisan") || usesAssets(root), needsPackages(root), !inWorkspace(root, project: project ?? root) {
             let tool = has("pnpm-lock.yaml") ? "pnpm" : has("yarn.lock") ? "yarn" : has("bun.lockb") || has("bun.lock") ? "bun" : "npm"
             let ok = has("node_modules")
             out.append(Check(id: "node", title: "JavaScript packages", detail: ok ? "Installed" : "node_modules is missing", ok: ok, fix: ok ? nil : .command("\(tool) install")))

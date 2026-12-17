@@ -171,7 +171,7 @@ final class DevMCPToolsTests: XCTestCase {
     func testHealthListsProblemsWithFixesAndNoSecrets() throws {
         write("artisan", "<?php\n")
         write("vendor/autoload.php", "<?php\n")
-        write("package.json", "{\"name\":\"orchard\"}")
+        write("package.json", "{\"name\":\"orchard\",\"devDependencies\":{\"vite\":\"8\"}}")
         write("resources/views/app.blade.php", "@vite('resources/js/app.js')")
         write(".env.example", "APP_KEY=\nKEY_A=\nKEY_B=\nDB_CONNECTION=pgsql\n")
         write(".env", "APP_KEY=\nKEY_A=1\nDB_CONNECTION=pgsql\nDB_PORT=5999\nDB_DATABASE=orchard_app\nDB_PASSWORD=supersecret\n")

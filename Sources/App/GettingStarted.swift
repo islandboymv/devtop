@@ -87,7 +87,7 @@ struct GettingStartedCard: View {
             }
             Spacer(minLength: 8)
             if !item.done {
-                Button(item.button) { model.show(item.screen) }.secondaryAction().controlSize(.small)
+                Button(item.button) { model.show(item.screen) }.secondaryAction()
                     .accessibilityLabel("\(item.title): open \(item.screen.rawValue)")
             }
         }

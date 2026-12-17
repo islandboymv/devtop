@@ -358,6 +358,8 @@ struct Digest {
                   let r = localDomains.routes.first(where: { $0.enabled && $0.localPort == port }) else { return nil }
             return (localDomains.settings.httpPort, r.sampleHost)
         }
+        // Asked for at once, not at the first tick of an active window: cards name projects by their address.
+        if Module.domains.isOn { localDomains.refresh() }
         domains.devtopReady = { [unowned self] in Module.domains.isOn && localDomains.running }
         digests.savedUp = { [unowned self] in Module.stacks.isOn ? stacks.isUp($0, procs: live.snapshot?.procs ?? []) : nil }
         stacks.dockerPaused = { [unowned self] in Module.docker.isOn && docker.paused }

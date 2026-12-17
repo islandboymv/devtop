@@ -100,7 +100,7 @@ struct BranchPreviewSheet: View {
             ForEach(steps) { s in
                 HStack(spacing: 8) {
                     switch s.state {
-                    case .working: ProgressView().controlSize(.small).frame(width: 16)
+                    case .working: Spinner().frame(width: 16)
                     case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(Color(nsColor: Tone.good.color)).frame(width: 16)
                     case .failed: Image(systemName: "xmark.circle.fill").foregroundStyle(Color(nsColor: Tone.critical.color)).frame(width: 16)
                     case .skipped: Image(systemName: "minus.circle").foregroundStyle(.secondary).frame(width: 16)
@@ -223,9 +223,9 @@ struct BranchPreviewsRow: View {
                                     Text(p.folder.replacingOccurrences(of: NSHomeDirectory(), with: "~")).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                                 }
                                 Spacer()
-                                if working == p.id { ProgressView().controlSize(.small) }
-                                Button("Open") { model.openProject(p.folder) }.controlSize(.small).secondaryAction()
-                                Button("Remove…") { remove(p) }.controlSize(.small).destructiveAction()
+                                if working == p.id { Spinner() }
+                                Button("Open") { model.openProject(p.folder) }.smallControls().secondaryAction()
+                                Button("Remove…") { remove(p) }.smallControls().destructiveAction()
                             }
                             .padding(.vertical, 8)
                             if p.id != previews.last?.id { Divider() }

@@ -129,7 +129,7 @@ struct SidePanel: View {
                 }
                 if let u = tunnel?.url { address(u.replacingOccurrences(of: "https://", with: ""), u, note: "Anyone on the internet can open it here", tone: .critical) }
                 else if web, container != nil || !host {
-                    Button("Share on a Public Link…") { shareRequest = true }.controlSize(.small).secondaryAction()
+                    Button("Share on a Public Link…") { shareRequest = true }.smallControls().secondaryAction()
                         .modifier(ShareFlow(port: s.port, what: "\(name) · :\(s.port)", shares: model.shares, request: $shareRequest))
                 }
             }
@@ -212,7 +212,7 @@ struct SidePanel: View {
         } label: {
             Text("Process details").font(.subheadline.weight(.semibold)).contentShape(Rectangle()).onTapGesture { processOpen.toggle() }
         }
-        Button("Show in Processes") { model.showInProcesses(p.key) }.controlSize(.small).secondaryAction()
+        Button("Show in Processes") { model.showInProcesses(p.key) }.smallControls().secondaryAction()
             .help("Find it in the full list of processes (PID \(p.pid))")
     }
 }

@@ -33,22 +33,23 @@ struct ShareLine: View {
                 Image(systemName: "globe").foregroundStyle(Color(nsColor: Tone.info.color))
                 if let u = s.url {
                     StatusTag("Shared", .info)
-                    Button(u.host ?? u.absoluteString) { NSWorkspace.shared.open(u) }.buttonStyle(.link).lineLimit(1).truncationMode(.middle)
-                    IconButton("doc.on.doc", "Copy link") { Format.copy(u.absoluteString) }
+                    Button(u.host ?? u.absoluteString) { NSWorkspace.shared.open(u) }.linkAction().lineLimit(1).truncationMode(.middle)
+                    SquareIconButton("doc.on.doc", "Copy link") { Format.copy(u.absoluteString) }
                 } else if let p = s.problem {
                     Text(p).foregroundStyle(Color(nsColor: Tone.critical.color)).lineLimit(2)
                 } else if let u = s.pending {
-                    ProgressView().controlSize(.mini); StatusTag("Resolving", .warning)
+                    Spinner(.mini); StatusTag("Resolving", .warning)
                     Text(u.host ?? u.absoluteString).foregroundStyle(.tertiary).lineLimit(1).truncationMode(.middle)
                         .help("Waiting for Cloudflare to publish this name. It opens and is copied once it resolves.")
                 } else {
-                    ProgressView().controlSize(.mini); Text("Starting tunnel…").foregroundStyle(.secondary)
+                    Spinner(.mini); Text("Starting tunnel…").foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 6)
-                Button(s.problem == nil ? "Stop Sharing" : "Dismiss") { shares.stop(port) }.destructiveAction().controlSize(.small)
+                Button(s.problem == nil ? "Stop Sharing" : "Dismiss") { shares.stop(port) }.destructiveAction()
             }
+            .smallControls()
             .font(.caption)
-            .padding(8).background(Color(nsColor: Tone.info.color).opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .padding(8).tonedBox(.info)
         }
     }
 }
@@ -119,7 +120,7 @@ struct PublicLinks: View {
                     Image(systemName: "exclamationmark.triangle").foregroundStyle(Color(nsColor: Tone.warning.color))
                     Text(n).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     Spacer()
-                    Button("Dismiss") { shares.removalNote = nil }.buttonStyle(.link)
+                    Button("Dismiss") { shares.removalNote = nil }.linkAction()
                 }
                 .font(.callout).padding(.horizontal, Metrics.cardPadding).padding(.vertical, 10)
                 RowDivider()
@@ -178,7 +179,7 @@ struct PublicLinks: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             if l.off { StatusTag("Off", .neutral) }
             else if l.ours && l.url == nil && l.problem == nil {
-                HStack(spacing: 6) { ProgressView().controlSize(.mini); StatusTag(l.pending == nil ? "Starting" : "Resolving", .warning) }
+                HStack(spacing: 6) { Spinner(.mini); StatusTag(l.pending == nil ? "Starting" : "Resolving", .warning) }
             } else if l.problem == nil { StatusTag("Public", .critical) }
             HStack(spacing: 6) {
                 if let u = l.url { SquareIconButton("doc.on.doc", "Copy \(u.absoluteString)") { Format.copy(u.absoluteString) } }
@@ -188,8 +189,8 @@ struct PublicLinks: View {
                     }
                 }
                 if l.permanent, let h = l.hostname {
-                    if l.off { Button("Turn On") { shares.setOn(h, true) }.secondaryAction().controlSize(.small) }
-                    else { Button("Turn Off") { shares.setOn(h, false) }.destructiveAction().controlSize(.small).help("Stop serving it; the address stays saved") }
+                    if l.off { Button("Turn On") { shares.setOn(h, true) }.secondaryAction() }
+                    else { Button("Turn Off") { shares.setOn(h, false) }.destructiveAction().help("Stop serving it; the address stays saved") }
                     MoreMenu {
                         Button("Copy Address") { Format.copy("https://" + h) }
                         Button("Point To…") {
@@ -201,7 +202,7 @@ struct PublicLinks: View {
                         Button("Remove Link…", role: .destructive) { removing = h }
                     }
                 } else {
-                    Button("Stop") { stop(l) }.destructiveAction().controlSize(.small)
+                    Button("Stop") { stop(l) }.destructiveAction()
                         .help(l.ours ? "Stop sharing" : "Stop the \(l.kind) process")
                     MoreMenu {
                         if let u = l.url {
@@ -212,6 +213,7 @@ struct PublicLinks: View {
                     }
                 }
             }
+            
         }
     }
 
@@ -340,7 +342,7 @@ struct PhoneSheet: View {
                     .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
             }.frame(maxWidth: .infinity)
         } else {
-            ProgressView().frame(maxWidth: .infinity, minHeight: 120)
+            Spinner().frame(maxWidth: .infinity, minHeight: 120)
         }
     }
 
@@ -484,7 +486,7 @@ struct ShareSheet: View {
                         Toggle("Ask for a password", isOn: $protect).toggleStyle(.checkbox)
                         if protect {
                             TextField("Password", text: $password).inputField().font(.system(.body, design: .monospaced)).frame(width: 220)
-                            Button("New") { password = LinkGate.makePassword() }.controlSize(.small).secondaryAction()
+                            Button("New") { password = LinkGate.makePassword() }.secondaryAction()
                         }
                     }
                     .onChange(of: protect) { _, on in if on && password.isEmpty { password = LinkGate.makePassword() } }
@@ -560,7 +562,7 @@ struct ShareSheet: View {
                 if e.port == port { Label("Already this server's permanent link", systemImage: "checkmark.circle.fill").foregroundStyle(good) }
                 else { Label("In use by your link to \(e.name) (:\(String(e.port))). Move It Here points it at this server instead.", systemImage: "exclamationmark.triangle.fill").foregroundStyle(warn) }
             } else if checking {
-                HStack(spacing: 6) { ProgressView().controlSize(.mini); Text("Checking the name…").foregroundStyle(.secondary) }
+                HStack(spacing: 6) { Spinner(.mini); Text("Checking the name…").foregroundStyle(.secondary) }
             } else if let u = nameUse {
                 switch u {
                 case .free: Label("Available", systemImage: "checkmark.circle.fill").foregroundStyle(good)
@@ -585,8 +587,7 @@ struct ShareSheet: View {
                 Text(detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             .padding(10).frame(maxWidth: .infinity, minHeight: 74, alignment: .topLeading)
-            .contentShape(Rectangle())
-            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(on ? Color.accentColor : Color.secondary.opacity(0.35), lineWidth: on ? 2 : 1))
+            .choiceBox(on)
         }
         .buttonStyle(.plain)
     }
@@ -603,7 +604,7 @@ struct ShareSheet: View {
             }
             HStack(spacing: 4) {
                 Text("Use a domain from the ngrok account signed in on this Mac.").foregroundStyle(.secondary)
-                Button("Sign In with Another Account…") { problem = nil; changingToken = true }.buttonStyle(.link)
+                Button("Sign In with Another Account…") { problem = nil; changingToken = true }.linkAction()
             }.font(.caption)
         }
         if let e = shares.permanent.first(where: { $0.hostname == ngrokHost && $0.port != port }) {
@@ -632,7 +633,7 @@ struct ShareSheet: View {
     @ViewBuilder private var permanentContent: some View {
         if !shares.accountConnected {
             Text("Connect your Cloudflare account once; the free plan is enough. Your browser opens, you sign in and pick the domain. Devtop never sees your password.")
-            if shares.connecting { HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Waiting for you to approve in the browser…").foregroundStyle(.secondary) } }
+            if shares.connecting { HStack(spacing: 8) { Spinner(); Text("Waiting for you to approve in the browser…").foregroundStyle(.secondary) } }
         } else if let note {
             Label(note, systemImage: "info.circle").foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         } else {
@@ -648,14 +649,14 @@ struct ShareSheet: View {
                         FactLine([("Opens", "https://\(sub.isEmpty ? slug : sub).\(domain)"), ("To", "localhost:\(String(port))")])
                         Spacer()
                         Button("Use Another Domain…") { problem = nil; Task { problem = await shares.switchDomain() } }
-                            .buttonStyle(.link).font(.caption).disabled(shares.connecting)
+                            .linkAction().font(.caption).disabled(shares.connecting)
                             .help("Sign in to Cloudflare again and pick another domain. Links you already made keep working.")
                     }
                 } else if shares.findingDomain || shares.connecting {
-                    HStack(spacing: 8) { ProgressView().controlSize(.small); Text(shares.connecting ? "Waiting for you to approve in the browser…" : "Finding your domain…").foregroundStyle(.secondary) }
+                    HStack(spacing: 8) { Spinner(); Text(shares.connecting ? "Waiting for you to approve in the browser…" : "Finding your domain…").foregroundStyle(.secondary) }
                 } else {
                     Text("Couldn't read the connected domain from Cloudflare.").foregroundStyle(.secondary)
-                    Button("Try Again") { Task { await shares.loadDomain() } }.secondaryAction().controlSize(.small)
+                    Button("Try Again") { Task { await shares.loadDomain() } }.secondaryAction().smallControls()
                 }
             }
             Text("Devtop adds a DNS record for this name. It's served while Devtop is open, and anyone with the address can open it.")
@@ -752,8 +753,8 @@ struct ToolUpdate: View {
                         Text(updating ? "Links that are on stay up meanwhile." : "You have \(v).").font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    if updating { ProgressView().controlSize(.small); Text("Updating…").foregroundStyle(.secondary) }
-                    else { Button("Update") { Task { await shares.update(tool) } }.secondaryAction().controlSize(.small).disabled(busy || shares.updatingTool != nil) }
+                    if updating { Spinner(); Text("Updating…").foregroundStyle(.secondary) }
+                    else { Button("Update") { Task { await shares.update(tool) } }.secondaryAction().smallControls().disabled(busy || shares.updatingTool != nil) }
                 }
                 if let p = shares.toolProblem {
                     Text(p).font(.caption).foregroundStyle(Color(nsColor: Tone.critical.color)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
@@ -781,8 +782,8 @@ struct NeedsHomebrew: View {
                     HStack(spacing: 8) {
                         Button("Get Homebrew") { NSWorkspace.shared.open(Brew.site) }.secondaryAction()
                         Button("Download \(tool.rawValue)") { NSWorkspace.shared.open(tool.download) }.secondaryAction()
-                        Button("Check Again") { checked += 1 }.buttonStyle(.link)
-                    }.controlSize(.small)
+                        Button("Check Again") { checked += 1 }.linkAction()
+                    }.smallControls()
                 }
             }
             .padding(10).frame(maxWidth: .infinity, alignment: .leading).well()

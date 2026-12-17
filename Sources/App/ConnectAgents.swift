@@ -65,9 +65,9 @@ struct ConnectAgents: View {
                 SectionCard(title: "Let your agents run your projects", detail: shown.isEmpty ? nil : "\(connected) of \(shown.count) connected") {
                     if waiting.count > 1 {
                         ActionButton("Connect All", symbol: "link", role: .primary) { links.connect(waiting) }
-                            .controlSize(.small).disabled(!links.busy.isEmpty)
+                            .disabled(!links.busy.isEmpty)
                     }
-                    Button("How It Works") { Delegate.current?.model.showSetup(.agents) }.secondaryAction().controlSize(.small).help("Opens the setup guide on connecting agents with MCP")
+                    Button("How It Works") { Delegate.current?.model.showSetup(.agents) }.secondaryAction().help("Opens the setup guide on connecting agents with MCP")
                 } content: { rows(shown, intro: true) }
             }
         }
@@ -89,14 +89,14 @@ struct ConnectAgents: View {
                 }
                 ForEach(shown) { r in row(r) }
                 HoverRow(last: true) {
-                    AppMark(symbol: "plus.square.dashed")
+                    SymbolMark("plus.square.dashed")
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Another app")
                         Text("Any app that takes MCP servers runs: devtop mcp").font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
                     ActionButton("Copy Settings", symbol: "doc.on.doc") { Format.copy(AssistantLink.snippet(binary: links.binary)) }
-                        .controlSize(.small)
+                        
                         .help("Copies Devtop's entry for an app's list of MCP servers: \(AssistantLink.snippet(binary: links.binary))")
                 }
             }
@@ -105,7 +105,7 @@ struct ConnectAgents: View {
     @ViewBuilder private func row(_ r: AgentLinks.Row) -> some View {
         let busy = links.busy.contains(r.id)
         HoverRow {
-            AppMark(symbol: r.app.symbol)
+            SymbolMark(r.app.symbol)
             VStack(alignment: .leading, spacing: 2) {
                 Text(r.app.name)
                 Group {
@@ -122,7 +122,7 @@ struct ConnectAgents: View {
                 .font(.caption).lineLimit(2)
             }
             Spacer(minLength: 8)
-            if busy { ProgressView().controlSize(.small) }
+            if busy { Spinner() }
             else {
                 switch r.state {
                 case .connected:
@@ -130,11 +130,11 @@ struct ConnectAgents: View {
                         Button("Disconnect \(r.app.name)") { links.disconnect(r.app) }
                         Button("Show Settings File") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: r.app.path(home: NSHomeDirectory()))]) }
                     }
-                    .controlSize(.small)
+                    
                 case .elsewhere:
-                    ActionButton("Use This Copy", symbol: "arrow.triangle.2.circlepath") { links.connect([r.app]) }.controlSize(.small)
+                    ActionButton("Use This Copy", symbol: "arrow.triangle.2.circlepath") { links.connect([r.app]) }
                 default:
-                    ActionButton("Connect", symbol: "link") { links.connect([r.app]) }.controlSize(.small)
+                    ActionButton("Connect", symbol: "link") { links.connect([r.app]) }
                 }
             }
         }
@@ -155,15 +155,4 @@ struct ConnectAgents: View {
         .init(symbol: "clock.arrow.circlepath", name: "Checkpoints", text: "Save a copy of the code before a risky change", tools: "save_checkpoint"),
     ]
     static let toolsHelp = "What connected agents can do:\n" + abilities.map { "• \($0.name): \($0.text)" }.joined(separator: "\n") + "\nYour agent's own settings decide which of these it may do without asking you."
-}
-
-/// The square mark beside an app's name.
-private struct AppMark: View {
-    let symbol: String
-    var body: some View {
-        Image(systemName: symbol).font(.system(size: 14, weight: .medium)).foregroundStyle(.secondary)
-            .frame(width: 30, height: 30)
-            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Color(nsColor: Theme.controlBorder)))
-    }
 }

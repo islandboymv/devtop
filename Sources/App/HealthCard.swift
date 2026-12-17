@@ -33,13 +33,13 @@ struct HealthCard: View {
             HStack(spacing: 8) {
                 let fixable = checks.filter { !$0.check.ok && $0.action != nil && !$0.action!.needsConfirming }
                 if fixable.count >= 2 || settingUp {
-                    Button(settingUp ? "Setting Up…" : "Set Up Everything") { setUpAll() }.secondaryAction().controlSize(.small)
+                    Button(settingUp ? "Setting Up…" : "Set Up Everything") { setUpAll() }.secondaryAction()
                         .disabled(settingUp || working != nil)
                         .help("Runs every fix here in order: .env, packages, app key, database, addresses, versions")
                 } else if loaded && checks.allSatisfy(\.check.ok), let st = stacks.stacks.first(where: { $0.root == root }), !isRunning(st) {
-                    Button("Start Project") { LaunchStore.shared.start(st, model: model) }.primaryAction().controlSize(.small)
+                    Button("Start Project") { LaunchStore.shared.start(st, model: model) }.primaryAction()
                 }
-                Button { Task { await load() } } label: { Image(systemName: "arrow.clockwise") }.buttonStyle(.borderless).help("Check again")
+                SquareIconButton("arrow.clockwise", "Check again") { Task { await load() } }
                 MoreMenu(help: "Secrets") {
                     Button("Share Secrets…") { secrets = .share }
                         .help("Encrypt chosen .env settings into \(EnvSecrets.teamFile) with a passphrase, to commit or send to a teammate")
@@ -47,18 +47,18 @@ struct HealthCard: View {
                         let f = root + "/" + EnvSecrets.teamFile
                         secrets = .importing(file: FileManager.default.fileExists(atPath: f) ? f : nil)
                     }.help("Fill missing .env settings from a team secrets file")
-                }.controlSize(.small)
+                }
             }
         } content: {
             VStack(spacing: 0) {
-                if !loaded { ProgressView().controlSize(.small).padding(Metrics.cardPadding) }
+                if !loaded { Spinner().padding(Metrics.cardPadding) }
                 if loaded && bad == 0 && !checks.isEmpty && !expanded {
                     HStack(spacing: 10) {
                         Image(systemName: "checkmark.circle.fill").foregroundStyle(Color(nsColor: Tone.good.color))
                         Text(checks.count == 1 ? "The one check passes" : "All \(checks.count) checks pass").fontWeight(.medium)
                         Text(checks.prefix(4).map(\.check.title).joined(separator: " · ")).foregroundStyle(.secondary).lineLimit(1)
                         Spacer(minLength: 8)
-                        Button("Show Checks") { withAnimation(Motion.content) { expanded = true } }.buttonStyle(.link)
+                        Button("Show Checks") { withAnimation(Motion.content) { expanded = true } }.linkAction()
                     }
                     .font(.callout)
                     .padding(.horizontal, Metrics.cardPadding).padding(.vertical, 12)
@@ -69,7 +69,7 @@ struct HealthCard: View {
                 }
                 if bad == 0 && expanded && checks.count > 1 {
                     RowDivider()
-                    Button("Show Less") { withAnimation(Motion.content) { expanded = false } }.buttonStyle(.link).padding(.vertical, 10).frame(maxWidth: .infinity)
+                    Button("Show Less") { withAnimation(Motion.content) { expanded = false } }.linkAction().padding(.vertical, 10).frame(maxWidth: .infinity)
                 }
                 }
                 if loaded && checks.isEmpty { Text("Nothing to check in this folder.").foregroundStyle(.secondary).padding(Metrics.cardPadding) }
@@ -106,14 +106,14 @@ struct HealthCard: View {
             Text(c.detail).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail).help(c.detail)
             Spacer(minLength: 8)
             if c.id == "packages", Demo.on || !(Self.audits[root]?.audit?.packages.isEmpty ?? true) {
-                Button("Packages…") { showingPackages = true }.secondaryAction().controlSize(.small).help("Each outdated package, with its newest version and an Update button")
+                Button("Packages…") { showingPackages = true }.secondaryAction().smallControls().help("Each outdated package, with its newest version and an Update button")
             }
             if !c.ok, let a = item.action {
                 if case .addPart(let m) = a, working != c.id {
-                    Button("Not Needed") { StackReview.apply([m], to: root, notNeeded: true); stacks.reloadIfChanged(); Task { await load() } }.secondaryAction().controlSize(.small).disabled(working != nil).help("Devtop stops mentioning it for this project")
+                    Button("Not Needed") { StackReview.apply([m], to: root, notNeeded: true); stacks.reloadIfChanged(); Task { await load() } }.secondaryAction().smallControls().disabled(working != nil).help("Devtop stops mentioning it for this project")
                 }
-                if working == c.id { ProgressView().controlSize(.small) }
-                else { Button(label(a)) { run(item, a) }.secondaryAction().controlSize(.small).disabled(working != nil).help(help(a)) }
+                if working == c.id { Spinner() }
+                else { Button(label(a)) { run(item, a) }.secondaryAction().smallControls().disabled(working != nil).help(help(a)) }
             }
         }
         .font(.callout)
@@ -278,16 +278,11 @@ struct HealthCard: View {
         let procs = model.live.snapshot?.procs ?? []
         let stack = stacks.stacks.first { $0.root == r }
         var items = await Task.detached { () -> [Item] in
-            let env = EnvCheck.check(r) { EnvCheck.installed($0, in: r) }
-            var out = ProjectHealth.files(r, env: env).map { Item(check: $0, action: $0.fix.map { .file($0) }) }
             // A monorepo's apps each get their own checks (their .env, packages, app key), named after the app.
-            for part in ProjectPart.read(r) where !part.folder.isEmpty {
-                let dir = r + "/" + part.folder
-                let penv = EnvCheck.check(dir) { EnvCheck.installed($0, in: dir) }
-                out += ProjectHealth.files(dir, env: penv).map { c in
-                    var c = c; c.title = part.name + " · " + c.title
-                    return Item(check: c, action: c.fix.map { .file($0) }, folder: part.folder)
-                }
+            var out = ProjectHealth.all(r, parts: stack?.parts ?? []).map { c, folder -> Item in
+                guard !folder.isEmpty else { return Item(check: c, action: c.fix.map { .file($0) }) }
+                var c = c; c.title = (folder as NSString).lastPathComponent + " · " + c.title
+                return Item(check: c, action: c.fix.map { .file($0) }, folder: folder)
             }
             // Databases its .env names, on servers that are running.
             if Module.databases.isOn {
@@ -416,11 +411,11 @@ struct PackagesSheet: View {
                             if p.major { StatusTag("New major", .warning) }
                             Spacer()
                             if let r = done[p.id] { Text(r).font(.caption).foregroundStyle(.secondary) }
-                            else if working == p.id { ProgressView().controlSize(.small) }
+                            else if working == p.id { Spinner() }
                             else {
-                                if let u = p.page { Button("Releases") { NSWorkspace.shared.open(u) }.buttonStyle(.link).font(.caption) }
-                                if p.wanted != p.current { Button("Update") { update(p, latest: false) }.controlSize(.small).secondaryAction() }
-                                if p.latest != p.wanted { Button(p.major ? "Update to \(p.latest)…" : "Update to \(p.latest)") { update(p, latest: true) }.controlSize(.small).secondaryAction() }
+                                if let u = p.page { Button("Releases") { NSWorkspace.shared.open(u) }.linkAction().font(.caption) }
+                                if p.wanted != p.current { Button("Update") { update(p, latest: false) }.smallControls().secondaryAction() }
+                                if p.latest != p.wanted { Button(p.major ? "Update to \(p.latest)…" : "Update to \(p.latest)") { update(p, latest: true) }.smallControls().secondaryAction() }
                             }
                         }
                         .padding(.vertical, 8)

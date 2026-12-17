@@ -35,8 +35,7 @@ struct AddServiceSheet: View {
                             Text(status[s.id] ?? "…").font(.caption).foregroundStyle(.secondary)
                             Image(systemName: chosen == s.id ? "largecircle.fill.circle" : "circle").foregroundStyle(chosen == s.id ? Color.accentColor : .secondary)
                         }
-                        .padding(10).contentShape(Rectangle())
-                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(chosen == s.id ? Color.accentColor : Color(nsColor: Theme.controlBorder)))
+                        .padding(10).choiceBox(chosen == s.id)
                     }.buttonStyle(.plain)
                 }
             }
@@ -51,7 +50,7 @@ struct AddServiceSheet: View {
                 if let problem { Label(problem, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Color(nsColor: Tone.warning.color)).lineLimit(3) }
                 else if let done { Label(done, systemImage: "checkmark.circle.fill").foregroundStyle(Color(nsColor: Tone.good.color)) }
                 Spacer()
-                if working { ProgressView().controlSize(.small) }
+                if working { Spinner() }
                 Button(done == nil ? "Cancel" : "Done") { dismiss() }.keyboardShortcut(.cancelAction).secondaryAction()
                 if done == nil { Button("Add to Project") { Task { await add() } }.keyboardShortcut(.defaultAction).primaryAction().disabled(working || !Brew.installed) }
             }

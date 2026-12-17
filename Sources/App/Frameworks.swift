@@ -20,7 +20,11 @@ struct Framework: Equatable {
         // A container's port is published by Docker's own process, so the image says what it really is.
         if let c = container { return image(c.image) }
         let spoken = said(by: p)
-        if let f = spoken.specific { return f }
+        if let f = spoken.specific {
+            // Vite is the tool: what it serves is the Svelte, Vue or React app in its folder.
+            if f.name == "Vite", let dir = p.cwd.isEmpty ? p.projectRoot : p.cwd, let app = project(dir), viteApps.contains(app.name) { return app }
+            return f
+        }
         // The app's own folder says more than the project around it: api/ of a project whose site is Next.js is FastAPI.
         if let root = p.projectRoot, p.cwd.hasPrefix(root + "/"), let f = project(p.cwd) { return Framework(name: f.name, logo: f.logo, action: action(p)) }
         if let root = p.projectRoot, let f = project(root) { return Framework(name: f.name, logo: f.logo, action: action(p)) }
@@ -41,12 +45,16 @@ struct Framework: Equatable {
     }
     private static var spoken: [String: (specific: Framework?, runtime: Framework?)] = [:]
 
+    private static let viteApps: Set<String> = ["SvelteKit", "Svelte", "Vue", "React", "Solid", "Qwik", "Remix"]
+
     /// What a part of a project runs, known before it starts: its command, then the files in its folder.
     static func of(_ part: StackPart, in root: String) -> Framework? {
         let dir = part.folder.isEmpty ? root : root + "/" + part.folder
         let p = Proc(key: ProcKey(pid: 0, start: 0), ppid: 0, uid: 0, name: "", label: "", command: part.command, cwd: dir, projectRoot: root)
         if let f = of(p) { return f }
-        return ["npm", "pnpm", "yarn", "npx"].contains(part.command.split(separator: " ").first.map(String.init) ?? "") ? Framework(name: "Node.js", logo: "nodedotjs") : nil
+        // The program, past any settings in front of it: PORT=4000 npm run dev.
+        let program = part.command.split(separator: " ").first { !$0.contains("=") }.map(String.init) ?? ""
+        return ["npm", "pnpm", "yarn", "npx"].contains(program) ? Framework(name: "Node.js", logo: "nodedotjs") : nil
     }
     /// What answers on a port of a project when it runs: the saved part with that port (or name), else the project itself.
     static func of(port: UInt16, part: String?, project root: String?, stacks: [Stack]) -> Framework? {
@@ -57,8 +65,13 @@ struct Framework: Equatable {
     /// What a project is built with, the part people open first: its own files, then each of its parts.
     static func of(_ stack: Stack) -> [Framework] {
         var out = [project(stack.root)].compactMap { $0 }
-        let parts = stack.parts.compactMap { of($0, in: stack.root) }
-        for f in parts.filter({ !servers.contains($0.name) }) + parts where !out.contains(where: { $0.name == f.name }) { out.append(Framework(name: f.name, logo: f.logo)) }
+        // The part people open comes first, so a web app with a phone app beside it is a web app.
+        let main = stack.mainPart
+        let parts = ([main].compactMap { $0 } + stack.parts.filter { $0.name != main?.name }).compactMap { of($0, in: stack.root) }
+        for f in parts.prefix(1) + parts.filter({ !servers.contains($0.name) }) + parts where !out.contains(where: { $0.name == f.name }) { out.append(Framework(name: f.name, logo: f.logo)) }
+        for folder in [""] + stack.parts.map(\.folder) {
+            for f in alongside(folder.isEmpty ? stack.root : stack.root + "/" + folder) where !out.contains(where: { $0.name == f.name }) { out.append(f) }
+        }
         let own = out.filter { !helpers.contains($0.name) }, specific = own.filter { !runtimes.contains($0.name) }
         return !specific.isEmpty ? specific : !own.isEmpty ? own : out
     }
@@ -75,7 +88,7 @@ struct Framework: Equatable {
         ("react-native", "React Native", "react"), ("react-scripts", "React", "react"), ("nest", "NestJS", "nestjs"),
         ("gatsby", "Gatsby", "gatsby"), ("storybook", "Storybook", "storybook"), ("electron", "Electron", "electron"),
         ("strapi", "Strapi", "strapi"), ("hugo", "Hugo", "hugo"), ("flutter", "Flutter", "flutter"), ("phx.server", "Phoenix", "phoenixframework"),
-        ("vite", "Vite", "vite"),
+        ("vite", "Vite", "vite"), ("wrangler", "Cloudflare Workers", "cloudflare"),
         ("artisan", "Laravel", "laravel"), ("symfony", "Symfony", "symfony"), ("rails", "Rails", "rubyonrails"),
         ("manage.py", "Django", "django"), ("django", "Django", "django"), ("flask", "Flask", "flask"),
         ("uvicorn", "FastAPI", "fastapi"), ("fastapi", "FastAPI", "fastapi"), ("gunicorn", "Gunicorn", "gunicorn"),
@@ -142,7 +155,8 @@ struct Framework: Equatable {
         ("@nestjs/core", "NestJS", "nestjs"), ("@adonisjs/core", "AdonisJS", "adonisjs"), ("@strapi/strapi", "Strapi", "strapi"),
         ("gatsby", "Gatsby", "gatsby"), ("@angular/core", "Angular", "angular"), ("@builder.io/qwik", "Qwik", "qwik"),
         ("electron", "Electron", "electron"), ("hono", "Hono", "hono"), ("fastify", "Fastify", "fastify"), ("express", "Express", "express"),
-        ("koa", "Koa", "koa"), ("solid-js", "Solid", "solid"), ("vite", "Vite", "vite"), ("react", "React", "react"), ("svelte", "Svelte", "svelte"),
+        ("koa", "Koa", "koa"), ("solid-js", "Solid", "solid"), ("svelte", "Svelte", "svelte"), ("vue", "Vue", nil), ("react", "React", "react"),
+        ("wrangler", "Cloudflare Workers", "cloudflare"), ("vite", "Vite", "vite"),
     ]
     private static var projects: [String: (read: Date, framework: Framework?)] = [:]
     /// Tools a project runs beside itself, which never say what the project is built with.
@@ -159,7 +173,7 @@ struct Framework: Equatable {
     }
     /// Build tools and view libraries: a Laravel, Rails or Django app has them in its package.json for its assets, so
     /// they name the project only when no server framework does.
-    private static let assetTools: Set<String> = ["Vite", "React", "Svelte", "Solid"]
+    private static let assetTools: Set<String> = ["Vite", "React", "Svelte", "Vue", "Solid", "Cloudflare Workers"]
     static func readProject(_ root: String) -> Framework? {
         let js = readPackage(root)
         if let js, !assetTools.contains(js.name) { return js }
@@ -167,11 +181,40 @@ struct Framework: Equatable {
         if let js, server.map({ runtimes.contains($0.name) }) ?? true { return js }
         return server
     }
+    private static var besides: [String: (read: Date, found: [Framework])] = [:]
+    /// What a folder is also built with, beside its main framework: the Payload or Filament that gives it its admin
+    /// pages, the view library in front of an API server, and WordPress plugins or themes kept in folders of their own.
+    static func alongside(_ root: String) -> [Framework] {
+        if let c = besides[root], -c.read.timeIntervalSinceNow < 60 { return c.found }
+        var out: [Framework] = []
+        let deps = packages(root), main = project(root)?.name, composer = text(root, "composer.json") ?? ""
+        if main != "Payload", deps.contains("payload") { out.append(Framework(name: "Payload", logo: "payloadcms")) }
+        if composer.contains("\"filament/filament\"") { out.append(Framework(name: "Filament", logo: "filament")) }
+        // A page drawn by a library: Inertia in a Laravel app, or a site an Express server sends out.
+        if composer.contains("\"inertiajs/inertia-laravel\"") || main.map({ servers.contains($0) && $0 != "Laravel" }) == true {
+            if let v = packageRules.first(where: { ["svelte", "vue", "react", "solid-js"].contains($0.dep) && deps.contains($0.dep) }) { out.append(Framework(name: v.name, logo: v.logo)) }
+        }
+        if wordpress(root) { out.append(Framework(name: "WordPress", logo: "wordpress")) }
+        besides[root] = (Date(), out)
+        return out
+    }
+    /// A plugin is a folder whose PHP file of the same name starts with "Plugin Name:".
+    private static func wordpress(_ root: String) -> Bool {
+        func plugin(_ dir: String) -> Bool {
+            guard let h = FileHandle(forReadingAtPath: dir + "/" + (dir as NSString).lastPathComponent + ".php") else { return false }
+            defer { try? h.close() }
+            return String(decoding: (try? h.read(upToCount: 8192)) ?? Data(), as: UTF8.self).contains("Plugin Name:")
+        }
+        return plugin(root) || ((try? FileManager.default.contentsOfDirectory(atPath: root)) ?? []).contains { !$0.hasPrefix(".") && plugin(root + "/" + $0) }
+    }
+    private static func packages(_ root: String) -> Set<String> {
+        guard let data = text(root, "package.json")?.data(using: .utf8),
+              let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return [] }
+        return Set(((json["dependencies"] as? [String: Any]) ?? [:]).keys).union(((json["devDependencies"] as? [String: Any]) ?? [:]).keys)
+    }
     private static func text(_ root: String, _ file: String) -> String? { try? String(contentsOfFile: root + "/" + file, encoding: .utf8) }
     private static func readPackage(_ root: String) -> Framework? {
-        guard let data = text(root, "package.json")?.data(using: .utf8),
-              let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
-        let deps = Set(((json["dependencies"] as? [String: Any]) ?? [:]).keys).union(((json["devDependencies"] as? [String: Any]) ?? [:]).keys)
+        let deps = packages(root)
         return packageRules.first { deps.contains($0.dep) }.map { Framework(name: $0.name, logo: $0.logo) }
     }
     /// The framework, or else the language, that the other languages' manifests name.

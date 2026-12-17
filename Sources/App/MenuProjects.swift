@@ -26,7 +26,7 @@ struct MenuProjects: View {
                 ForEach(model.groups.groups) { g in groupRow(g) }
                 ForEach(list.prefix(7), id: \.0.root) { stack, up in row(stack, up) }
                 if list.count > 7 {
-                    Button("All \(stacks.stacks.count) projects") { model.show(.projects); openMain() }.buttonStyle(.link).font(.caption)
+                    Button("All \(stacks.stacks.count) projects") { model.show(.projects); openMain() }.linkAction().font(.caption)
                 }
             }
         }

@@ -285,6 +285,8 @@ final class DevToolsTests: XCTestCase {
         XCTAssertTrue(EnvCheck.satisfies("8.3.4", "^8.2")); XCTAssertFalse(EnvCheck.satisfies("8.1.0", "^8.2")); XCTAssertFalse(EnvCheck.satisfies("9.0.0", "^8.2"))
         XCTAssertTrue(EnvCheck.satisfies("18.19.0", ">=18 <21")); XCTAssertFalse(EnvCheck.satisfies("22.0.0", ">=18 <21"))
         XCTAssertTrue(EnvCheck.satisfies("8.2.10", "^8.1|^8.2")); XCTAssertTrue(EnvCheck.satisfies("3.11.4", "~3.11"))
+        XCTAssertTrue(EnvCheck.satisfies("22.23.4", ">= 20.4.0")); XCTAssertFalse(EnvCheck.satisfies("18.1.0", ">= 20.4.0"))
+        XCTAssertFalse(EnvCheck.satisfies("22.0.0", ">= 18 < 21"))
         XCTAssertTrue(EnvCheck.satisfies("3.12.1", "3.12")); XCTAssertFalse(EnvCheck.satisfies("3.11.9", "3.12"))
 
         let root = tmp() + "/envproj"

@@ -54,7 +54,7 @@ struct CategorySheet: View {
                 TextField("Find a project", text: $find).inputField().frame(width: 170)
                 Button(all ? "Untick All" : "Tick All") { if all { picked.subtract(shown) } else { picked.formUnion(shown) } }
                     .secondaryAction().disabled(shown.isEmpty).help(q.isEmpty ? "Every project" : "The projects found")
-            }.controlSize(.small)
+            }.smallControls()
             ScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(shown, id: \.self) { r in row(r, last: r == shown.last) }
@@ -145,7 +145,7 @@ struct ProjectShelf<Tile: View, Trailing: View>: View {
                 if let c { Button("Add Projects…") { edit(CategoryEdit(id: c.id, name: c.name)) }.secondaryAction().help("Tick the projects that belong in \(c.name)") }
                 if c != nil || store.board.isSorted(nil) || !shelf.hidden.isEmpty { menu(c) }
             }
-            .controlSize(.small)
+            .smallControls()
             if !folded {
                 if shown.isEmpty {
                     Text(shelf.all.isEmpty ? "Drag projects here, or tick several with Add Projects…" : "Every project here is hidden.").font(.callout).foregroundStyle(.secondary)

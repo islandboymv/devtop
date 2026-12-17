@@ -69,7 +69,7 @@ struct FlowMap: View {
                             if g.count > 1 { projectGroup(g, all: shown) } else { appNode(g[0]).anchorPreference(key: NodeAnchors.self, value: .bounds) { ["p:" + g[0].id: $0] } }
                         }
                         if apps.count > shown.count {
-                            Button("\(apps.count - shown.count) more on the full map") { model.showMap() }.buttonStyle(.link).font(.caption)
+                            Button("\(apps.count - shown.count) more on the full map") { model.showMap() }.linkAction().font(.caption)
                         }
                     }
                     .frame(maxWidth: .infinity)
@@ -160,7 +160,7 @@ struct FlowMap: View {
         if let u = a.url {
             return AnyView(node(accent: Color(nsColor: Tone.critical.color), action: { if u.scheme == "https" { NSWorkspace.shared.open(u) } }) {
                 HStack(spacing: 8) {
-                    Image(systemName: "globe").font(.caption).foregroundStyle(Color(nsColor: Tone.critical.color))
+                    Image(systemName: "globe").font(.caption).frame(width: 16).foregroundStyle(Color(nsColor: Tone.critical.color))
                     Text(a.name).font(.callout.weight(.medium)).lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: 4)
                     // On a narrow window the red globe and edge say it; the name keeps the room.
@@ -175,7 +175,7 @@ struct FlowMap: View {
     private func localAddressNode(_ a: Address) -> some View {
         node(accent: a.local ? Color(nsColor: Tone.neutral.color) : Color(nsColor: Tone.info.color), action: { URL(string: (a.local ? "http://" : "https://") + a.name).map { _ = NSWorkspace.shared.open($0) } }) {
             HStack(spacing: 8) {
-                Image(systemName: a.local ? "laptopcomputer" : "lock.fill").font(.caption).foregroundStyle(a.local ? Color.secondary : Color(nsColor: Tone.good.color))
+                Image(systemName: a.local ? "laptopcomputer" : "lock.fill").font(.caption).frame(width: 16).foregroundStyle(a.local ? Color.secondary : Color(nsColor: Tone.good.color))
                 Text(a.name).font(.callout.weight(.medium)).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 4)
                 Image(systemName: "arrow.up.right").font(.caption2).foregroundStyle(.tertiary)

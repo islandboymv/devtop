@@ -113,13 +113,13 @@ struct GitScreen: View {
     private func actions(_ all: [Entry]) -> some View {
         let pull = all.filter { GitWorkStore.pullable($0.state) }.count, push = all.filter { GitWorkStore.pushable($0.state) }.count
         return HStack(spacing: 8) {
-            if let w = store.sweep { ProgressView().controlSize(.small); Text("\(w.done) of \(w.of)").font(.caption).monospacedDigit().foregroundStyle(.secondary) }
+            if let w = store.sweep { Spinner(); Text("\(w.done) of \(w.of)").font(.caption).monospacedDigit().foregroundStyle(.secondary) }
             if pull > 0 { Button("Pull \(pull)") { store.pullAll(all.map { ($0.project, $0.state) }) }.secondaryAction().help("Brings in the remote's commits for the repositories with nothing changed here. The others are left for you.") }
             if push > 0 { Button("Push \(push)") { store.pushAll(all.map { ($0.project, $0.state) }, of: nil) }.secondaryAction().help("Pushes the commits of every repository that only has some to add. Nothing is force-pushed.") }
-            if let w = ci.sweep { ProgressView().controlSize(.small); Text("\(w.done) of \(w.of)").font(.caption).monospacedDigit().foregroundStyle(.secondary) }
+            if let w = ci.sweep { Spinner(); Text("\(w.done) of \(w.of)").font(.caption).monospacedDigit().foregroundStyle(.secondary) }
             Button("Check CI/CD") { ci.check(all.map(\.state)) }.secondaryAction().disabled(ci.sweep != nil).help("Asks GitHub how the latest runs went for the branch each repository is on")
             Button("Fetch All") { store.fetchAll(all.map { ($0.project, $0.state) }) }.secondaryAction().help("Asks every remote what's new. Your files aren't changed.")
-        }.controlSize(.small).disabled(store.sweep != nil)
+        }.smallControls().disabled(store.sweep != nil)
     }
     private func table(_ list: [Family]) -> some View {
         VStack(spacing: 0) {
@@ -136,7 +136,7 @@ struct GitScreen: View {
                         }
                         Spacer(minLength: 8)
                         let l = g.entries.map(\.state), files = l.reduce(0) { $0 + $1.files.count }, push = l.reduce(0) { $0 + $1.toPush }, pull = l.reduce(0) { $0 + $1.behind }
-                        if l.contains(where: { store.busy[$0.id] != nil }) { ProgressView().controlSize(.mini) }
+                        if l.contains(where: { store.busy[$0.id] != nil }) { Spinner(.mini) }
                         let red = l.filter { ci.state($0) == .failed }.count
                         HStack(spacing: 6) {
                             if red > 0 { StatusTag("CI failed in \(red)", .critical) }
@@ -189,7 +189,7 @@ struct GitScreen: View {
             else if GitWorkStore.pullable(s) { Button("Pull \(s.behind)") { store.pull(s, e.project) }.secondaryAction().help("Brings in the remote's commits") }
             else if s.unpublishedBranch, s.toPush > 0, s.remotes.count == 1 { Button("Publish") { store.push(s, e.project) }.secondaryAction().help("Puts \(s.branch ?? "this branch") on \(s.remotes[0]) as a new branch") }
             else if GitWorkStore.pushable(s) { Button("Push \(s.ahead)") { store.push(s, e.project) }.primaryAction().help("Pushes to \(s.upstream ?? "the remote")") }
-        }.controlSize(.small).disabled(!free).fixedSize()
+        }.smallControls().disabled(!free).fixedSize()
     }
     private func open(_ e: Entry) { model.repoRequest = e.id; model.openProject(e.project, tab: .git) }
 }

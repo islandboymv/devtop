@@ -75,10 +75,33 @@ import Engine
         XCTAssertEqual(Frameworks.project(project(["package.json": vite, "Gemfile": "gem 'rails'"]))?.name, "Rails")
         XCTAssertEqual(Frameworks.project(project(["package.json": vite, "requirements.txt": "Django==5.2"]))?.name, "Django")
         // On their own, or beside a bare language (a Tauri app's Rust), they do say what the app is.
-        XCTAssertEqual(Frameworks.project(project(["package.json": vite]))?.name, "Vite")
-        XCTAssertEqual(Frameworks.project(project(["package.json": vite, "Cargo.toml": "[package]"]))?.name, "Vite")
+        XCTAssertEqual(Frameworks.project(project(["package.json": vite]))?.name, "React", "the library says more than the tool that builds it")
+        XCTAssertEqual(Frameworks.project(project(["package.json": vite, "Cargo.toml": "[package]"]))?.name, "React")
         // A JavaScript server framework isn't an asset tool.
         XCTAssertEqual(Frameworks.project(project(["package.json": #"{"dependencies": {"next": "16"}}"#, "composer.json": #"{"require": {"laravel/framework": "^12"}}"#]))?.name, "Next.js")
+    }
+
+    func testTheLibraryIsNamedRatherThanVite() {
+        let svelte = project(["package.json": #"{"devDependencies":{"svelte":"5","vite":"8"}}"#])
+        XCTAssertEqual(Frameworks.project(svelte)?.name, "Svelte")
+        XCTAssertEqual(Frameworks.of(proc("node", "Vite", "node /a/node_modules/.bin/vite --port 4990", root: svelte))?.name, "Svelte", "running, too")
+        XCTAssertEqual(Frameworks.project(project(["package.json": #"{"devDependencies":{"vue":"3","vite":"8"}}"#]))?.name, "Vue")
+        XCTAssertEqual(Frameworks.project(project(["package.json": #"{"devDependencies":{"vite":"8"}}"#]))?.name, "Vite")
+        XCTAssertEqual(Frameworks.project(project(["package.json": #"{"devDependencies":{"wrangler":"4"}}"#]))?.name, "Cloudflare Workers")
+    }
+
+    func testWhatAProjectIsAlsoBuiltWith() throws {
+        func names(_ files: [String: String], _ command: String = "npm run dev") -> [String] {
+            Frameworks.of(Stack(root: project(files), parts: [StackPart(name: "web", folder: "", command: command, port: 4990)])).map(\.name)
+        }
+        XCTAssertEqual(names(["package.json": #"{"dependencies":{"next":"16","payload":"3"}}"#]), ["Next.js", "Payload"])
+        XCTAssertEqual(names(["composer.json": #"{"require":{"laravel/framework":"12","filament/filament":"3"}}"#]), ["Laravel", "Filament"])
+        XCTAssertEqual(names(["package.json": #"{"dependencies":{"express":"5","vue":"3","vite":"8"}}"#]), ["Express", "Vue"])
+        XCTAssertEqual(names(["package.json": "{}"], "PORT=4990 npm start"), ["Node.js"], "settings in front of the command")
+        let root = project([:])
+        try FileManager.default.createDirectory(atPath: root + "/shop-tool", withIntermediateDirectories: true)
+        try "<?php\n/* Plugin Name: Shop Tool */".write(toFile: root + "/shop-tool/shop-tool.php", atomically: true, encoding: .utf8)
+        XCTAssertEqual(Frameworks.alongside(root).map(\.name), ["WordPress"])
     }
 
     func testAStoppedProjectIsNamedByItsParts() throws {

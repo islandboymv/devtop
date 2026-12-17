@@ -499,6 +499,8 @@ import SwiftUI
                     check(Frames.idle, "screen \(s.rawValue) \(look) \(w): everything on it is built", "window \(window?.occlusionState.contains(.visible) == true ? "in view" : "covered"), \(Frames.state)")
                     if window?.occlusionState.contains(.visible) != true { covered += 1 }
                     check(n > 12, "screen \(s.rawValue) \(look) \(w)", "\(n) colours")
+                    let uneven = RowCheck.uneven()
+                    check(uneven.isEmpty, "screen \(s.rawValue) \(look) \(w): buttons, fields and tags side by side match", uneven.prefix(3).joined(separator: "; "))
                     check((window?.frame.width ?? 0) >= CGFloat(min(w, 1400)), "  width kept", "\(window?.frame.width ?? 0)")
                 }
             }

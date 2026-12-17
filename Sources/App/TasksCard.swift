@@ -93,7 +93,7 @@ struct TasksCard: View {
                     ForEach(suggestions, id: \.key) { s in Button("\(s.name)\(s.folder.isEmpty ? "" : " in \(s.folder)") · \(s.phrase)") { editing = s } }
                 }
             } label: { Label("Add Task", systemImage: "plus") }
-                .menuButton().fixedSize().controlSize(.small)
+                .menuButton().fixedSize()
         } content: {
             if list.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
@@ -102,7 +102,7 @@ struct TasksCard: View {
                     if !suggestions.isEmpty {
                         FlowChips {
                             ForEach(suggestions.prefix(5), id: \.key) { s in
-                                Button { editing = s } label: { Label(s.name, systemImage: "plus") }.controlSize(.small).secondaryAction()
+                                Button { editing = s } label: { Label(s.name, systemImage: "plus") }.smallControls().secondaryAction()
                             }
                         }
                     }
@@ -140,7 +140,7 @@ struct TasksCard: View {
                 }.font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }.frame(width: 170, alignment: .leading)
             Group {
-                if busy { HStack(spacing: 6) { ProgressView().controlSize(.mini); Text("Running").foregroundStyle(.secondary) } }
+                if busy { HStack(spacing: 6) { Spinner(.mini); Text("Running").foregroundStyle(.secondary) } }
                 else if let r {
                     HStack(spacing: 6) {
                         Image(systemName: r.skipped ? "moon.zzz" : r.ok ? "checkmark.circle.fill" : "xmark.octagon.fill")
@@ -152,7 +152,7 @@ struct TasksCard: View {
             }.font(.callout).frame(width: 150, alignment: .leading)
             HStack(spacing: 6) {
                 SquareIconButton("play.fill", "Run Now") { store.run(t) }.disabled(busy)
-                Toggle("", isOn: Binding(get: { t.enabled }, set: { _ in store.toggle(t) })).toggleStyle(.switch).labelsHidden().controlSize(.mini)
+                Toggle("", isOn: Binding(get: { t.enabled }, set: { _ in store.toggle(t) })).labelsHidden().smallSwitch()
                     .help(t.enabled ? "Pause" : "Resume")
                 MoreMenu {
                     Button("Edit…") { editing = t }
@@ -160,7 +160,7 @@ struct TasksCard: View {
                     Divider()
                     Button("Delete", role: .destructive) { store.delete(t) }
                 }
-            }.controlSize(.small).frame(width: 96, alignment: .trailing)
+            }.frame(width: 96, alignment: .trailing)
         }
     }
 }

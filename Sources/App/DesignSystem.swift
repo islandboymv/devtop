@@ -27,6 +27,8 @@ enum Metrics {
     /// Width of a table row's actions on the right (two small square buttons), shared by the rows and their column header.
     static let rowActions: CGFloat = 66
     static let controlRadius: CGFloat = 7
+    static let box: CGFloat = 10       // corners of boxes inside a card
+    static let tag: CGFloat = 20       // status, port and fact tags, so any two on a line match
 }
 
 // MARK: Surfaces
@@ -71,7 +73,104 @@ extension View {
 
     /// The one text field look: an outlined box (see `ControlBox`).
     func inputField() -> some View {
-        textFieldStyle(.plain).padding(.horizontal, 9).frame(height: Metrics.control).modifier(ControlBox())
+        modifier(InputBox())
+    }
+    /// A bare field, for one that is a heading or sits in a box of its own (the toolbar's search, the palette).
+    func plainField() -> some View { textFieldStyle(.plain) }
+    /// The one big field of a sheet, for the name of the thing being made.
+    func titleField() -> some View {
+        plainField().font(.title3.weight(.semibold)).padding(.horizontal, 12).frame(height: 42).controlBox()
+    }
+    /// The outline of a control, for one the shared set doesn't have (a group's chip).
+    func controlBox(small: Bool = false) -> some View { modifier(ControlBox(radius: small ? 6 : Metrics.controlRadius)) }
+    /// A text link: the accent colour, no outline. The one look for links inside and beside text.
+    func linkAction() -> some View { buttonStyle(LinkStyle()) }
+}
+
+/// How big a screen's controls are. Containers decide, so neighbours always match: a table row (`HoverRow`), a card's
+/// header (`SectionCard`) and a note make everything in them small, and a hand-built row says `smallControls()` once, on
+/// the row. Never put it on one control among others. `DesignRulesTests` fails when a screen sets sizes itself.
+extension View {
+    func smallControls() -> some View { controlSize(.small) }
+    /// An on/off switch in a row or a card header.
+    func smallSwitch() -> some View { toggleStyle(.switch).controlSize(.mini) }
+
+    /// Anything to pick from a few: outlined, with the accent when it's the chosen one.
+    func choiceBox(_ on: Bool, hovering: Bool = false) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Metrics.box, style: .continuous)
+        return background(on ? Color.accentColor.opacity(0.10) : Color.primary.opacity(hovering ? 0.035 : 0), in: shape)
+            .overlay(shape.strokeBorder(on ? Color.accentColor : Color(nsColor: Theme.controlBorder), lineWidth: on ? 2 : 1).allowsHitTesting(false))
+            .contentShape(shape)
+    }
+    /// A message inside a card, tinted by what it means: a crash, a port that's taken.
+    func tonedBox(_ tone: Tone) -> some View {
+        background(Color(nsColor: tone.color).opacity(0.08), in: RoundedRectangle(cornerRadius: Metrics.box, style: .continuous))
+    }
+    /// A plain outlined area inside a card: code, a list, an explanation.
+    func outlinedBox(fill: Color = Color.primary.opacity(0.04)) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Metrics.box, style: .continuous)
+        return background(fill, in: shape).overlay(shape.strokeBorder(Color(nsColor: Theme.controlBorder), lineWidth: 1).allowsHitTesting(false))
+    }
+    /// A coloured edge on a card that needs noticing: something to resume, an error, a launch.
+    func tonedEdge(_ color: NSColor, radius: CGFloat = Metrics.radius) -> some View {
+        overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(Color(nsColor: color).opacity(0.5)).allowsHitTesting(false))
+    }
+}
+
+/// The one spinner beside a line of text; `.mini` in a table row.
+struct Spinner: View {
+    var size: ControlSize = .small
+    init(_ size: ControlSize = .small) { self.size = size }
+    var body: some View { ProgressView().controlSize(size) }
+}
+
+/// A short bar for one item's share of the largest, beside its figure.
+struct ShareBar: View {
+    let fraction: Double
+    var body: some View {
+        FillBar(fraction: min(1, max(0, fraction)), color: Theme.memory).frame(width: 60, height: 4)
+    }
+}
+
+/// A symbol in a small square, for an item without a logo.
+struct SymbolMark: View {
+    let symbol: String
+    init(_ symbol: String) { self.symbol = symbol }
+    var body: some View {
+        Image(systemName: symbol).font(.system(size: 14, weight: .medium)).foregroundStyle(.secondary)
+            .frame(width: 30, height: 30).outlinedBox()
+    }
+}
+
+/// A key on the keyboard, beside what it does.
+struct KeyCap: View {
+    let key: String
+    init(_ key: String) { self.key = key }
+    var body: some View {
+        Text(key).font(.caption.weight(.medium)).foregroundStyle(.secondary).padding(.horizontal, 5).padding(.vertical, 1.5)
+            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(Color(nsColor: Theme.controlBorder)))
+    }
+}
+
+/// A text field's box: as tall as the buttons beside it, shorter at the small control size, taller for several lines.
+struct InputBox: ViewModifier {
+    @Environment(\.controlSize) private var size
+    func body(content: Content) -> some View {
+        let small = size == .small || size == .mini
+        content.textFieldStyle(.plain)
+            .padding(.horizontal, small ? 7 : 9).padding(.vertical, 3)
+            .frame(minHeight: small ? Metrics.smallControl : Metrics.control)
+            .modifier(ControlBox(radius: small ? 6 : Metrics.controlRadius))
+            .measured("field")
+    }
+}
+
+/// Links drawn by Devtop, so every one is the same blue (the system's link style has its own).
+struct LinkStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration c: Configuration) -> some View {
+        c.label.foregroundStyle(Color.accentColor).opacity(!enabled ? 0.45 : c.isPressed ? 0.6 : 1).contentShape(Rectangle())
     }
 }
 
@@ -80,10 +179,31 @@ struct MenuButtonBox: ViewModifier {
     @Environment(\.controlSize) private var size
     func body(content: Content) -> some View {
         let small = size == .small || size == .mini
-        content.menuStyle(.button).buttonStyle(.borderless).menuIndicator(.visible)
-            .padding(.horizontal, small ? 8 : 10).frame(height: small ? Metrics.smallControl : Metrics.control)
+        // Its own label style: the system draws a menu's text smaller and bolder than the buttons beside it.
+        content.menuStyle(.button).buttonStyle(MenuLabel(small: small)).menuIndicator(.hidden)
+            .frame(height: small ? Metrics.smallControl : Metrics.control)
             .modifier(ControlBox(radius: small ? 6 : Metrics.controlRadius))
+            .measured("menu")
             .fixedSize()
+            // A menu doesn't pass on where its text sits; without it a form's label lines up with the box's edge.
+            .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + (small ? 4.3 : 4.7) }
+    }
+}
+
+/// A dropdown's text and ⌄, in the buttons' font. The whole box opens the menu.
+private struct MenuLabel: ButtonStyle {
+    let small: Bool
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration c: Configuration) -> some View {
+        HStack(spacing: 5) {
+            c.label.labelStyle(.titleAndIcon).lineLimit(1)
+            Image(systemName: "chevron.down").font(.system(size: small ? 8 : 9, weight: .semibold)).foregroundStyle(.secondary)
+        }
+        .font(small ? .callout.weight(.medium) : .body.weight(.medium))
+        .foregroundStyle(Color.primary)
+        .padding(.horizontal, small ? 8 : 10).frame(height: small ? Metrics.smallControl : Metrics.control)
+        .contentShape(Rectangle())
+        .opacity(enabled ? (c.isPressed ? 0.7 : 1) : 0.45)
     }
 }
 
@@ -128,6 +248,7 @@ private struct DevtopButton<L: View>: View {
             .frame(minHeight: small ? Metrics.smallControl : Metrics.control)
             .background(fill, in: shape)
             .overlay(shape.strokeBorder(line, lineWidth: 1))
+            .measured("button")
             .contentShape(shape)
             .opacity(enabled ? 1 : 0.45)
             .onHover { hovering = $0 }
@@ -631,7 +752,7 @@ struct Heading: View {
     var link: String? = nil
     var go: () -> Void = {}
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+        HStack(spacing: 8) {
             Text(title).font(.headline)
             if let count { Text("\(count)").foregroundStyle(.secondary).monospacedDigit() }
             Spacer()
@@ -711,18 +832,6 @@ enum Tone {
     var fill: Color { self == .neutral ? Color.primary.opacity(0.08) : Color(nsColor: color).opacity(0.18) }
     /// The outline of a tag in this tone.
     var line: Color { self == .neutral ? Color(nsColor: Theme.controlBorder) : Color(nsColor: color).opacity(0.6) }
-}
-
-/// Status in a capsule: Running, Stopped, Working, PHP 8.4…
-struct Pill: View {
-    let text: String, color: NSColor
-    init(text: String, color: NSColor) { self.text = text; self.color = color }
-    init(_ text: String, _ tone: Tone) { self.text = text; color = tone.color }
-    var body: some View {
-        Text(text).font(.caption.weight(.medium)).foregroundStyle(Color(nsColor: color)).lineLimit(1)
-            .padding(.horizontal, 8).padding(.vertical, 2.5).background(Color(nsColor: color).opacity(0.18), in: Capsule())
-            .overlay(Capsule().strokeBorder(Color(nsColor: color).opacity(0.6), lineWidth: 1))
-    }
 }
 
 /// A small coloured dot for state in a list row.
@@ -834,12 +943,14 @@ struct Segments<T: Hashable, Item: View>: View {
     let options: [T]
     @Binding var selection: T
     var width: CGFloat = 64     // one segment
-    var height: CGFloat = Metrics.control - 6
+    var tall: CGFloat? = nil    // one segment's height, when it holds more than a line
     var help: (T) -> String = { _ in "" }
     @ViewBuilder var item: (T, Bool) -> Item
     @State private var dragX: CGFloat?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.controlSize) private var size
     var body: some View {
+        let height = tall ?? (size == .small || size == .mini ? Metrics.smallControl : Metrics.control) - 6
         let index = options.firstIndex(of: selection) ?? 0
         let maxX = width * CGFloat(max(0, options.count - 1))
         let x = dragX.map { min(max($0, 0), maxX) } ?? width * CGFloat(index)
@@ -864,6 +975,7 @@ struct Segments<T: Hashable, Item: View>: View {
         }
         .padding(3)
         .modifier(ControlBox(radius: Metrics.controlRadius + 1))
+        .measured("segments")
         // High priority: the segments are buttons, which would otherwise take the press and the drag never starts.
         // A click without movement still reaches the button.
         .highPriorityGesture(DragGesture(minimumDistance: 3)
@@ -899,7 +1011,7 @@ struct SummaryFigure: View {
     private var alarm: Bool { [Tone.critical.color, Tone.warning.color, Theme.critical].contains(color) }
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Label(title, systemImage: icon).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            HStack(spacing: 5) { Image(systemName: icon).frame(width: 16, alignment: .leading); Text(title) }.font(.caption).foregroundStyle(.secondary).lineLimit(1)
             Text(value).font(.system(size: 20, weight: .semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
                 .foregroundStyle(alarm ? Color(nsColor: color) : .primary)
             Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -1233,9 +1345,10 @@ struct Chip: View {
     var body: some View {
         Group { if symbol.isEmpty { Text(text) } else { Label(text, systemImage: symbol) } }.font(.caption.weight(.medium)).lineLimit(1)
             .foregroundStyle(tone == .neutral ? Color.secondary : Color(nsColor: tone.color))
-            .padding(.horizontal, 7).padding(.vertical, 3)
+            .padding(.horizontal, 7).frame(height: Metrics.tag)
             .background(tone.fill, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(tone.line, lineWidth: 1))
+            .measured("tag pill \(text)")
             .help(help)
     }
 }
@@ -1346,7 +1459,7 @@ struct ActionTile<Action: View>: View {
     }
 }
 
-/// A status in a capsule with a dot: "● Running", "● Stopped". Pill is for labels; this is for state.
+/// A status in a capsule with a dot: "● Running", "● Stopped". A `Chip` is for facts; this is for state.
 struct StatusTag: View {
     let text: String, tone: Tone
     init(_ text: String, _ tone: Tone) { self.text = text; self.tone = tone }
@@ -1357,9 +1470,10 @@ struct StatusTag: View {
         }
         .font(.caption.weight(.medium)).lineLimit(1)
         .foregroundStyle(tone == .neutral ? Color.secondary : Color(nsColor: tone.color))
-        .padding(.horizontal, 8).padding(.vertical, 2.5)
+        .padding(.horizontal, 8).frame(height: Metrics.tag)
         .background(tone.fill, in: Capsule())
         .overlay(Capsule().strokeBorder(tone.line, lineWidth: 1))
+        .measured("tag status \(text)")
         .accessibilityElement(children: .combine)
     }
 }
@@ -1376,9 +1490,10 @@ struct PortTag: View {
             Text(verbatim: "\(port)").font(.caption.monospaced().weight(.medium))
         }
         .foregroundStyle(Color.primary)
-        .padding(.horizontal, 6).padding(.vertical, 2)
+        .padding(.horizontal, 6).frame(height: Metrics.tag)
         .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(Color(nsColor: Theme.controlBorder)))
+        .measured("tag port \(port)")
         .fixedSize()
         .help(secure ? "Port \(port), HTTPS" : "Port \(port)")
     }
@@ -1433,6 +1548,7 @@ struct MoreMenu<Items: View>: View {
             .menuStyle(.button).buttonStyle(.borderless).menuIndicator(.hidden)
             .frame(width: side, height: side)
             .modifier(ControlBox(radius: small ? 6 : Metrics.controlRadius))
+            .measured("more")
             .contentShape(Rectangle())
             .help(help).accessibilityLabel(help)
     }
@@ -1458,6 +1574,7 @@ struct SquareIconButton: View {
                 .frame(width: side, height: side)
                 .background(Color.primary.opacity(hovering ? 0.06 : 0), in: RoundedRectangle(cornerRadius: small ? 6 : Metrics.controlRadius))
                 .modifier(ControlBox(radius: small ? 6 : Metrics.controlRadius))
+                .measured("icon \(symbol)")
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain).onHover { hovering = $0 }
@@ -1470,7 +1587,9 @@ struct SearchInput: View {
     let prompt: String
     @Binding var text: String
     init(_ prompt: String, text: Binding<String>) { self.prompt = prompt; _text = text }
+    @Environment(\.controlSize) private var size
     var body: some View {
+        let small = size == .small || size == .mini
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
             TextField(prompt, text: $text).textFieldStyle(.plain)
@@ -1479,8 +1598,9 @@ struct SearchInput: View {
                     .buttonStyle(.plain).help("Clear").accessibilityLabel("Clear")
             }
         }
-        .padding(.horizontal, 9).frame(height: Metrics.control)
-        .modifier(ControlBox())
+        .padding(.horizontal, small ? 7 : 9).frame(height: small ? Metrics.smallControl : Metrics.control)
+        .modifier(ControlBox(radius: small ? 6 : Metrics.controlRadius))
+        .measured("search")
         .frame(maxWidth: 260)
     }
 }
@@ -1536,7 +1656,7 @@ struct GlanceRow: View {
             }
             if action != nil { Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary) }
         }
-        .font(.callout).padding(.vertical, 7).contentShape(Rectangle())
+        .font(.callout).frame(minHeight: Metrics.tag).padding(.vertical, 7).contentShape(Rectangle())
         if let action { Button(action: action) { row }.buttonStyle(.plain) } else { row }
     }
 }
@@ -1566,17 +1686,19 @@ struct SectionCard<Content: View, Trailing: View>: View {
     @ViewBuilder var content: Content
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+            // Centred, not on the text's baseline: links, buttons and menus beside the title all sit level with it.
+            HStack(spacing: 8) {
                 Text(title).font(.headline)
                 if let detail { Text(detail).foregroundStyle(.secondary).monospacedDigit() }
                 Spacer(minLength: 8)
-                trailing
+                trailing.controlSize(.small) // one size for a card's own controls
                 if let link {
                     Button(action: go) { HStack(spacing: 3) { Text(link); Image(systemName: "chevron.right").font(.caption.weight(.semibold)) } }
                         .buttonStyle(.plain).foregroundStyle(Color.accentColor)
                 }
             }
-            .padding(.horizontal, Metrics.cardPadding).padding(.vertical, 12)
+            .frame(minHeight: Metrics.smallControl) // the same height with and without controls, so cards side by side line up
+            .padding(.horizontal, Metrics.cardPadding).padding(.vertical, 10)
             RowDivider()
             content.frame(maxWidth: .infinity, alignment: .topLeading)
         }
@@ -1631,7 +1753,7 @@ struct HoverRow<Content: View>: View {
     @State private var hovering = false
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 12) { content }
+            HStack(spacing: 12) { content }.smallControls()
                 .padding(.horizontal, Metrics.cardPadding).padding(.vertical, Metrics.rowPadding)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Color.primary.opacity(selected ? 0.07 : hovering ? 0.035 : 0))
@@ -1877,7 +1999,7 @@ struct LogoStack: View {
                         .offset(x: side * 0.16, y: side * 0.16)
                 }
             }
-            .padding(.trailing, badge == nil ? 0 : side * 0.1)
+            .padding(.trailing, side * 0.1) // also without a badge, so names beside logos line up from card to card
     }
     /// The first two different logos among a project's frameworks: the main one at full size, the second as a badge.
     static func logos(_ fw: [Framework], side: CGFloat) -> (NSImage?, NSImage?) {

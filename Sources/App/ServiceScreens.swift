@@ -40,7 +40,7 @@ struct DatabasesScreen: View {
                         let current = selection.flatMap { ids.contains($0) ? $0 : nil } ?? ids.first
                         ListDetail(detailWidth: 380) {
                             SectionCard(title: "Services", detail: "\(shown.filter(\.running).count + others.filter(\.running).count) of \(ids.count) running") {
-                                if Module.databases.isOn { ActionButton("New Server…", symbol: "plus") { newServer = true }.controlSize(.small).help("A PostgreSQL, MySQL, MariaDB or Redis server of its own, any version Homebrew has") }
+                                if Module.databases.isOn { ActionButton("New Server…", symbol: "plus") { newServer = true }.help("A PostgreSQL, MySQL, MariaDB or Redis server of its own, any version Homebrew has") }
                             } content: {
                                 ColumnHeader(columns: [ColumnSpec(title: "Service"), ColumnSpec(title: "Status", width: 120), ColumnSpec(title: "Port", width: 110)], trailing: Metrics.rowActions)
                                 ForEach(Array(shown.enumerated()), id: \.element.id) { i, d in
@@ -57,7 +57,7 @@ struct DatabasesScreen: View {
                                                 Button("Logs") { model.showLogs(d.name, extra: logs(d)) }
                                                 Button("Show on Servers") { model.show(.ports, query: "port:\(d.port)") }
                                             }
-                                        }.controlSize(.small).frame(width: Metrics.rowActions, alignment: .trailing).disabled(busy.contains(d.id))
+                                        }.frame(width: Metrics.rowActions, alignment: .trailing).disabled(busy.contains(d.id))
                                     }
                                 }
                                 ForEach(Array(others.enumerated()), id: \.element.id) { i, b in
@@ -73,7 +73,7 @@ struct DatabasesScreen: View {
                                                 Button("Restart") { act(b, .restart) }.disabled(!b.running)
                                                 Button("Logs") { model.showLogs(b.name, extra: ServiceRow.logSources(b)) }
                                             }
-                                        }.controlSize(.small).frame(width: Metrics.rowActions, alignment: .trailing).disabled(busy.contains(b.id) || b.asRoot)
+                                        }.frame(width: Metrics.rowActions, alignment: .trailing).disabled(busy.contains(b.id) || b.asRoot)
                                     }
                                 }
                             }
@@ -323,8 +323,7 @@ struct DatabaseCard: View {
                                 else if unused.contains(d.name) { Text("not in any .env").font(.caption).foregroundStyle(.tertiary) }
                                 Spacer(minLength: 8)
                                 if let b = d.bytes {
-                                    Capsule().fill(Color(nsColor: Theme.memory)).frame(width: 60 * Double(b) / largest, height: 4)
-                                        .frame(width: 60, alignment: .leading).background(Capsule().fill(Color.primary.opacity(0.06)).frame(height: 4))
+                                    ShareBar(fraction: Double(b) / largest)
                                     Text(Format.memory(b)).font(.caption).monospacedDigit().foregroundStyle(.secondary).frame(width: 64, alignment: .trailing)
                                 }
                             }
@@ -544,8 +543,8 @@ struct NetRow: View {
                             HStack { Text(p.host).textSelection(.enabled); Spacer(); Text(verbatim: ":\(p.port)").monospacedDigit().foregroundStyle(.secondary) }.font(.caption)
                         }
                         if peers.count > 12 { Text("and \(peers.count - 12) more").font(.caption).foregroundStyle(.secondary) }
-                    } else { ProgressView().controlSize(.small) }
-                    if let proc { Button("Show Details") { model.inspect(proc.key) }.controlSize(.small).secondaryAction().padding(.top, 4) }
+                    } else { Spinner() }
+                    if let proc { Button("Show Details") { model.inspect(proc.key) }.smallControls().secondaryAction().padding(.top, 4) }
                 }
                 .padding(.leading, 40)
                 .task(id: r.pid) {
@@ -626,7 +625,7 @@ struct ServiceDetail: View {
                     ActionButton("Stop", symbol: "stop.fill", role: .destructive) { act(.stop) }
                 } else { ActionButton("Start", symbol: "play.fill", role: .start) { act(.start) } }
             }
-            .controlSize(.small).disabled(busy || s.asRoot)
+            .smallControls().disabled(busy || s.asRoot)
         }
         .card()
     }

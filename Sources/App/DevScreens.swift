@@ -144,13 +144,13 @@ struct StackEditor: View {
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             ForEach(stack.environments ?? []) { e in
                 HStack(spacing: 8) {
-                    Pill(e.kind == .kubernetes ? "Kubernetes" : "Local", e.kind == .kubernetes ? .info : .neutral)
+                    Chip("", e.kind == .kubernetes ? "Kubernetes" : "Local", e.kind == .kubernetes ? .info : .neutral)
                     Text(e.name).fontWeight(.medium)
                     Text(e.kind == .kubernetes ? "\(e.namespace.map { $0 + "/" } ?? "")\(e.resource ?? "") → :\(e.parts.first?.port.map(String.init) ?? "?")" : e.parts.map(\.command).joined(separator: " · "))
                         .font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                     Spacer()
-                    if stack.environment == e.name { Pill("In use", .good) }
-                    else { Button("Use") { use(e) }.secondaryAction().controlSize(.small).disabled(running).help(running ? "Stop the stack first" : "Use \(e.name)") }
+                    if stack.environment == e.name { StatusTag("In use", .good) }
+                    else { Button("Use") { use(e) }.secondaryAction().smallControls().disabled(running).help(running ? "Stop the stack first" : "Use \(e.name)") }
                     IconButton("trash", "Remove \(e.name)") { stack.environments?.removeAll { $0.name == e.name }; if stack.environment == e.name { stack.environment = nil } }
                 }
             }
@@ -158,7 +158,7 @@ struct StackEditor: View {
                 TextInput("Name, such as Staging", text: $newEnvironment).frame(width: 200)
                 Button("Save Current Setup") { saveCurrent(as: newEnvironment) }.secondaryAction().disabled(newEnvironment.trimmingCharacters(in: .whitespaces).isEmpty)
                 Button("Add Kubernetes…") { addingKube.toggle() }.secondaryAction()
-            }.controlSize(.small)
+            }
             if addingKube {
                 Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 6) {
                     GridRow { Text("Name"); TextInput("Kubernetes", text: $kube.name).frame(width: 200) }
@@ -176,7 +176,7 @@ struct StackEditor: View {
                                                             localPort: kube.local, remotePort: kube.remote, domain: kube.domain.isEmpty ? nil : kube.domain, https: true)
                         stack.environments = (stack.environments ?? []).filter { $0.name != e.name } + [e]
                         addingKube = false; kube = KubeDraft()
-                    }.primaryAction().controlSize(.small).disabled(kube.resource.count < 5 || kube.name.isEmpty || (!kube.domain.isEmpty && !DomainName.valid(kube.domain)))
+                    }.primaryAction().smallControls().disabled(kube.resource.count < 5 || kube.name.isEmpty || (!kube.domain.isEmpty && !DomainName.valid(kube.domain)))
                 }
             }
         }
@@ -291,7 +291,7 @@ struct ProjectSummary: View {
         let changed = infos.reduce(0) { $0 + $1.changed + $1.untracked }, dirty = infos.filter(\.dirty).count
         let ahead = infos.reduce(0) { $0 + $1.ahead }
         FigureStrip {
-            SummaryFigure(icon: "folder", title: "Running", value: "\(running.count)", ready > 0 ? "\(ready) ready to start" : "projects", Theme.disk)
+            SummaryFigure(icon: "folder", title: "Running", value: "\(running.count)", ready > 0 ? "\(ready) stopped" : "projects", Theme.disk)
             SummaryFigure(icon: "cpu", title: "CPU", value: Format.cpu(running.reduce(0) { $0 + $1.cpu }), busiest.map { "most: \($0.name)" } ?? "none", Theme.cpu)
             SummaryFigure(icon: "memorychip", title: "Memory", value: Format.memory(running.reduce(0) { $0 + $1.memory }), largest.map { "most: \($0.name)" } ?? "none", Theme.memory)
             if !Module.git.isOn { SummaryFigure(icon: "network", title: "Ports", value: "\(Set(ports.map(\.port)).count)", "listening", Theme.network) }
@@ -402,7 +402,7 @@ struct ProjectsScreen: View {
         .onAppear { if let n = UserDefaults.standard.string(forKey: "demoCategory") { naming = n == "new" ? CategoryEdit() : board.board.categories.first.map { CategoryEdit(id: $0.id, name: $0.name) } } }
         .sheet(item: $groupEditing) { g in GroupSheet(model: model, groups: model.groups, stacks: stacks, group: g) }
         .sheet(item: $editing) { s in StackEditor(stack: s, store: stacks, domains: model.localDomains, running: s.parts.contains { p in if case .stopped = stacks.state(p, s.root, procs: model.live.snapshot?.procs ?? []) { false } else { true } }) }
-        .onReceive(NotificationCenter.default.publisher(for: Tour.open)) { n in if n.object as? String == "stack" { editing = stacks.stacks.first } else if n.object as? String == "close" { editing = nil } }
+        .onReceive(NotificationCenter.default.publisher(for: Tour.open)) { n in if n.object as? String == "stack" { editing = stacks.stacks.first } else if n.object as? String == "close" { editing = nil; creating = false } }
     }
     private func grid<C: View>(_ n: Int, @ViewBuilder _ c: () -> C) -> some View { FillGrid(count: n, minimum: 320) { c() } }
     /// Any folder becomes a stack: from its .devtop.yaml, or suggested from its files, then opened for editing.
@@ -454,7 +454,7 @@ struct SuggestionRow: View {
                 Button("Show in Finder") { NSWorkspace.shared.open(URL(fileURLWithPath: stack.root)) }
             }
         }
-        .controlSize(.small) // the same button size as the cards' actions
+        .smallControls() // the same button size as the cards' actions
         .help(stack.root)
     }
 }
@@ -628,7 +628,7 @@ struct ProjectCard: View {
                 Button { s.url.map { _ = NSWorkspace.shared.open($0) } } label: { PortTag(port: s.port) }
                     .buttonStyle(.plain).help("Open \(Frameworks.of(s.proc)?.name ?? s.proc.label) on port \(String(s.port))")
             }
-            ForEach(agents.prefix(3)) { a in Pill(a.working ? "\(a.tool) working" : a.tool, a.working ? .good : .neutral) }
+            ForEach(agents.prefix(3)) { a in StatusTag(a.working ? "\(a.tool) working" : a.tool, a.working ? .good : .neutral) }
             // A part that has stopped answering, or crashed, shows here too, so it's seen without scrolling to the stack.
             let stack = stacks.stacks.first { $0.root == root }
             if let stack {
@@ -720,8 +720,7 @@ struct ProjectCard: View {
                     Button { model.inspect(p.key) } label: {
                         HStack(spacing: 8) {
                             Text(p.label).font(.caption).lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading)
-                            Capsule().fill(Color(nsColor: Theme.memory)).frame(width: 60 * Double(p.memory ?? 0) / total, height: 4)
-                                .frame(width: 60, alignment: .leading).background(Capsule().fill(Color.primary.opacity(0.06)).frame(height: 4))
+                            ShareBar(fraction: Double(p.memory ?? 0) / total)
                             Text(Format.memory(p.memory)).font(.caption).monospacedDigit().frame(width: 62, alignment: .trailing)
                         }.contentShape(Rectangle())
                     }.buttonStyle(.plain).help("\(p.command.isEmpty ? p.label : p.command)\nPID \(p.pid) · \(Format.cpu(p.cpu)) CPU")
@@ -871,7 +870,7 @@ struct ProjectCard: View {
                     Chip("ladybug", "Xdebug", .info, help: "Started with Xdebug: every request and command stops at your editor's breakpoints (port 9003).")
                 }
                 if stacks.installingXdebug.contains(stack.root + "|" + part.name) {
-                    HStack(spacing: 4) { ProgressView().controlSize(.mini); Text("Installing Xdebug…").font(.caption).foregroundStyle(.secondary) }
+                    HStack(spacing: 4) { Spinner(.mini); Text("Installing Xdebug…").font(.caption).foregroundStyle(.secondary) }
                 }
                 if case .blocked = state { Text(note).font(.caption).foregroundStyle(Color(nsColor: Tone.critical.color)).lineLimit(1) }
                 Spacer()
@@ -910,7 +909,7 @@ struct ProjectCard: View {
                     }
                 }
             }
-            .controlSize(.small)
+            .smallControls()
             .help(note)
             .modifier(ShareFlow(port: part.port, what: "\(name) · \(part.name)", shares: model.shares,
                                 request: Binding(get: { shareRequest == part.name }, set: { if !$0 { shareRequest = nil } })))
@@ -921,7 +920,7 @@ struct ProjectCard: View {
                     Image(systemName: names.contains(where: \.secure) ? "lock.fill" : "link").font(.caption).foregroundStyle(Color.accentColor)
                     ForEach(names.prefix(3)) { r in
                         Button(r.sampleHost) { URL(string: model.localDomains.url(r)).map { _ = NSWorkspace.shared.open($0) } }
-                            .buttonStyle(.link).font(.caption).lineLimit(1).help(model.localDomains.url(r))
+                            .linkAction().font(.caption).lineLimit(1).help(model.localDomains.url(r))
                     }
                     if names.count > 3 { Text(verbatim: "+\(names.count - 3)").font(.caption).foregroundStyle(.secondary) }
                 }
@@ -946,11 +945,11 @@ struct ProjectCard: View {
                     HStack(spacing: 6) {
                         ActionButton("Restart", symbol: "arrow.clockwise", role: .start) { stacks.start(stack, parts: [part], procs: procs); refresh() }
                         ActionButton("Logs", symbol: "doc.text") { model.showLogs("\(name) · \(part.name)", extra: [LogSource(name: "Output of \(part.name)", path: crash.log)]) }
-                    }.controlSize(.small)
+                    }.smallControls()
                     CrashFix(model: model, stacks: stacks, stack: stack, part: part, crash: crash)
                 }
                 .padding(10).frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color(nsColor: Tone.critical.color).opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .tonedBox(.critical)
             } else if let port = stacks.clashes[k], case .stopped = state {
                 // Its port was taken: say by what, and offer both ways out.
                 let holder = procs.first { $0.listeners.contains { $0.port == port } }
@@ -967,13 +966,13 @@ struct ProjectCard: View {
                         ActionButton("Use Another Port", symbol: "arrow.right.circle") {
                             stacks.useAnotherPort(stack, part, taken: model.takenPorts, registry: model.registry); refresh()
                         }
-                    }.controlSize(.small)
+                    }.smallControls()
                 }
                 .padding(10).frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color(nsColor: Tone.warning.color).opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .tonedBox(.warning)
             } else if let why = stacks.problems[k] { Label(why, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(Color(nsColor: Tone.critical.color)) }
             if let wait = stacks.waiting[k], case .stopped = state {
-                HStack(spacing: 4) { ProgressView().controlSize(.mini); Text(wait).font(.caption).foregroundStyle(.secondary) }
+                HStack(spacing: 4) { Spinner(.mini); Text(wait).font(.caption).foregroundStyle(.secondary) }
                     .help("It starts once these answer, or after a minute anyway.")
             }
         }
@@ -1332,8 +1331,8 @@ struct LogViewer: View {
                             .destructiveAction().help("Jump to the next error")
                     }
                     if !merged, let a = active.first, a < request.sources.count, case let s = request.sources[a] { IconButton("folder", s.path) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: s.path)]) } }
-                    IconButton("doc.on.doc", "Copy shown lines") { Format.copy(shown.map(\.text).joined(separator: "\n")) }
-                }.controlSize(.small)
+                    SquareIconButton("doc.on.doc", "Copy shown lines") { Format.copy(shown.map(\.text).joined(separator: "\n")) }
+                }.smallControls()
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 1) {

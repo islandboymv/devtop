@@ -130,7 +130,7 @@ struct MailCheckView: View {
             }.frame(maxWidth: .infinity, alignment: .leading)
             Text((f.lines.count == 1 ? "Line " : "Lines ") + f.lines.prefix(3).map(String.init).joined(separator: ", ") + (f.lines.count > 3 ? " +\(f.lines.count - 3)" : ""))
                 .font(.caption).foregroundStyle(.secondary).monospacedDigit().help("Lines of the email's HTML: " + f.lines.map(String.init).joined(separator: ", "))
-            SquareIconButton("arrow.up.right", "Details and workarounds on caniemail.com") { NSWorkspace.shared.open(f.url) }.controlSize(.small)
+            SquareIconButton("arrow.up.right", "Details and workarounds on caniemail.com") { NSWorkspace.shared.open(f.url) }
         }
     }
 }

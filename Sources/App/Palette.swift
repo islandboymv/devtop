@@ -77,10 +77,10 @@ struct Palette: View {
                 if let scope {
                     Button { leave() } label: {
                         HStack(spacing: 6) { ProjectLogo(root: scope, side: 20); Text((scope as NSString).lastPathComponent).fontWeight(.semibold); Image(systemName: "xmark").font(.caption2.weight(.bold)).foregroundStyle(.secondary) }
-                            .padding(.horizontal, 8).frame(height: Metrics.smallControl + 2).modifier(ControlBox())
+                            .padding(.horizontal, 8).frame(height: Metrics.smallControl + 2).controlBox()
                     }.buttonStyle(.plain).help("Back to everything (⌫)")
                 } else { Image(systemName: "command").foregroundStyle(.secondary) }
-                TextField(scope == nil ? "Start, open or find anything" : "What to do with it", text: $text).textFieldStyle(.plain).font(.title3).focused($focused)
+                TextField(scope == nil ? "Start, open or find anything" : "What to do with it", text: $text).plainField().font(.title3).focused($focused)
                     .onSubmit { if let current { perform(current) } }
                     .onKeyPress(.downArrow) { index = min(index + 1, max(0, items.count - 1)); return .handled }
                     .onKeyPress(.upArrow) { index = max(0, index - 1); return .handled }

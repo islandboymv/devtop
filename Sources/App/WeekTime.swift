@@ -19,7 +19,7 @@ struct WeekTime: View {
                 MenuPicker(options: [false, true], selection: $busyOnly) { $0 ? "Busy" : "Running" }
                     .help("Running: while any of its processes ran. Busy: minutes it used CPU, as when building, reloading or answering requests.")
                 SquareIconButton("doc.on.doc", "Copy as CSV") { Format.copy(csv) }.disabled(rows.isEmpty)
-            }.controlSize(.small)
+            }
         } content: {
             VStack(spacing: 0) {
                 if rows.isEmpty {

@@ -247,7 +247,7 @@ struct ContainerRow: View {
             }
             Text(c.running ? "\(Format.cpu(c.cpu)) · \(Format.memory(c.memory))" : "").font(.caption).monospacedDigit().foregroundStyle(.secondary).frame(width: 110, alignment: .trailing)
             HStack(spacing: 10) {
-                if busy { ProgressView().controlSize(.small) }
+                if busy { Spinner() }
                 else {
                     if let f = c.folder { IconButton("chevron.left.forwardslash.chevron.right", "Open compose folder") { Integrations.open(f, in: Integrations.editor) } }
                     IconButton("text.alignleft", "Logs") { showLogs() }
@@ -279,7 +279,7 @@ struct SitesBlock: View {
                         Spacer()
                         Button("Herd Logs") { model.showLogs("Herd", extra: Herd.logs) }.secondaryAction()
                         if let h = Integrations.others.first(where: { $0.name == "Herd" }) { Button("Open Herd") { Integrations.launch(h) }.secondaryAction() }
-                    }.controlSize(.small)
+                    }.smallControls()
                     VStack(spacing: 0) {
                         ForEach(list) { s in
                             row(s)
@@ -344,7 +344,7 @@ struct RegistryBlock: View {
                 }
                 Button("Check Running") { checks.run(entries.filter { byPort[$0.port] != nil && !DevServer.isService(byPort[$0.port]!) }.map { "port:\($0.port)" }) }
                     .secondaryAction().help("Sends one request to each running server and shows how it answered")
-            }.controlSize(.small)
+            }.smallControls()
             // One card: how the registry stands, the next free ports to use, and anything in the file that doesn't match.
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 10) {
@@ -370,7 +370,7 @@ struct RegistryBlock: View {
                     ForEach(groups, id: \.key) { g in
                         VStack(alignment: .leading, spacing: Metrics.inner) {
                             let running = g.value.filter { byPort[$0.port] != nil }
-                            CardHeader(title: g.key.isEmpty ? "Ports" : g.key) { Pill("\(running.count) of \(g.value.count) running", running.isEmpty ? .neutral : .good) }
+                            CardHeader(title: g.key.isEmpty ? "Ports" : g.key) { StatusTag("\(running.count) of \(g.value.count) running", running.isEmpty ? .neutral : .good) }
                             ForEach(g.value, id: \.index) { e in row(e, byPort[e.port]) }
                         }.card(fill: true)
                     }
@@ -396,7 +396,7 @@ struct RegistryBlock: View {
             Text("Next free").font(.caption).foregroundStyle(.secondary)
             ForEach(next, id: \.1) { label, n in
                 let taken = registry.entries[n] != nil || procs.contains { $0.listeners.contains { $0.port == n } }
-                Button { Format.copy(String(n)) } label: { Pill(text: "\(String(n)) \(label)", color: taken ? Tone.critical.color : Tone.info.color).fixedSize() }
+                Button { Format.copy(String(n)) } label: { Chip("", "\(String(n)) \(label)", taken ? .critical : .info).fixedSize() }
                     .buttonStyle(.plain).help(taken ? "\(n) is already in use; update the file's Next free line" : "Copy \(n)")
             }
         }

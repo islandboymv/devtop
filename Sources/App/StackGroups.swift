@@ -38,13 +38,10 @@ struct GroupsBar: View {
                 Text("Groups").font(.callout.weight(.semibold)).foregroundStyle(.secondary)
                 FlowChips {
                     ForEach(groups.groups) { g in chip(g) }
-                    Button { editing = StackGroup(name: "", roots: []) } label: { Image(systemName: "plus").font(.caption.weight(.semibold)) }
-                        .buttonStyle(.plain).foregroundStyle(.secondary)
-                        .frame(width: Metrics.smallControl, height: Metrics.smallControl).modifier(ControlBox(radius: 6))
-                        .help("New group: projects that start and stop together")
+                    SquareIconButton("plus", "New group: projects that start and stop together") { editing = StackGroup(name: "", roots: []) }
                 }
             }
-            .controlSize(.small)
+            .smallControls()
             .sheet(item: $editing) { g in GroupSheet(model: model, groups: groups, stacks: stacks, group: g) }
         }
     }
@@ -71,7 +68,7 @@ struct GroupsBar: View {
         }
         .padding(.leading, 9).padding(.trailing, 6)
         .frame(height: Metrics.smallControl)
-        .modifier(ControlBox(radius: 6))
+        .controlBox(small: true)
         .help(members.map(\.name).joined(separator: " · "))
         .contextMenu { menu(g, up: up, parts: parts.count, members: members, procs: procs) }
     }
@@ -128,15 +125,16 @@ struct GroupSheet: View {
 @MainActor final class HealthSummaryStore: ObservableObject {
     @Published var issues: [String: Int] = [:]
     private var checked: [String: Date] = [:]
-    func check(_ root: String) {
+    private var last: Task<Void, Never>?
+    /// One project after another: a page of cards asks for them all at once, and each asks the shell for its versions.
+    func check(_ root: String, parts: [StackPart]) {
         if Demo.on { issues[root] = root == Demo.admin || root == Demo.api ? 2 : 0; return }
         guard Date().timeIntervalSince(checked[root] ?? .distantPast) > 600 else { return }
         checked[root] = Date()
-        Task {
-            let n = await Task.detached { () -> Int in
-                let env = EnvCheck.check(root) { EnvCheck.installed($0, in: root) }
-                return ProjectHealth.files(root, env: env).filter { !$0.ok }.count
-            }.value
+        let before = last
+        last = Task {
+            await before?.value
+            let n = await Task.detached(priority: .utility) { ProjectHealth.all(root, parts: parts).filter { !$0.check.ok }.count }.value
             issues[root] = n + (HealthCard.audits[root]?.audit?.serious ?? 0 > 0 ? 1 : 0)
         }
     }

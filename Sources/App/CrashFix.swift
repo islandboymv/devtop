@@ -25,8 +25,8 @@ struct CrashFix: View {
                         Text(f.detail).font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    if working { ProgressView().controlSize(.small) }
-                    else if let t = f.fixTitle, let fix = f.fix { Button(t) { apply(fix) }.controlSize(.small).secondaryAction().help(help(fix)) }
+                    if working { Spinner() }
+                    else if let t = f.fixTitle, let fix = f.fix { Button(t) { apply(fix) }.smallControls().secondaryAction().help(help(fix)) }
                 }
             }
             if let p = problem { Text(p).font(.caption).foregroundStyle(Color(nsColor: Tone.critical.color)).lineLimit(3) }
@@ -37,7 +37,7 @@ struct CrashFix: View {
                 if let n = stacks.autoRestarts[k], n > 0 { Text("· restarted \(n)×").font(.caption).foregroundStyle(.secondary) }
                 Spacer(minLength: 8)
                 Button { askAgent() } label: { Label("Fix with Agent…", systemImage: "wrench.and.screwdriver") }
-                    .controlSize(.small).secondaryAction()
+                    .smallControls().secondaryAction()
                     .help("Your coding agent works out why \(part.name) stopped and fixes it. Devtop saves your work first, so you can undo it.")
             }
         }

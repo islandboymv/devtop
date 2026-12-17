@@ -33,7 +33,7 @@ struct NewDBServerSheet: View {
             else { form }
         } footer: {
             if let problem { Label(problem, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Color(nsColor: Tone.warning.color)).font(.callout).lineLimit(4).frame(maxWidth: .infinity, alignment: .leading) }
-            else if let step { HStack(spacing: 8) { ProgressView().controlSize(.small); Text(step).foregroundStyle(.secondary) }.frame(maxWidth: .infinity, alignment: .leading) }
+            else if let step { HStack(spacing: 8) { Spinner(); Text(step).foregroundStyle(.secondary) }.frame(maxWidth: .infinity, alignment: .leading) }
             else { Spacer() }
             if made != nil { Button("Done") { dismiss(); done() }.primaryAction().keyboardShortcut(.defaultAction) }
             else {
@@ -62,9 +62,7 @@ struct NewDBServerSheet: View {
                             Text(offers.map { o in o[e.id]?.first.map { "up to \(OwnServers.major($0.version, engine: e.id))" } ?? "not offered" } ?? " ")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
-                        .frame(maxWidth: .infinity).padding(.vertical, 10).contentShape(Rectangle())
-                        .background(Color.primary.opacity(engine == e.id ? 0.06 : 0.015), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(engine == e.id ? Color.accentColor.opacity(0.8) : Color(nsColor: Theme.controlBorder), lineWidth: engine == e.id ? 1.5 : 1))
+                        .frame(maxWidth: .infinity).padding(.vertical, 10).choiceBox(engine == e.id)
                     }.buttonStyle(.plain)
                 }
             }
@@ -76,7 +74,7 @@ struct NewDBServerSheet: View {
                             return "\(engineInfo.type) \(o.version)" + (o.installed ? " · installed" : "") + (o.deprecated ? " · old" : "")
                         }.fixedSize()
                     } else if offers == nil && !loadFailed {
-                        HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Asking Homebrew…").foregroundStyle(.secondary) }
+                        HStack(spacing: 6) { Spinner(); Text("Asking Homebrew…").foregroundStyle(.secondary) }
                     } else { Text(loadFailed ? "Homebrew didn't answer." : "Homebrew has no version of it.").foregroundStyle(.secondary) }
                 }
                 TextField("Name", text: Binding(get: { name }, set: { if $0 != name { name = $0; named = true } }))
@@ -107,7 +105,7 @@ struct NewDBServerSheet: View {
                 HStack {
                     Text("For a project's .env").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                     Spacer()
-                    Button("Copy") { Format.copy(env) }.controlSize(.small).secondaryAction()
+                    Button("Copy") { Format.copy(env) }.smallControls().secondaryAction()
                 }
                 Text(env).font(.system(.caption, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(8).card()
             }
@@ -120,7 +118,7 @@ struct NewDBServerSheet: View {
             Text(title).foregroundStyle(.secondary).frame(width: 80, alignment: .leading)
             Text(value).font(.body.monospaced()).textSelection(.enabled).lineLimit(1)
             Spacer()
-            Button("Copy") { Format.copy(value) }.controlSize(.small).secondaryAction()
+            Button("Copy") { Format.copy(value) }.smallControls().secondaryAction()
         }
     }
 
@@ -131,9 +129,9 @@ struct NewDBServerSheet: View {
             HStack(spacing: 8) {
                 ActionButton("Install Homebrew in Terminal", symbol: "terminal") { Integrations.run(HomebrewSetup.command, in: Integrations.terminal, name: "install-homebrew") }
                 ActionButton("About Homebrew", symbol: "safari") { NSWorkspace.shared.open(Brew.site) }
-            }.controlSize(.small)
+            }.smallControls()
             HStack(spacing: 6) {
-                ProgressView().controlSize(.mini)
+                Spinner(.mini)
                 Text("Homebrew's installer asks for your password and may install Apple's command line tools. This sheet carries on by itself once Homebrew is there.")
             }.font(.caption).foregroundStyle(.secondary)
         }

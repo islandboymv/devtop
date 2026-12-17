@@ -12,10 +12,10 @@ struct SettingsView: View {
     var body: some View {
         // Devtop's own tab bar: the same sliding, draggable glass as the sidebar, in place of the system toolbar tabs.
         VStack(spacing: 0) {
-            Segments(options: Self.tabs.map(\.id), selection: $tab, width: 100, height: 40) { t, on in
+            Segments(options: Self.tabs.map(\.id), selection: $tab, width: 100, tall: 40) { t, on in
                 let info = Self.tabs.first { $0.id == t }!
                 VStack(spacing: 2) {
-                    Image(systemName: info.icon).font(.system(size: 14))
+                    Image(systemName: info.icon).font(.system(size: 14)).frame(height: 18)
                     Text(info.name).font(.caption.weight(on ? .semibold : .regular))
                 }
                 .foregroundStyle(on ? Color.primary : .secondary)   // the sidebar's colours: readable on the tinted glass
