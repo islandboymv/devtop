@@ -54,12 +54,12 @@ struct SSHScreen: View {
         let answering = store.hosts.filter { store.reach[$0.alias]?.time != nil }.count
         let bad = store.hosts.filter { store.trouble[$0.alias] != nil || store.health[$0.alias]?.findings.isEmpty == false }.count
         let seen = store.hosts.filter { store.trouble[$0.alias] != nil || store.health[$0.alias] != nil }.count
-        return HStack(spacing: 0) {
+        return FigureStrip {
             SummaryFigure(icon: "server.rack", title: "Servers", value: "\(store.hosts.count)", known == 0 ? "saved" : "saved · \(known) more used before", Theme.network)
             SummaryFigure(icon: "bolt.horizontal", title: "Answering", value: store.reach.isEmpty && !store.hosts.isEmpty ? "…" : "\(answering)", store.hosts.isEmpty ? "nothing to check" : "of \(store.hosts.count)", Theme.cpu)
             SummaryFigure(icon: "stethoscope", title: "To look at", value: seen == 0 ? "–" : "\(bad)", seen == 0 ? "not checked yet" : bad == 0 ? "all healthy" : bad == 1 ? "server" : "servers", bad > 0 ? Tone.warning.color : Theme.memory)
             SummaryFigure(icon: "arrow.left.arrow.right", title: "Tunnels", value: "\(tunnels.count)", tunnels.isEmpty ? "none open" : "open now", Theme.disk)
-        }.card()
+        }
     }
 
     private func servers(_ tunnels: [OpenTunnel], known: Int) -> some View {

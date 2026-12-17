@@ -125,8 +125,11 @@ public enum RegistryCheck {
         }
         if let scope = scope ?? r.scope {
             let fm = FileManager.default
+            // Projects can also sit a folder deeper, kept together by client or team. Looked up only when one isn't at the top.
+            lazy var deeper: Set<String> = Set(((try? fm.contentsOfDirectory(atPath: scope)) ?? []).filter { !$0.hasPrefix(".") }
+                .flatMap { (try? fm.contentsOfDirectory(atPath: scope + "/" + $0)) ?? [] })
             for e in r.all where !e.projects.isEmpty && seen.insert("m\(e.port)").inserted {
-                guard !e.projects.contains(where: { fm.fileExists(atPath: scope + "/" + $0) }) else { continue }
+                guard !e.projects.contains(where: { fm.fileExists(atPath: scope + "/" + $0) || deeper.contains($0) }) else { continue }
                 out.append(.init(kind: .missingProject, port: e.port, title: ":\(e.port) belongs to \(e.owner), which isn't in \((scope as NSString).lastPathComponent)",
                                  text: "No folder named \(e.projects.joined(separator: " or ")) was found. The project may have moved or been archived, so the port could be freed."))
             }

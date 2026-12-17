@@ -719,7 +719,11 @@ struct LogRequest: Identifiable {
     @Published private(set) var toolStatus: [SharingTool: SharingTool.Status] = [:]
     @Published private(set) var updatingTool: SharingTool?
     @Published var toolProblem: String?
+    private var toolsRead = Date.distantPast
+    /// For the share window, which opens often: asks Homebrew at most once an hour.
+    func refreshToolsIfOld() async { if toolsRead.timeIntervalSinceNow < -3600 { await refreshTools() } }
     func refreshTools() async {
+        toolsRead = Date()
         if Demo.on {
             toolStatus = [.cloudflared: .init(version: "2026.12.0", newer: nil, brew: true), .ngrok: .init(version: "3.39.13", newer: "3.40.0", brew: true)]
             return
@@ -733,6 +737,8 @@ struct LogRequest: Identifiable {
         updatingTool = tool; toolProblem = nil
         let problem = await Task.detached { tool.update(s) }.value
         updatingTool = nil
+        // Links that are on move to the new version; the old one serves until the new one has connected.
+        if problem == nil, tool == .cloudflared, connector == .connected { restartConnector() }
         if let problem { toolProblem = "\(tool.rawValue) didn't update: \(problem)" }
         await refreshTools()
     }

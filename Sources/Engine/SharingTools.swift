@@ -26,11 +26,12 @@ public enum SharingTool: String, CaseIterable, Sendable, Identifiable {
         guard let brew = Brew.path else { return Status(version: version, newer: nil, brew: false) }
         let managed = Self.run(brew, ["list", cask ? "--cask" : "--formula", rawValue]).ok
         guard managed else { return Status(version: version, newer: nil, brew: false) }
-        let out = Self.run(brew, ["outdated", "--json=v2"] + (cask ? ["--cask", "--greedy"] : []) + [rawValue]).text
+        let out = Self.run(brew, ["outdated", "--json=v2"] + (cask ? ["--cask", "--greedy"] : []) + [rawValue]).out
         return Status(version: version, newer: Self.newer(in: out), brew: true)
     }
     static func newer(in json: String) -> String? {
-        guard let d = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any] else { return nil }
+        // From the first brace: a notice before the answer is no reason to miss it.
+        guard let start = json.firstIndex(of: "{"), let d = try? JSONSerialization.jsonObject(with: Data(json[start...].utf8)) as? [String: Any] else { return nil }
         let items = (d["formulae"] as? [[String: Any]] ?? []) + (d["casks"] as? [[String: Any]] ?? [])
         // A cask's version carries its build after a comma ("3.39.14,joWxA3PX…"): only the version is worth showing.
         return (items.first?["current_version"] as? String).map { String($0.split(separator: ",").first ?? Substring($0)) }
@@ -38,25 +39,24 @@ public enum SharingTool: String, CaseIterable, Sendable, Identifiable {
 
     /// Updates through Homebrew when it manages the tool, otherwise with the tool's own updater. Nil when done.
     public func update(_ s: Status) -> String? {
-        let r: (ok: Bool, text: String)
-        if s.brew, let brew = Brew.path { r = Self.run(brew, ["upgrade"] + (cask ? ["--cask"] : []) + [rawValue]) }
-        else if let bin = binary { r = Self.run(bin, ["update"]) }
+        let r: (ok: Bool, out: String, text: String)
+        if s.brew, let brew = Brew.path { r = Self.run(brew, ["upgrade"] + (cask ? ["--cask"] : []) + [rawValue], timeout: 900) }
+        else if let bin = binary {
+            r = Self.run(bin, ["update"], timeout: 300)
+            if self == .cloudflared, r.text.contains("has been updated") { return nil } // it ends with a status of its own then
+        }
         else { return "\(rawValue) isn't installed." }
         return r.ok ? nil : r.text.lastLines
     }
 
-    static func run(_ path: String, _ args: [String]) -> (ok: Bool, text: String) {
-        let p = Process(), out = Pipe()
-        p.executableURL = URL(fileURLWithPath: path)
-        p.arguments = args
-        p.standardOutput = out; p.standardError = out; p.standardInput = FileHandle.nullDevice
+    /// `out` is what it printed, `text` its messages too. Read apart: Homebrew says it is updating itself before its
+    /// answer, and an answer that can't be read looked like "up to date" just when there was something newer.
+    static func run(_ path: String, _ args: [String], timeout: Double = 90) -> (ok: Bool, out: String, text: String) {
         var env = ProcessInfo.processInfo.environment
         env["HOMEBREW_NO_AUTO_UPDATE"] = nil
-        p.environment = env
-        guard (try? p.run()) != nil else { return (false, "") }
-        let data = out.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
-        return (p.terminationStatus == 0, String(decoding: data, as: UTF8.self))
+        let r = GitCLI.launch(path, args, environment: env, timeout: timeout)
+        let out = String(decoding: r.data, as: UTF8.self)
+        return (r.status == 0, out, r.timedOut ? "It took too long. Check your connection and try again." : out + "\n" + r.err)
     }
 }
 

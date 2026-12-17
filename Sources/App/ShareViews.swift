@@ -399,7 +399,7 @@ struct ShareSheet: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage("shareKind") private var kind = "temporary"
     @AppStorage("shareProvider") private var provider = "Cloudflare"
-    @AppStorage("ngrokDomain") private var ngrokDomain = ""
+    @AppStorage(Demo.on ? "demoNgrokDomain" : "ngrokDomain") private var ngrokDomain = ""
     @State private var token = ""
     /// Replacing the saved ngrok authtoken with another account's.
     @State private var changingToken = false
@@ -452,6 +452,7 @@ struct ShareSheet: View {
                                                                      : "Your own domain, the same address every time. Needs a domain on Cloudflare.")
                 }
                 .disabled(note != nil || working)
+                ToolUpdate(tool: ngrok ? .ngrok : .cloudflared, shares: shares, busy: working)
                 if ngrok && !shares.ngrokAvailable {
                     Text(Brew.installed ? "ngrok isn't on this Mac yet. Devtop can install it with Homebrew." : "ngrok isn't on this Mac yet.")
                     NeedsHomebrew(tool: .ngrok)
@@ -534,6 +535,7 @@ struct ShareSheet: View {
             }
         }
         .frame(width: 560)
+        .task { shares.toolProblem = nil; await shares.refreshToolsIfOld() }
         .onAppear { if Demo.on, UserDefaults.standard.string(forKey: "demoPermanent") == "taken" { hostname = "www" } }
         .task(id: kind + provider) { if permanent && !ngrok && shares.accountConnected && shares.domain == nil { await shares.loadDomain() } }
         .task(id: permanent && !ngrok && valid ? full : nil) {
@@ -731,6 +733,34 @@ struct PointToSheet: View {
             .primaryAction().keyboardShortcut(.defaultAction).disabled(choice == nil || choice == pointing.port)
         }
         .frame(width: 440)
+    }
+}
+
+/// A newer version of the tunnel tool, with the button that gets it, where a link is made. Nothing when it's current.
+struct ToolUpdate: View {
+    let tool: SharingTool
+    @ObservedObject var shares: ShareStore
+    var busy = false
+    var body: some View {
+        if let s = shares.toolStatus[tool], let v = s.version, let n = s.newer {
+            let updating = shares.updatingTool == tool
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 10) {
+                    Image(systemName: "arrow.down.circle").foregroundStyle(Color(nsColor: Tone.info.color)).frame(width: Metrics.icon)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("\(tool.rawValue) \(n) is out").fontWeight(.medium)
+                        Text(updating ? "Links that are on stay up meanwhile." : "You have \(v).").font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if updating { ProgressView().controlSize(.small); Text("Updating…").foregroundStyle(.secondary) }
+                    else { Button("Update") { Task { await shares.update(tool) } }.secondaryAction().controlSize(.small).disabled(busy || shares.updatingTool != nil) }
+                }
+                if let p = shares.toolProblem {
+                    Text(p).font(.caption).foregroundStyle(Color(nsColor: Tone.critical.color)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(10).frame(maxWidth: .infinity, alignment: .leading).well()
+        }
     }
 }
 

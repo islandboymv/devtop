@@ -17,12 +17,12 @@ struct ComponentGallery: View {
 
     var body: some View {
         Screen {
-            HStack(spacing: 0) {
+            FigureStrip {
                 SummaryFigure(icon: "folder", title: "Summary figure", value: "6", detail: "1 ready to start", color: Theme.cpu)
                 SummaryFigure(icon: "memorychip", title: "Memory", value: "3.51 GB", detail: "most: shop-web", color: Theme.memory)
                 SummaryFigure(icon: "network", title: "Ports", value: "7", detail: "listening", color: Theme.network)
                 SummaryFigure(icon: "checkmark.seal", title: "Setup", value: "Ready", detail: "no ports in addresses", color: Theme.disk)
-            }.card()
+            }
 
             ScreenBar {
                 ActionButton("Add Project…", symbol: "plus", role: .primary) {}

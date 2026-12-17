@@ -113,17 +113,32 @@ public enum CloudflareAccount {
     public static func ensureTunnel() throws -> String {
         if let id = try existing() { return id }
         let r = run(["tunnel", "create", tunnelName])
-        guard r.ok else { throw DBTools.Failure(r.text.lastLines) }
+        guard r.ok else { throw DBTools.Failure(reason(r.text)) }
         if let id = try existing() { return id }
         throw DBTools.Failure("cloudflared created the tunnel but didn't list it.")
     }
     static func existing() throws -> String? {
         let r = run(["tunnel", "list", "--output", "json", "--name", tunnelName])
-        guard r.ok else { throw DBTools.Failure(r.text.lastLines) }
-        guard let start = r.text.firstIndex(of: "["),
-              let list = try? JSONSerialization.jsonObject(with: Data(r.text[start...].utf8)) as? [[String: Any]] else { return nil }
+        guard r.ok else { throw DBTools.Failure(reason(r.text)) }
+        return try id(inList: r.out)
+    }
+    /// Devtop's tunnel in what `tunnel list` printed. Nil only when the list was read and it isn't there: a list that
+    /// can't be read isn't an empty one, and creating the tunnel again would fail. `null` is cloudflared's empty list.
+    static func id(inList out: String) throws -> String? {
+        let t = out.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.isEmpty || t == "null" { return nil }
+        guard let list = try? JSONSerialization.jsonObject(with: Data(t.utf8)) as? [[String: Any]] else {
+            throw DBTools.Failure("cloudflared's list of tunnels couldn't be read. Update cloudflared in Settings › Sharing, then try again.")
+        }
         // `tunnel list` leaves out deleted tunnels unless asked.
         return list.first { ($0["name"] as? String) == tunnelName }?["id"] as? String
+    }
+    /// Why a command failed, without cloudflared's own log lines around it (that a newer version is out, say).
+    static func reason(_ text: String) -> String {
+        let lines = text.components(separatedBy: "\n").filter { $0.range(of: #"^\S+T\S+Z (INF|WRN|DBG) "#, options: .regularExpression) == nil }
+            .map { $0.replacingOccurrences(of: #"^\S+T\S+Z (ERR|FTL) "#, with: "", options: .regularExpression) }
+        let said = lines.joined(separator: "\n").lastLines
+        return said.isEmpty ? "cloudflared failed without saying why." : said
     }
 
     /// Points `hostname` at the tunnel with a DNS record. Returns the name cloudflared actually created: it appends the
@@ -134,7 +149,7 @@ public enum CloudflareAccount {
             if r.text.contains("already exists") {
                 throw DBTools.Failure("\(hostname) already has a DNS record in Cloudflare. Pick another name, or delete that record in the Cloudflare dashboard first.")
             }
-            throw DBTools.Failure(r.text.lastLines)
+            throw DBTools.Failure(reason(r.text))
         }
         return routedName(r.text) ?? hostname
     }
@@ -158,16 +173,13 @@ public enum CloudflareAccount {
         return y + "  - service: http_status:404\n"
     }
 
-    static func run(_ args: [String]) -> (ok: Bool, text: String) {
-        guard let bin = QuickTunnel.binary else { return (false, "cloudflared isn't installed.") }
-        let p = Process(), out = Pipe()
-        p.executableURL = URL(fileURLWithPath: bin)
-        p.arguments = args
-        p.standardOutput = out; p.standardError = out; p.standardInput = FileHandle.nullDevice
-        guard (try? p.run()) != nil else { return (false, "cloudflared didn't start.") }
-        let data = out.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
-        return (p.terminationStatus == 0, String(decoding: data, as: UTF8.self))
+    /// `out` is what it printed; `text` has its messages too. They are read apart: cloudflared logs while it answers.
+    static func run(_ args: [String]) -> (ok: Bool, out: String, text: String) {
+        guard let bin = QuickTunnel.binary else { return (false, "", "cloudflared isn't installed.") }
+        let r = GitCLI.launch(bin, args, environment: ProcessInfo.processInfo.environment, timeout: 60)
+        if r.timedOut { return (false, "", "Cloudflare didn't answer within a minute. Check your connection and try again.") }
+        let out = String(decoding: r.data, as: UTF8.self)
+        return (r.status == 0, out, out + "\n" + r.err)
     }
 }
 

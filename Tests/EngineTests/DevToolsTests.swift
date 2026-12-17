@@ -64,6 +64,10 @@ final class DevToolsTests: XCTestCase {
         XCTAssertTrue(issues.contains { $0.kind == .missingProject && $0.port == 4001 })
         XCTAssertTrue(issues.contains { $0.kind == .shared && $0.port == 4002 })
         XCTAssertFalse(issues.contains { $0.kind == .missingProject && $0.port == 4000 })
+        // A project kept a folder deeper, with others of the same client, is still there.
+        let owner = try XCTUnwrap(r.all.first { $0.port == 4001 }?.projects.first)
+        try FileManager.default.createDirectory(atPath: scope + "/client/" + owner, withIntermediateDirectories: true)
+        XCTAssertFalse(RegistryCheck.run(r, procs: [p], scope: scope).contains { $0.kind == .missingProject && $0.port == 4001 })
     }
 
     func testWrongPortForSignInApp() {

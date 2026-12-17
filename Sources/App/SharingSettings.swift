@@ -106,6 +106,10 @@ struct SharingSettings: View {
                     if let n = s?.newer {
                         Text("\(v) → \(n)").foregroundStyle(Color(nsColor: Tone.warning.color)).fixedSize().help("\(n) is available")
                         Button("Update") { Task { await shares.update(t) } }.disabled(shares.updatingTool != nil)
+                    } else if s?.brew == false {
+                        // Not from Homebrew: whether there is a newer one is for its own updater to say.
+                        Text(v).foregroundStyle(.secondary)
+                        Button("Update") { Task { await shares.update(t) } }.disabled(shares.updatingTool != nil).help("Runs \(t.rawValue) update, which does nothing when it is current")
                     } else {
                         Text("\(v) · up to date").foregroundStyle(.secondary)
                         Button("Check Again") { Task { await shares.refreshTools() } }

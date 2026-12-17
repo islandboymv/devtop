@@ -45,13 +45,19 @@ struct PortsScreen: View {
     @AppStorage("serversTab") private var tab = "List"
     var body: some View {
         let d = store.digest, page = PortsPage.build(live.snapshot?.procs ?? [], query: model.query)
+        // The figures choose what is shown, so they count everything and stay put whatever is chosen.
+        let whole = model.query.isEmpty ? page : PortsPage.build(live.snapshot?.procs ?? [], query: "")
         let hasContainers = Module.docker.isOn && docker.available != nil
-        if page.count == 0 && !hasContainers && model.registry == nil {
-            Empty(title: model.query.isEmpty ? "Nothing is listening" : "No matches", icon: "network",
-                  text: model.query.isEmpty ? "Ports appear here as soon as a process starts listening." : "No port matches this search. Try port:3000 or project:name.")
+        if whole.count == 0 && !hasContainers && model.registry == nil {
+            Empty(title: "Nothing is listening", icon: "network", text: "Ports appear here as soon as a process starts listening.")
         } else {
             Screen {
-                summary(page, d)
+                summary(whole, d)
+                if page.count == 0, !model.query.isEmpty {
+                    Empty(title: "No matches", icon: "network", text: "No port matches this search. Try port:3000 or project:name.") {
+                        Button("Show All") { model.query = "" }.secondaryAction()
+                    }.frame(height: 200).card()
+                }
                 // The view switch under the figures, on the left, as on Domains.
                 // The map needs an app to draw; without one the list shows, and there is nothing to switch to.
                 let mappable = !FlowMap.apps(d).isEmpty
@@ -126,14 +132,12 @@ struct PortsScreen: View {
         let open = all.filter(\.exposed).count, tunnels = d.tunnels.count
         let problems = d.insights.filter { Self.portKinds.contains($0.kind) && $0.kind != .exposed && $0.kind != .tunnel }.count
         let named = Set(all.flatMap { domains.on($0.port).map(\.name) }).count
-        let q = Query(model.query), running = d.servers.filter { q.matches($0.proc) } // the same search as the rest of the page
-        return HStack(spacing: 0) {
-            SummaryFigure(icon: "server.rack", title: "Your servers", value: "\(page.dev.count)", "\(running.count - page.dev.count) services and containers", Theme.disk).filters("is:server", model: model, what: "your servers")
+        return FigureStrip {
+            SummaryFigure(icon: "server.rack", title: "Your servers", value: "\(page.dev.count)", "\(max(0, d.servers.count - page.dev.count)) services and containers", Theme.disk).filters("is:server", model: model, what: "your servers")
             SummaryFigure(icon: "network", title: "Listening", value: "\(all.count)", named > 0 ? "ports · \(named) with a domain" : "ports", Theme.network).filters("", model: model, what: "ports")
             SummaryFigure(icon: "wifi", title: "Reachable", value: "\(open + tunnels)", open + tunnels == 0 ? "only from this Mac" : tunnels > 0 ? "\(tunnels) public, \(open) on your network" : "on your network", open + tunnels > 0 ? Tone.warning.color : Theme.cpu).filters("is:exposed", model: model, what: "ports others can reach")
             SummaryFigure(icon: "exclamationmark.triangle", title: "Problems", value: "\(problems)", problems == 0 ? "no conflicts" : "conflicts or wrong ports", problems > 0 ? Tone.critical.color : Tone.good.color)
         }
-        .card()
     }
 }
 

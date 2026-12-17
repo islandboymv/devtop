@@ -79,6 +79,10 @@ struct AMPApp: App {
                 print("SNAP \(path)"); fflush(stdout)
             }
         }
+        // `-demoQuery "cpu>1;mem>500"` searches for each in turn, three seconds apart from the fifth, to see the filters move.
+        if check, let all = UserDefaults.standard.string(forKey: "demoQuery")?.split(separator: ";") {
+            for (i, q) in all.enumerated() { DispatchQueue.main.asyncAfter(deadline: .now() + 5 + 3 * Double(i)) { [model] in model.query = String(q) } }
+        }
         if Demo.on, UserDefaults.standard.bool(forKey: "demoShare") { model.shares.share(4000) }
         // Demo only: `-demoMenuSnap /path.png` draws the menu bar panel into a file.
         if Demo.on, let path = UserDefaults.standard.string(forKey: "demoMenuSnap") {

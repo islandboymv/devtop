@@ -66,13 +66,12 @@ struct AgentSummary: View {
         // Working time inside today only, so a session from yesterday counts just its share.
         let worked = todays.reduce(0.0) { t, r in t + r.spans.filter(\.working).reduce(0) { $0 + max(0, $1.to.timeIntervalSince(max($1.from, today))) } }
         let started = todays.reduce(0) { $0 + $1.children.filter { Double($0.start) / 1e6 >= today.timeIntervalSince1970 }.count }
-        HStack(spacing: 0) {
+        FigureStrip {
             SummaryFigure(icon: "sparkles", title: "Running", value: "\(running.count)", "\(running.filter(\.working).count) working now", Theme.disk)
             SummaryFigure(icon: "timer", title: "Worked today", value: AgentAnalysis.span(worked), "across \(todays.count) \(todays.count == 1 ? "session" : "sessions")", Theme.cpu)
             SummaryFigure(icon: "square.stack.3d.up", title: "Started today", value: "\(started)", (started == 1 ? "process" : "processes") + (Set(todays.flatMap(\.ports).filter(AgentSession.served)).isEmpty ? "" : " · \(Set(todays.flatMap(\.ports).filter(AgentSession.served)).count) ports"), Theme.cpu2)
             SummaryFigure(icon: "memorychip", title: "Memory", value: Format.memory(running.reduce(0) { $0 + $1.memory }), "used by agents now", Theme.memory)
         }
-        .card()
     }
 }
 
@@ -511,7 +510,7 @@ struct HistoryScreen: View {
         let peakCPU = points.max { $0.cpu < $1.cpu }, peakMem = points.max { $0.memory < $1.memory }
         let ran = builds.filter { $0.started >= Date().addingTimeInterval(-shown.seconds) }
         let busiest = totals.max { $0.averageCPU * Double($0.minutes) < $1.averageCPU * Double($1.minutes) }
-        return HStack(spacing: 0) {
+        return FigureStrip {
             SummaryFigure(icon: "cpu", title: "Average CPU", value: Format.cpu(cpu.reduce(0, +) / Double(max(1, cpu.count))), "peak \(Format.cpu(peakCPU?.cpu ?? 0))" + (peakCPU.map { " " + HistoryAnalysis.when($0.time) } ?? ""), Theme.cpu)
             SummaryFigure(icon: "memorychip", title: "Average memory", value: Format.memory(UInt64(mem.reduce(0, +) / Double(max(1, mem.count)))), "peak \(Format.memory(UInt64(peakMem?.memory ?? 0)))" + (peakMem.map { " " + HistoryAnalysis.when($0.time) } ?? ""), Theme.memory)
             // Says its period, so it agrees with the 30-day table below it.
@@ -521,7 +520,7 @@ struct HistoryScreen: View {
             if selected == History.system {
                 SummaryFigure(icon: "folder", title: "Busiest project", value: busiest.map { ProjectName.short($0.project) } ?? "–", busiest.map { "\(Format.cpu($0.averageCPU)) on average" } ?? "", Theme.network)
             }
-        }.card()
+        }
     }
 
     @ViewBuilder private var responses: some View {
@@ -674,12 +673,12 @@ struct StorageScreen: View {
         let caches = items.filter { $0.kind == "Cache" }.reduce(0) { $0 + $1.bytes }, folders = items.filter { $0.kind == "Project" }.reduce(0) { $0 + $1.bytes }
         let safe = store.cleanup?.compactMap(\.bytes).reduce(0, +)
         let biggest = items.max { $0.bytes < $1.bytes }
-        return HStack(spacing: 0) {
+        return FigureStrip {
             SummaryFigure(icon: "internaldrive", title: "Free", value: s.diskTotal > 0 ? Format.bytes(s.diskFree) : "–", s.diskTotal > 0 ? "of \(Format.bytes(s.diskTotal))" : "", Theme.disk)
             SummaryFigure(icon: "archivebox", title: "Caches", value: store.scanned || caches > 0 ? Format.bytes(caches) : "…", "developer tools", Theme.network)
             SummaryFigure(icon: "folder", title: "Project folders", value: store.scanned || folders > 0 ? Format.bytes(folders) : "…", "rebuildable", Theme.cpu)
             SummaryFigure(icon: "sparkles", title: "Safe to clean", value: safe.map { Format.bytes($0) } ?? "…", store.cleanup.map { "\($0.count) \($0.count == 1 ? "item" : "items")" } ?? "looking", Theme.memory)
-        }.card()
+        }
     }
 
     @ViewBuilder private var cleanup: some View {

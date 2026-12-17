@@ -82,13 +82,13 @@ struct DomainsScreen: View {
         let off = store.routes.filter { !$0.enabled }.count
         let recent = store.logs.filter { $0.time > Date() - 3600 }
         let failing = store.checks.filter { $0.state != .ok }.count
-        return HStack(spacing: 0) {
+        return FigureStrip {
             SummaryFigure(icon: "link", title: "Domains", value: "\(store.routes.count)", secure == 0 ? "none with HTTPS" : "\(secure) with HTTPS", Theme.network)
             SummaryFigure(icon: "bolt.horizontal", title: "Answering", value: "\(answering)", store.routes.isEmpty ? "nothing set up" : "of \(store.routes.count)" + (off > 0 ? ", \(off) off" : ""), Theme.cpu)
             SummaryFigure(icon: "arrow.left.arrow.right", title: "Requests", value: "\(recent.count)", recent.isEmpty ? "in the last hour" : "in the last hour, \(recent.filter(\.failed).count) failed", Theme.memory)
             SummaryFigure(icon: store.ready ? "checkmark.seal" : "wrench.and.screwdriver", title: "Setup", value: !store.installed ? "Not set up" : failing == 0 ? "Ready" : "\(failing) to fix",
                           store.forwarded ? "on ports 80 and 443" : "addresses need a port", failing == 0 && store.installed ? Tone.good.color : Tone.warning.color)
-        }.card()
+        }
     }
 
     // MARK: Not set up yet

@@ -5,6 +5,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ## [Unreleased]
 
 ### Added
+- **Update cloudflared and ngrok where you share.** When a newer one is out, the share window says so with an Update button; links that are on stay up. A copy that didn't come from Homebrew can be updated too, in Settings › Sharing.
 - **A friendlier first start.** Setup is six short steps with a progress bar: what Devtop does, your projects, the features to switch on (ticked from what Devtop found), local addresses with HTTPS and the mail catcher (off until you turn them on, with the two password prompts explained first), coding agents to connect (only with their Connect buttons), and what to try first. Return continues, Escape skips, and skipping keeps only what you confirmed on the steps you passed.
 - **Getting started on Overview.** After setup, a small card lists five first things to do (add a project, start it, give it a .test address, catch an email, connect a coding agent), each ticked off from what Devtop sees. It hides itself when all are done or when you close it.
 - **What's New plays each highlight.** A short scene shows every feature at work, one after another, with a burst of colour when it opens; click a highlight or use the arrow keys to play it. It plays through once and then rests, and stands still with Reduce Motion on.
@@ -39,6 +40,12 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - **A project's server on its Overview.** Link the server it is deployed to, offered when a workflow deploys over SSH, and connect in its folder, read its logs or reach its database from there.
 
 ### Fixed
+- Settings › Sharing said cloudflared and ngrok were up to date when Homebrew had just heard of a newer version.
+- A permanent Cloudflare link can be made again when cloudflared is a version behind. Its notice about the newer version was read as part of its answer, so Devtop tried to make a tunnel it already had.
+- Devtop could quit when a page gained a section while it was still being put together. Pages opened while the window is covered are complete when you come back to it.
+- Clicking a figure to filter a page (Processes, Servers, Git) marks it with a box of its own that slides from one to the next, instead of one that ran into the figure beside it. On Servers the figures keep counting everything while a filter is on, and a search without matches keeps them and offers Show All.
+- The toolbar's search and buttons are one height and end in line with the cards below; the title starts in line with them.
+- The port registry no longer says a project is missing when it is kept a folder deeper in your projects folder.
 - Choosing another source in the log viewer can't leave lines of the previous one in the list.
 - Starting a project whose port another program holds says so at once, naming the program, instead of showing Starting for two minutes.
 - Memory no longer grows slowly as you move between screens.

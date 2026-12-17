@@ -479,6 +479,7 @@ import SwiftUI
         await devTools(base: base, proj: proj, py: py)
 
         // --- every screen at several widths, dark and light
+        var covered = 0
         let srv2 = spawn(py, ["-m", "http.server", "8195", "--bind", "0.0.0.0"], cwd: proj)
         await wait(5)
         for look in ["dark", "light"] {
@@ -490,12 +491,14 @@ import SwiftUI
                     let file = "\(look)-\(w)-\(s.rawValue.replacingOccurrences(of: " ", with: ""))"
                     var n = await shot(file)
                     if n <= 12 { await wait(1.5); n = await shot(file) } // glass may still be appearing
-                    check(Frames.idle, "screen \(s.rawValue) \(look) \(w): everything on it is built")
+                    check(Frames.idle, "screen \(s.rawValue) \(look) \(w): everything on it is built", "window \(window?.occlusionState.contains(.visible) == true ? "in view" : "covered"), \(Frames.state)")
+                    if window?.occlusionState.contains(.visible) != true { covered += 1 }
                     check(n > 12, "screen \(s.rawValue) \(look) \(w)", "\(n) colours")
                     check((window?.frame.width ?? 0) >= CGFloat(min(w, 1400)), "  width kept", "\(window?.frame.width ?? 0)")
                 }
             }
         }
+        print("INFO  screens: the window was covered for \(covered) of them")
         srv2.terminate()
 
         // --- soak

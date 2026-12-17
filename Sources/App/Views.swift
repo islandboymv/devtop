@@ -223,7 +223,7 @@ struct RootView: View {
                 ToolbarItem(placement: .primaryAction) {
                     ToolbarSearch(text: Binding(get: { model.query }, set: { model.query = $0 }), focus: $searching) {
                         if [.overview, .history].contains(model.section), !model.query.isEmpty { model.section = .processes }
-                    }
+                    }.modifier(TrailingWhen(on: !model.section.isTable)) // on Processes the inspector's button comes after it
                 }.plainToolbarItem()
 
             }
@@ -240,10 +240,10 @@ struct RootView: View {
             // over the inspector while it is open, splitting the toolbar at its edge, and animates the move both ways.
             // (Moving it between two toolbars ourselves made search jump when the inspector closed.)
             .toolbar {
-                if model.section.isTable { toolbarGap(.flexible); ToolbarItem(placement: .primaryAction) { inspectorButton }.plainToolbarItem() }
+                if model.section.isTable { toolbarGap(.flexible); ToolbarItem(placement: .primaryAction) { inspectorButton.toolbarTrailing() }.plainToolbarItem() }
                 else if model.peek != nil {
                     toolbarGap(.flexible)
-                    ToolbarItem(placement: .primaryAction) { SquareIconButton("xmark", "Close (esc)") { model.closePeek() }.controlSize(.small) }.plainToolbarItem()
+                    ToolbarItem(placement: .primaryAction) { SquareIconButton("xmark", "Close (esc)") { model.closePeek() }.controlSize(.small).toolbarTrailing() }.plainToolbarItem()
                 }
             }
             // Like the sidebar: its piece of the one window backdrop, so the inspector continues the window instead of
@@ -1071,13 +1071,12 @@ struct ProcessSummary: View {
         let busiest = procs.max { ($0.cpu ?? 0) < ($1.cpu ?? 0) }, largest = procs.max { ($0.memory ?? 0) < ($1.memory ?? 0) }
         let mine = procs.filter { $0.projectRoot != nil }, roots = Set(mine.compactMap(\.projectRoot))
         let servers = store.digest.servers
-        HStack(spacing: 0) {
+        FigureStrip {
             SummaryFigure(icon: "list.bullet", title: "Processes", value: "\(procs.count)", "running now", Theme.disk).filters("", model: model, what: "processes")
             SummaryFigure(icon: "cpu", title: "CPU", value: Format.cpu(procs.reduce(0) { $0 + ($1.cpu ?? 0) }), busiest.map { "most: \($0.name)" } ?? "–", Theme.cpu).filters("cpu>1", model: model, what: "processes using CPU")
             SummaryFigure(icon: "memorychip", title: "Memory", value: Format.memory(procs.reduce(0) { $0 + ($1.memory ?? 0) }), largest.map { "most: \($0.name)" } ?? "–", Theme.memory).filters("mem>500", model: model, what: "processes over 500 MB")
             SummaryFigure(icon: "folder", title: "In your projects", value: "\(mine.count)", "across \(roots.count) \(roots.count == 1 ? "project" : "projects") · \(Set(servers.map(\.port)).count) ports", Theme.cpu2).filters("is:project", model: model, what: "processes in your projects")
         }
-        .card()
     }
 }
 
@@ -1114,12 +1113,17 @@ struct ToolbarSearch: View {
             }
         }
         .padding(.horizontal, 9)
-        .frame(width: 240, height: Metrics.smallControl + 2)
+        .frame(width: 240, height: Metrics.smallControl)
         .modifier(ControlBox())
         .accessibilityElement(children: .contain).accessibilityLabel("Search")
     }
 }
 
+
+private struct TrailingWhen: ViewModifier {
+    let on: Bool
+    func body(content: Content) -> some View { if on { content.toolbarTrailing() } else { content } }
+}
 
 /// A sheet opened for a screenshot in demo mode.
 struct DemoSheet: Identifiable { let name: String; var id: String { name } }

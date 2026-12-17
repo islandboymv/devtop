@@ -282,7 +282,7 @@ struct ProjectSummary: View {
         let infos = running.compactMap { git[$0.root] }
         let changed = infos.reduce(0) { $0 + $1.changed + $1.untracked }, dirty = infos.filter(\.dirty).count
         let ahead = infos.reduce(0) { $0 + $1.ahead }
-        HStack(spacing: 0) {
+        FigureStrip {
             SummaryFigure(icon: "folder", title: "Running", value: "\(running.count)", ready > 0 ? "\(ready) ready to start" : "projects", Theme.disk)
             SummaryFigure(icon: "cpu", title: "CPU", value: Format.cpu(running.reduce(0) { $0 + $1.cpu }), busiest.map { "most: \($0.name)" } ?? "none", Theme.cpu)
             SummaryFigure(icon: "memorychip", title: "Memory", value: Format.memory(running.reduce(0) { $0 + $1.memory }), largest.map { "most: \($0.name)" } ?? "none", Theme.memory)
@@ -291,7 +291,6 @@ struct ProjectSummary: View {
                 SummaryFigure(icon: "pencil.line", title: "Uncommitted", value: "\(changed)", dirty == 0 ? "all saved" : "files in \(dirty) \(dirty == 1 ? "project" : "projects")" + (ahead > 0 ? " · \(ahead) not pushed" : ""), Theme.cpu2)
             }
         }
-        .card()
     }
 }
 

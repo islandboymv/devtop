@@ -97,21 +97,18 @@ struct GitScreen: View {
     private func summary(_ all: [Entry]) -> some View {
         let changed = all.filter { !$0.state.files.isEmpty }, push = all.filter { $0.state.toPush > 0 }, pull = all.filter { $0.state.behind > 0 }
         let oldest = all.filter { !$0.state.remotes.isEmpty }.map { $0.state.fetched ?? .distantPast }.min()
-        return HStack(spacing: 0) {
+        return FigureStrip {
             figure(.all, SummaryFigure(icon: "arrow.triangle.branch", title: "Repositories", value: "\(all.count)", "in \(Set(all.map(\.project)).count) projects", Theme.disk))
             figure(.changed, SummaryFigure(icon: "pencil.line", title: "Uncommitted", value: "\(changed.reduce(0) { $0 + $1.state.files.count })", changed.isEmpty ? "all committed" : "files in \(changed.count)", changed.isEmpty ? Theme.disk : Tone.warning.color))
             figure(.push, SummaryFigure(icon: "arrow.up", title: "To push", value: "\(push.reduce(0) { $0 + $1.state.toPush })", push.isEmpty ? "all pushed" : "commits in \(push.count)", Theme.disk))
             figure(.pull, SummaryFigure(icon: "arrow.down", title: "To pull", value: "\(pull.reduce(0) { $0 + $1.state.behind })",
                                         oldest.map { $0 == .distantPast ? "some never checked" : "checked \($0.formatted(.relative(presentation: .named)))" } ?? "no remotes", Theme.disk))
-        }.card()
+        }
     }
     private func figure(_ p: Pick, _ f: SummaryFigure) -> some View {
-        Button { picked = picked == p ? .all : p } label: {
-            f.padding(.horizontal, 8).padding(.vertical, 6)
-                .background(RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous).fill(Color.primary.opacity(picked == p && p != .all ? 0.08 : 0)))
-                .overlay(RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous).strokeBorder(picked == p && p != .all ? Color.accentColor : .clear))
-                .contentShape(Rectangle())
-        }.buttonStyle(.plain).padding(.horizontal, -8).padding(.vertical, -6).help(p == .all ? "Show every repository" : picked == p ? "Click to show every repository" : "Show only these")
+        f.choice(on: picked == p && p != .all, help: p == .all ? "Show every repository" : picked == p ? "Click to show every repository" : "Show only these") {
+            picked = picked == p ? .all : p
+        }
     }
     private func actions(_ all: [Entry]) -> some View {
         let pull = all.filter { GitWorkStore.pullable($0.state) }.count, push = all.filter { GitWorkStore.pushable($0.state) }.count

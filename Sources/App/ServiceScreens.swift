@@ -128,13 +128,13 @@ struct DatabasesScreen: View {
         let projects = Set(usage.filter { u in servers.contains { DatabaseAnalysis.uses(u, $0) } }.map(\.project))
         let unused = running.reduce(0) { $0 + DatabaseAnalysis.unused($1, info[$1.id], usage).count }
         let all = servers.count + other.count, up = running.count + other.filter(\.running).count
-        return HStack(spacing: 0) {
+        return FigureStrip {
             SummaryFigure(icon: "gearshape.2", title: "Running", value: "\(up) of \(all)", "services", Theme.disk)
             SummaryFigure(icon: "tablecells", title: "Databases", value: "\(dbs.count)", size > 0 ? "\(Format.memory(size)) in total" : "on running servers", Theme.cpu)
             SummaryFigure(icon: "link", title: "Connections", value: "\(connections)", "open now", Theme.network)
             SummaryFigure(icon: "folder", title: "Projects", value: "\(projects.count)", unused > 0 ? "use them · \(unused) \(unused == 1 ? "database" : "databases") unused" : "use these servers", Theme.cpu2)
                 .help("Read from the DB_* and DATABASE_URL settings in each project's .env")
-        }.card()
+        }
     }
 
     private func load() async {
@@ -461,12 +461,12 @@ struct NetworkScreen: View {
         let s = live.stats
         let active = rows.filter { $0.down + $0.up >= 1024 }.count
         let topDown = rows.max { $0.down < $1.down }, topUp = rows.max { $0.up < $1.up }
-        return HStack(spacing: 0) {
+        return FigureStrip {
             SummaryFigure(icon: "arrow.down", title: "Download", value: Format.rate(s.down), "now", Theme.network)
             SummaryFigure(icon: "arrow.up", title: "Upload", value: Format.rate(s.up), "now", Theme.network2)
             SummaryFigure(icon: "app.connected.to.app.below.fill", title: "Apps", value: "\(active)", topDown.flatMap { $0.down >= 1024 ? "most: \(label($0))" : nil } ?? "moving data now", Theme.cpu)
             SummaryFigure(icon: "folder", title: "Projects and agents", value: Format.rate(mine.reduce(0) { $0 + $1.down + $1.up }), "of the traffic now", Theme.disk)
-        }.card()
+        }
     }
 
     /// Download and upload over the last few minutes.

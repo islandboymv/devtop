@@ -19,7 +19,9 @@ enum Metrics {
     static var rowPadding: CGFloat { compact ? 6 : 9 }
     static let radius: CGFloat = 14
     static let icon: CGFloat = 18      // app and runtime icons in rows
-    static let titleInset: CGFloat = 15 // the toolbar title's extra lead, so it starts where the screen's content does
+    static let titleInset: CGFloat = 20 // the toolbar title's extra lead, so it starts where the screen's content does
+    static let actionsInset: CGFloat = 20 // the toolbar's last control's extra trail, so it ends where the screen's content does
+    static let figureInset: CGFloat = 10 // around each figure of a strip, inside the card's own padding
     static let control: CGFloat = 30   // buttons, fields, dropdowns and segments
     static let smallControl: CGFloat = 24
     /// Width of a table row's actions on the right (two small square buttons), shared by the rows and their column header.
@@ -456,6 +458,13 @@ private struct ScreenTitle: View {
     }
 }
 
+extension View {
+    /// The toolbar's last control ends in line with the cards below it (macOS 26; earlier systems space items themselves).
+    @ViewBuilder func toolbarTrailing() -> some View {
+        if #available(macOS 26, *) { padding(.trailing, Metrics.actionsInset) } else { self }
+    }
+}
+
 extension ToolbarContent {
     /// A toolbar item that draws its own controls, without the shared background macOS 26 puts behind toolbar items.
     @ToolbarContentBuilder func plainToolbarItem() -> some ToolbarContent {
@@ -486,6 +495,8 @@ enum ToolbarGap { case flexible, fixed }
     fileprivate static var placeholders = 0
     /// Nothing left to build: the page is complete.
     static var idle: Bool { waiting.isEmpty && !running && placeholders == 0 }
+    /// For a failed check: what is still to do.
+    static var state: String { "\(waiting.count) waiting, \(running ? "running" : "stopped"), \(placeholders) placeholders" }
     static func next(_ work: @escaping () -> Void) {
         waiting.append(work)
         guard !running else { return }
@@ -495,12 +506,21 @@ enum ToolbarGap { case flexible, fixed }
     /// It carries on by itself, because a placeholder that moves down the page only reports appearing the first time.
     static func grow(_ count: Binding<Int>, by step: Int, to total: Int) {
         next {
-            let n = count.wrappedValue + step
+            // Another one may have got there first: a page that gains sections while it is being built asks again.
+            let now = count.wrappedValue
+            guard now < total else { if now != .max { count.wrappedValue = .max }; return }
+            let n = now + step
             count.wrappedValue = n < total ? n : .max
             if n < total { grow(count, by: step, to: total) }
         }
     }
     private static func step() {
+        // Covered or closed, there is no frame to keep free, and macOS slows an app it lets nap: a page would stay half
+        // built for seconds. All of it at once, then.
+        guard NSApp?.windows.contains(where: { $0.canBecomeMain && $0.occlusionState.contains(.visible) }) ?? false else {
+            DispatchQueue.main.async { while !waiting.isEmpty { waiting.removeFirst()() }; running = false }
+            return
+        }
         // Once the main thread has finished the frame before and is about to rest. A timer alone can come due while
         // that frame is still being drawn, and then both pieces end up in one long one.
         let o = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, false, Int.max) { _, _ in
@@ -868,6 +888,7 @@ extension Segments where Item == AnyView {
 /// One figure in a screen's summary strip: a coloured label, the number, and a line under it.
 struct SummaryFigure: View {
     let icon: String, title: String, value: String, detail: String, color: NSColor
+    @Environment(\.figureInset) private var inset
     init(icon: String, title: String, value: String, detail: String, color: NSColor) {
         self.icon = icon; self.title = title; self.value = value; self.detail = detail; self.color = color
     }
@@ -884,35 +905,84 @@ struct SummaryFigure: View {
             Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(inset)
     }
+}
+
+/// A screen's figures side by side in one card. A figure that filters the page is a button filling its own column, and
+/// the box around the chosen one slides from column to column. Every strip has the same columns, so nothing shifts
+/// between screens.
+struct FigureStrip<Content: View>: View {
+    @ViewBuilder var content: Content
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var body: some View {
+        HStack(spacing: 4) { content }
+            .environment(\.figureInset, Metrics.figureInset)
+            .backgroundPreferenceValue(ChosenFigure.self) { chosen in
+                GeometryReader { g in
+                    if let chosen {
+                        let r = g[chosen.frame], shape = RoundedRectangle(cornerRadius: Metrics.radius - 4, style: .continuous)
+                        shape.fill(Color.accentColor.opacity(0.10)).overlay(shape.strokeBorder(Color.accentColor.opacity(0.7), lineWidth: 1))
+                            .frame(width: r.width, height: r.height).offset(x: r.minX, y: r.minY)
+                            .transition(.opacity)
+                    }
+                }
+                // By which figure, not where it is: the box must not trail behind while the window is resized.
+                .animation(Motion.follow(reduced: reduceMotion), value: chosen?.title)
+                .accessibilityHidden(true)
+            }
+            .padding(Metrics.cardPadding - Metrics.figureInset)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentPanel(cornerRadius: Metrics.radius)
+    }
+}
+/// The figure whose filter is on, and where it is in its strip.
+private struct ChosenFigure: PreferenceKey {
+    struct Choice { let title: String, frame: Anchor<CGRect> }
+    static let defaultValue: Choice? = nil
+    static func reduce(value: inout Choice?, nextValue: () -> Choice?) { value = value ?? nextValue() }
+}
+private struct FigureInset: EnvironmentKey { static let defaultValue: CGFloat = 0 }
+extension EnvironmentValues {
+    /// The room around each figure in a strip, where its box goes; none for a figure outside one.
+    fileprivate var figureInset: CGFloat { get { self[FigureInset.self] } set { self[FigureInset.self] = newValue } }
 }
 
 extension SummaryFigure {
     /// Click the figure to show only what it counts (the search field gets the filter); click again for everything.
     /// An empty filter is the "everything" figure.
     func filters(_ query: String, model: Model, what: String) -> some View {
-        FilterFigure(figure: self, query: query, model: model, what: what)
+        QueryFigure(figure: self, query: query, model: model, what: what)
+    }
+    /// The same for a screen with a filter of its own.
+    func choice(on: Bool, help: String, action: @escaping () -> Void) -> some View {
+        FigureButton(figure: self, on: on, help: help, action: action)
     }
 }
-private struct FilterFigure: View {
+private struct QueryFigure: View {
     let figure: SummaryFigure, query: String
     @ObservedObject var model: Model
     let what: String
+    var body: some View {
+        let on = !query.isEmpty && model.query.trimmingCharacters(in: .whitespaces) == query
+        FigureButton(figure: figure, on: on, help: query.isEmpty ? "Show all \(what)" : on ? "Showing only \(what); click to show all" : "Show only \(what) (search \(query))") {
+            model.query = on ? "" : query
+        }
+    }
+}
+private struct FigureButton: View {
+    let figure: SummaryFigure, on: Bool, help: String, action: () -> Void
     @State private var hovering = false
     var body: some View {
-        let on = !query.isEmpty && model.query == query
-        Button { model.query = on ? "" : query } label: {
-            figure.padding(.horizontal, 8).padding(.vertical, 6)
-                .background(RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous)
-                    .fill(Color.primary.opacity(on ? 0.08 : hovering ? 0.04 : 0)))
-                .overlay(RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous)
-                    .strokeBorder(on ? Color.accentColor : .clear, lineWidth: 1))
+        Button(action: action) {
+            figure
+                .background(Color.primary.opacity(hovering && !on ? 0.05 : 0), in: RoundedRectangle(cornerRadius: Metrics.radius - 4, style: .continuous))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .padding(.horizontal, -8).padding(.vertical, -6) // the highlight sits around the figure without moving it
+        .anchorPreference(key: ChosenFigure.self, value: .bounds) { on ? ChosenFigure.Choice(title: figure.title, frame: $0) : nil }
         .onHover { hovering = $0 }
-        .help(query.isEmpty ? "Show all \(what)" : on ? "Showing only \(what); click to show all" : "Show only \(what) (search \(query))")
+        .help(help)
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
