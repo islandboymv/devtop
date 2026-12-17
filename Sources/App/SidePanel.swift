@@ -128,8 +128,8 @@ struct SidePanel: View {
                     address("localhost:\(s.port)", nil)
                 }
                 if let u = tunnel?.url { address(u.replacingOccurrences(of: "https://", with: ""), u, note: "Anyone on the internet can open it here", tone: .critical) }
-                else if web, container != nil || !host {
-                    Button("Share on a Public Link…") { shareRequest = true }.smallControls().secondaryAction()
+                if web, container != nil || !host {
+                    Button(tunnel?.url == nil ? "Share on a Public Link…" : "Add Another Public Link…") { shareRequest = true }.smallControls().secondaryAction()
                         .modifier(ShareFlow(port: s.port, what: "\(name) · :\(s.port)", shares: model.shares, request: $shareRequest))
                 }
             }

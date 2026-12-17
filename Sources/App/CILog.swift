@@ -8,6 +8,7 @@ struct CILog: View {
     let s: GitState, run: CIRun, job: CIJob
     var height: CGFloat = 320
     @ObservedObject private var store = CIStore.shared
+    @State private var tall: CGFloat?
     var body: some View {
         Group {
             if job.state == .failed {
@@ -17,7 +18,7 @@ struct CILog: View {
                 if begun.isEmpty { Text(job.state.active ? "Waiting for a machine to run it." : "It has no steps to show.").font(.callout).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 6) }
                 else {
                     box(lines: begun.reduce(0) { $0 + 2 + (known[$1.number]?.count ?? 0) }, copy: begun.flatMap { [$0.name] + (known[$0.number] ?? []) + [""] }) {
-                        LazyVStack(alignment: .leading, spacing: 8) {
+                        VStack(alignment: .leading, spacing: 8) { // not lazy: the box is as tall as this measures
                             ForEach(Array(begun.enumerated()), id: \.offset) { _, x in step(x, known[x.number]) }
                         }
                     }
@@ -66,8 +67,9 @@ struct CILog: View {
         Text(l.joined(separator: "\n")).font(.system(size: 11.5, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
     }
     private func box(lines: Int, copy: [String], @ViewBuilder _ content: () -> some View) -> some View {
-        ScrollView { content().padding(10) }
-            .defaultScrollAnchor(.bottom).frame(height: min(height, CGFloat(lines) * 16 + 24)).outlinedBox()
+        // As tall as its text, up to `height`; a guess from the line count only until it has been measured.
+        ScrollView { content().padding(10).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { tall = $0 } }
+            .defaultScrollAnchor(.bottom).frame(height: min(height, tall ?? CGFloat(lines) * 16 + 24)).outlinedBox()
             .overlay(alignment: .topTrailing) {
                 HStack(spacing: 4) {
                     if job.state.active, let u = job.url { IconButton("arrow.up.right", "Watch it line by line on GitHub") { NSWorkspace.shared.open(u) } }

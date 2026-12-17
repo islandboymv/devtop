@@ -117,6 +117,11 @@ import Engine
         XCTAssertEqual(at(8990), "Laravel"); XCTAssertEqual(at(4990), "Next.js"); XCTAssertEqual(at(4991), "Node.js")
         XCTAssertEqual(at(4999, "web"), "Next.js", "a domain whose port moved keeps its part"); XCTAssertNil(at(4999))
     }
+    /// A search server or database started with a project says nothing about what the project is.
+    func testADataServiceNeverNamesTheProject() {
+        let stack = Stack(root: "/nowhere/shop", parts: [StackPart(name: "web", command: "npm run dev", port: 4000), StackPart(name: "search", command: "docker compose up meilisearch"), StackPart(name: "cache", command: "redis-server")])
+        XCTAssertEqual(Frameworks.of(stack).map(\.name), ["Node.js"])
+    }
     func testAnAppsOwnFolderWinsOverItsProject() throws {
         let root = project(["package.json": #"{"dependencies":{"next":"16"}}"#])
         try FileManager.default.createDirectory(atPath: root + "/api", withIntermediateDirectories: true)

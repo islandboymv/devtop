@@ -83,7 +83,11 @@ struct AMPApp: App {
         if check, let all = UserDefaults.standard.string(forKey: "demoQuery")?.split(separator: ";") {
             for (i, q) in all.enumerated() { DispatchQueue.main.asyncAfter(deadline: .now() + 5 + 3 * Double(i)) { [model] in model.query = String(q) } }
         }
-        if Demo.on, UserDefaults.standard.bool(forKey: "demoShare") { model.shares.share(4000) }
+        if Demo.on, UserDefaults.standard.bool(forKey: "demoShare") {
+            let port = UInt16(UserDefaults.standard.string(forKey: "demoSharePort") ?? "") ?? 4000
+            model.shares.share(port)
+            if UserDefaults.standard.bool(forKey: "demoShareMany") { model.shares.share(port, password: "amber-reef-tide-42", hours: 8); model.shares.share(port, unpublished: true) }
+        }
         // Demo only: `-demoMenuSnap /path.png` draws the menu bar panel into a file.
         if Demo.on, let path = UserDefaults.standard.string(forKey: "demoMenuSnap") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [model] in
@@ -197,7 +201,7 @@ struct AMPApp: App {
     func refresh() {
         if model.menuBar.enabled, item == nil {
             let i = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-            i.button?.image = NSImage(systemSymbolName: "waveform.path.ecg", accessibilityDescription: "Devtop")
+            i.button?.image = BrandMark.menuBar
             i.button?.imagePosition = .imageLeading
             i.button?.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
             i.button?.target = self; i.button?.action = #selector(toggle)

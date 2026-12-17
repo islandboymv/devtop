@@ -159,8 +159,10 @@ struct Framework: Equatable {
         ("wrangler", "Cloudflare Workers", "cloudflare"), ("vite", "Vite", "vite"),
     ]
     private static var projects: [String: (read: Date, framework: Framework?)] = [:]
-    /// Tools a project runs beside itself, which never say what the project is built with.
-    static let helpers: Set<String> = ["ngrok", "Cloudflare Tunnel", "Caddy", "nginx", "Traefik", "Apache", "Docker", "Storybook"]
+    /// Tools, databases and search servers a project runs beside itself, which never say what the project is built with.
+    static let helpers: Set<String> = ["ngrok", "Cloudflare Tunnel", "Caddy", "nginx", "Traefik", "Apache", "Docker", "Storybook",
+                                      "Meilisearch", "Elasticsearch", "Redis", "PostgreSQL", "MySQL", "MariaDB", "MongoDB", "SQLite", "RabbitMQ", "MinIO",
+                                      "Ollama", "Grafana", "Prometheus", "Mailpit", "MailHog"]
     /// Languages and runtimes: worth naming only when nothing more specific is known.
     static let runtimes: Set<String> = ["Node.js", "Bun", "Deno", "Python", "PHP", "Ruby", "Java", "Kotlin", ".NET", "Elixir", "Rust", "Swift", "Dart", "Go", "Docker"]
 

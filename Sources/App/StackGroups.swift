@@ -128,7 +128,7 @@ struct GroupSheet: View {
     private var last: Task<Void, Never>?
     /// One project after another: a page of cards asks for them all at once, and each asks the shell for its versions.
     func check(_ root: String, parts: [StackPart]) {
-        if Demo.on { issues[root] = root == Demo.admin || root == Demo.api ? 2 : 0; return }
+        if Demo.on { issues[root] = Demo.scene == nil && (root == Demo.admin || root == Demo.api) ? 2 : 0; return }
         guard Date().timeIntervalSince(checked[root] ?? .distantPast) > 600 else { return }
         checked[root] = Date()
         let before = last

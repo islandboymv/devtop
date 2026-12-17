@@ -255,12 +255,11 @@ struct PublicLinksRow: View {
     let ports: [UInt16]
     let open: () -> Void
     var body: some View {
-        let live = ports.compactMap { p in shares.shares[p].map { (p, $0) } }
-        let fixed = shares.permanent.filter { ports.contains($0.port) }
-        let all = live.map { "\($0.1.url?.host ?? "starting") → :\($0.0)" } + fixed.map { "\($0.hostname) → :\($0.port)" }
+        let all = PublicLinks.links([], shares).filter { l in l.port.map(ports.contains) ?? false }
+        let live = all.filter { $0.url != nil }.count, failed = all.contains { $0.problem != nil }
         GlanceRow(symbol: "globe", title: "Public links",
-                  value: all.isEmpty ? "None" : all.count == 1 ? ":\(live.first?.0 ?? fixed.first?.port ?? 0)" + (shares.captureRoute(live.first?.0 ?? fixed.first?.port ?? 0) != nil ? " · recorded" : "") : "\(all.count) links",
-                  tone: all.isEmpty ? nil : .info, action: open)
-            .help(all.isEmpty ? "Share a port from Add › Public Link" : all.joined(separator: "\n"))
+                  value: all.isEmpty ? "None" : live == all.count ? "\(live) public" : "\(live) of \(all.count) public",
+                  tone: all.isEmpty ? nil : failed ? .warning : live > 0 ? .info : .neutral, action: open)
+            .help(all.isEmpty ? "Share a port from Add › Public Link" : all.map { l in "\(l.hostname ?? l.url?.host ?? l.pending?.host ?? "starting") → :\(l.port ?? 0)" + (l.off ? " (off)" : "") }.joined(separator: "\n"))
     }
 }

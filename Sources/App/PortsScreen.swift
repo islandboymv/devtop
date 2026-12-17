@@ -129,13 +129,13 @@ struct PortsScreen: View {
     /// The page at a glance, like Overview's figures.
     private func summary(_ page: PortsPage, _ d: Digest) -> some View {
         let all = page.dev + page.services + page.apps.flatMap(\.servers)
-        let open = all.filter(\.exposed).count, tunnels = d.tunnels.count
+        let open = all.filter(\.exposed).count
         let problems = d.insights.filter { Self.portKinds.contains($0.kind) && $0.kind != .exposed && $0.kind != .tunnel }.count
         let named = Set(all.flatMap { domains.on($0.port).map(\.name) }).count
         return FigureStrip {
             SummaryFigure(icon: "server.rack", title: "Your servers", value: "\(page.dev.count)", "\(max(0, d.servers.count - page.dev.count)) services and containers", Theme.disk).filters("is:server", model: model, what: "your servers")
             SummaryFigure(icon: "network", title: "Listening", value: "\(all.count)", named > 0 ? "ports · \(named) with a domain" : "ports", Theme.network).filters("", model: model, what: "ports")
-            SummaryFigure(icon: "wifi", title: "Reachable", value: "\(open + tunnels)", open + tunnels == 0 ? "only from this Mac" : tunnels > 0 ? "\(tunnels) public, \(open) on your network" : "on your network", open + tunnels > 0 ? Tone.warning.color : Theme.cpu).filters("is:exposed", model: model, what: "ports others can reach")
+            ReachableFigure(model: model, shares: model.shares, tunnels: d.tunnels, open: open)
             SummaryFigure(icon: "exclamationmark.triangle", title: "Problems", value: "\(problems)", problems == 0 ? "no conflicts" : "conflicts or wrong ports", problems > 0 ? Tone.critical.color : Tone.good.color)
         }
     }
@@ -435,5 +435,17 @@ private struct DomainLink: View {
     var body: some View {
         let url: URL? = domains.first { $0.name == name }.flatMap { URL(string: $0.url) }
         if let url { Link(name, destination: url).font(.callout) } else { Text(name).font(.callout).foregroundStyle(.secondary) }
+    }
+}
+
+/// What others can reach: every link in Public links that is on, and servers open to this network.
+private struct ReachableFigure: View {
+    let model: Model
+    @ObservedObject var shares: ShareStore
+    let tunnels: [Tunnel], open: Int
+    var body: some View {
+        let links = PublicLinks.links(tunnels, shares).filter { !$0.off && ($0.url != nil || !$0.ours) }.count, all = links + open
+        SummaryFigure(icon: "wifi", title: "Reachable", value: "\(all)", all == 0 ? "only from this Mac" : links > 0 ? "\(links) public, \(open) on your network" : "on your network",
+                      all > 0 ? Tone.warning.color : Theme.cpu).filters("is:exposed", model: model, what: "ports others can reach")
     }
 }

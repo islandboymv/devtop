@@ -1,0 +1,133 @@
+# Devtop for coding agents (MCP)
+
+Devtop has a [Model Context Protocol](https://modelcontextprotocol.io) server built in. A connected agent works with the projects you saved in Devtop: the same ports, addresses, logs, email, databases and tests you see in the app.
+
+A coding agent can read your code, but not what happens when it runs. With Devtop it can start the project, hear about a crash as it happens, read the email the app sent, and check its work before it says it's done.
+
+## Connect
+
+In Devtop, open **Agents** and click **Connect** beside your app: Claude Code, Claude Desktop, Codex, Cursor, Gemini CLI, Windsurf or VS Code. Devtop adds one entry to that app's own list of MCP servers and keeps a copy of the file from before. **Disconnect** takes it out again.
+
+For any other MCP client, use this entry:
+
+```json
+{
+  "mcpServers": {
+    "devtop": {
+      "command": "/Applications/Devtop.app/Contents/Helpers/devtop",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+The server speaks MCP over stdio. When Devtop is updated, connected agents move to the new version by themselves.
+
+## Things to ask
+
+- *Start the shop and check that sign-up works.*
+- *The coupon test is failing. Can you fix it?*
+- *Why does the API keep crashing?*
+- *Put the new docs site on a port nothing else uses, with its own address.*
+- *Did the last push pass, and if not, why?*
+
+## What it can and can't do
+
+- `query_database` refuses anything that writes, and opens the session as read-only.
+- `stop_port` stops only servers that belong to your project folders, and never Docker.
+- `.env` checks give the names of settings, never their values. Database passwords are never shown.
+- Reserved ports you locked can't be released by an agent.
+- `save_checkpoint` keeps your uncommitted work before a risky change.
+- Every tool says whether it only reads. **Your agent's own settings decide what it asks you first**, so check them before you let it work alone.
+- The server runs on your Mac. What an agent reads through it goes to the service that agent uses. See [privacy](privacy.md#connecting-coding-agents).
+
+## All 45 tools
+
+### Run projects
+
+| Tool | What it does | Changes something |
+|---|---|---|
+| `list_projects` | Saved projects and their parts: command, port, whether each is running, and its local address |  |
+| `start_project` | Start a project, or one part, the way it was set up | Yes |
+| `stop_project` | Stop a project, or one part | Yes |
+| `restart_project` | Stop and start again, for example after changing `.env` | Yes |
+| `add_project` | Save a project folder; Devtop works out its parts and ports | Yes |
+| `update_project` | Change, add or remove parts of a project | Yes |
+| `remove_project` | Take a project off the list; its files stay | Yes |
+| `review_projects` | Compare projects with their code: missing schedulers, queue workers and the like |  |
+| `add_missing_parts` | Add the parts `review_projects` found, or mark them as not needed | Yes |
+
+### Find out what went wrong
+
+| Tool | What it does | Changes something |
+|---|---|---|
+| `read_logs` | The latest output of a project's parts |  |
+| `find_problems` | What is wrong now: port clashes, stuck or growing processes, parts that failed to start |  |
+| `wait_for_problem` | Wait until a part crashes or logs a new error, then say what and why |  |
+| `read_dumps` | The latest PHP `dump()` output, with where it was called |  |
+| `recent_requests` | The latest requests through local addresses: path, status and time |  |
+| `project_health` | Whether a project can run: settings, packages, versions, databases, migrations |  |
+
+### Ports
+
+| Tool | What it does | Changes something |
+|---|---|---|
+| `list_ports` | Every listening port, its process and its project |  |
+| `port_owner` | What is on one port, and which project it belongs to |  |
+| `free_port` | A port that is free and not given to another project |  |
+| `stop_port` | Stop the server on a port, if it belongs to one of your projects | Yes |
+| `port_registry` | Every port given out, running or not |  |
+| `reserve_port` | Keep a port for something outside a project, such as a container | Yes |
+| `release_port` | Give a reserved port back; locked ones are refused | Yes |
+
+### Local addresses
+
+| Tool | What it does | Changes something |
+|---|---|---|
+| `list_domains` | Local addresses, where each leads and whether it answers |  |
+| `add_domain` | Give a port an address such as `https://shop.test` | Yes |
+| `remove_domain` | Remove a local address | Yes |
+| `test_domain` | Check an address end to end: name, certificate, app and proxy |  |
+| `switch_to_domain` | Move a project's settings from `localhost` to its address | Yes |
+
+### Email
+
+| Tool | What it does | Changes something |
+|---|---|---|
+| `read_mail` | Email your projects sent, with links and codes |  |
+| `check_mail` | What Gmail, Outlook, Apple Mail and others would get wrong in an email |  |
+| `wait_for_mail` | Wait for an email, such as a sign-up message, and return it |  |
+| `connect_mail` | Send a project's email to Devtop instead of real inboxes | Yes |
+
+### Tests and checks
+
+| Tool | What it does | Changes something |
+|---|---|---|
+| `run_tests` | Run a project's tests; each failure comes with its file, line and message |  |
+| `last_test_results` | The last results, without running anything |  |
+| `set_smoke` | Save addresses a project should answer, and how | Yes |
+| `smoke_project` | Ask each of those addresses once |  |
+
+### Settings, data and jobs
+
+| Tool | What it does | Changes something |
+|---|---|---|
+| `check_env` | What `.env` lacks compared with its example; names only, never values |  |
+| `fill_env_from_example` | Create `.env`, or add what it lacks; nothing existing is changed | Yes |
+| `list_databases` | The databases a project uses, and whether they are running; never passwords |  |
+| `query_database` | Run one read-only query on PostgreSQL or MySQL |  |
+| `list_jobs` | Queue workers, schedules and failed jobs |  |
+| `retry_failed_jobs` | Send failed Laravel jobs back to the queue | Yes |
+
+### Git and CI/CD
+
+| Tool | What it does | Changes something |
+|---|---|---|
+| `git_status` | Branch, changed files, and what is to push or pull |  |
+| `save_checkpoint` | Save uncommitted work without touching the branch or staged files | Yes |
+| `ci_status` | GitHub Actions: what is running, and how the last runs ended |  |
+| `read_ci_log` | The lines around what went wrong in a run |  |
+
+## Fix with Agent
+
+It works the other way too. When a part crashes, **Fix with Agent** gives Claude Code, Codex, Gemini CLI or OpenCode the log and the project, shows its steps, then lists every file it changed. Keep the changes, or undo them in one click.

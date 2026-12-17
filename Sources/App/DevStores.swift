@@ -105,7 +105,7 @@ final class Watchers: @unchecked Sendable {
             runner = StackRunner(file: d + "/running.json")
         } else { runner = StackRunner() }
         stacks = StackFile.load(); stacksSeen = StackFile.stamp()
-        if Demo.on { // one crash and one port clash, so both can be seen and captured
+        if Demo.on, Demo.scene == nil { // one crash and one port clash, so both can be seen and captured
             crashes[Demo.ml + "|worker"] = Crash(exit: .init(code: 1, signal: nil), at: Date().addingTimeInterval(-240),
                                                   tail: ["celery worker starting", "redis.exceptions.ConnectionError: Error 61 connecting to localhost:6380. Connection refused."], log: StackRunner.logPath(Demo.ml, "worker"))
             clashes[Demo.admin + "|web"] = 4003
@@ -324,7 +324,7 @@ final class Watchers: @unchecked Sendable {
     /// `running` adds projects found from what is running, wherever they live (a monorepo app two folders down).
     private var suggestRead = Date.distantPast, suggestFor: Set<String> = []
     func suggest(scope: String?, registry: PortRegistry?, taken: Set<UInt16> = [], running: [String: [UInt16]] = [:]) {
-        if Demo.on { suggestions = Demo.suggestions; return } // never scan real folders in demo mode
+        if Demo.on { suggestions = Demo.scene == nil ? Demo.suggestions : []; return } // never scan real folders in demo mode
         guard let scope else { return }
         let saved = Set(stacks.map(\.root))
         // Reading every folder takes a while, and new projects are rare: not again for each visit to Projects.
@@ -398,7 +398,7 @@ final class Watchers: @unchecked Sendable {
     }
     /// Parts from last time that aren't running now, grouped by stack.
     func resumable(_ procs: [Proc]) -> [(Stack, [StackPart])] {
-        let wanted = Demo.on ? [Demo.shop + "|search", Demo.api + "|queue", Demo.ml + "|worker"] : lastSession
+        let wanted = Demo.scene == .running ? [] : Demo.scene == .ready ? stacks.flatMap { s in s.parts.map { s.root + "|" + $0.name } } : Demo.on ? [Demo.shop + "|search", Demo.api + "|queue", Demo.ml + "|worker"] : lastSession
         guard !wanted.isEmpty, !resumeDismissed else { return [] }
         return stacks.compactMap { st in
             let parts = st.parts.filter { p in
@@ -653,7 +653,8 @@ struct LogRequest: Identifiable {
 /// Local servers shared on a public address. They stop when Devtop quits, so nothing stays open by accident.
 @MainActor final class ShareStore: ObservableObject {
     /// `pending` is the address Cloudflare gave while its name is still being published; `url` is set once it resolves.
-    struct Share {
+    struct Share: Identifiable {
+        let id = UUID(), port: UInt16, started = Date()
         let tunnel: PublicTunnel; var url: URL?; var problem: String?; var pending: URL? = nil; var ngrok = false; var recorded: String? = nil
         /// Between the tunnel and the server: password, visitor count, one request per connection.
         var gate: LinkGate? = nil
@@ -661,20 +662,25 @@ struct LogRequest: Identifiable {
     }
     /// The proxy port and domain to send a server's public traffic through, so it's recorded; set by the model.
     var captureRoute: (UInt16) -> (UInt16, String)? = { _ in nil }
-    @Published private(set) var shares: [UInt16: Share] = [:]
+    /// Temporary links, oldest first. A server can have several: one with a password for a client, one for webhooks.
+    @Published private(set) var shares: [Share] = []
+    func shares(on port: UInt16) -> [Share] { shares.filter { $0.port == port } }
+    /// The address to hand out for a server, when one is open.
+    func url(on port: UInt16) -> URL? { shares(on: port).lazy.compactMap(\.url).first }
+    private func change(_ id: UUID, _ f: (inout Share) -> Void) { if let i = shares.firstIndex(where: { $0.id == id }) { f(&shares[i]) } }
     @Published var installing = false
     @Published var installProblem: String?
     var available: Bool { Demo.on || QuickTunnel.binary != nil }
     var ngrokAvailable: Bool { Demo.on || NgrokTunnel.binary != nil }
     @Published private(set) var ngrokSignedIn = Demo.on || NgrokTunnel.signedIn
 
-    func share(_ port: UInt16, host: String? = nil, ngrok: Bool = false, password: String? = nil, hours: Int? = nil) {
+    func share(_ port: UInt16, host: String? = nil, ngrok: Bool = false, password: String? = nil, hours: Int? = nil, unpublished: Bool = false) {
         if Demo.on {
-            shares[port] = Share(tunnel: QuickTunnel(port: port), url: URL(string: ngrok ? "https://7f3a-203-0-113-9.ngrok-free.app" : "https://quiet-harbor-maple-17.trycloudflare.com"), ngrok: ngrok,
-                                 gate: LinkGate(target: port, hostHeader: nil, password: password), ends: hours.map { Date().addingTimeInterval(Double($0) * 3600) })
+            if unpublished { shares.append(Share(port: port, tunnel: QuickTunnel(port: port), problem: Self.unpublished)); return }
+            shares.append(Share(port: port, tunnel: QuickTunnel(port: port), url: URL(string: ngrok ? "https://7f3a-203-0-113-9.ngrok-free.app" : shares(on: port).isEmpty ? "https://quiet-harbor-maple-17.trycloudflare.com" : "https://amber-field-north-\(20 + shares.count).trycloudflare.com"), ngrok: ngrok,
+                                 gate: LinkGate(target: port, hostHeader: nil, password: password), ends: hours.map { Date().addingTimeInterval(Double($0) * 3600) }))
             return
         }
-        guard shares[port] == nil else { return }
         let capture = host == nil ? captureRoute(port) : nil
         var to = capture?.0 ?? port, header = capture?.1 ?? host
         // Through the gate: the tunnel reaches the gate, the gate reaches the server (or Devtop's proxy).
@@ -682,32 +688,41 @@ struct LogRequest: Identifiable {
         if let p = try? gate.start() { to = p; header = nil }
         let t: PublicTunnel = ngrok ? NgrokTunnel(port: to, host: header) : QuickTunnel(port: to, host: header)
         let ends = hours.map { Date().addingTimeInterval(Double($0) * 3600) }
-        shares[port] = Share(tunnel: t, ngrok: ngrok, recorded: capture?.1, gate: gate.port == 0 ? nil : gate, ends: ends)
+        let share = Share(port: port, tunnel: t, ngrok: ngrok, recorded: capture?.1, gate: gate.port == 0 ? nil : gate, ends: ends), id = share.id
+        shares.append(share)
         if let ends {
-            let tunnelID = ObjectIdentifier(t as AnyObject)
-            DispatchQueue.main.asyncAfter(deadline: .now() + ends.timeIntervalSinceNow) { [weak self] in
-                guard let self, let s = self.shares[port], ObjectIdentifier(s.tunnel as AnyObject) == tunnelID else { return }
-                self.stop(port)
-            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + ends.timeIntervalSinceNow) { [weak self] in self?.stop(id) }
         }
         t.ready = { [weak self] url, problem in
-            guard let url else { self?.shares[port]?.problem = problem; return }
-            self?.shares[port]?.pending = url
+            guard let url else { self?.change(id) { $0.problem = problem }; return }
+            self?.change(id) { $0.pending = url }
             // Cloudflare takes up to a minute to publish a new name. Showing it sooner sends people to "server not
             // found", and the Mac then remembers that miss, so wait until the link answers.
             Task { [weak self] in
                 let ok = await QuickTunnel.waitUntilReachable(url)
-                guard let self, self.shares[port] != nil else { return }
-                self.shares[port]?.pending = nil
-                if ok { self.shares[port]?.url = url; Format.copy(url.absoluteString) } // ready to paste
-                else { self.shares[port]?.problem = "Cloudflare didn't publish the link within two minutes. Stop and try again." }
+                guard let self, self.shares.contains(where: { $0.id == id }) else { return }
+                self.change(id) { $0.pending = nil; if ok { $0.url = url } else { $0.problem = Self.unpublished } }
+                if ok { Format.copy(url.absoluteString) } // ready to paste
+                else { t.stop(); gate.stop() } // nobody can reach it: don't leave it running
             }
         }
-        t.ended = { [weak self] in if self?.shares[port]?.url != nil { self?.shares[port]?.gate?.stop(); self?.shares[port] = nil } }
-        do { try t.start() } catch { shares[port]?.problem = error.localizedDescription }
+        t.ended = { [weak self] in if self?.shares.contains(where: { $0.id == id && $0.url != nil }) == true { self?.stop(id) } }
+        do { try t.start() } catch { change(id) { $0.problem = error.localizedDescription } }
     }
-    func stop(_ port: UInt16) { shares[port]?.tunnel.stop(); shares[port]?.gate?.stop(); shares[port] = nil }
-    func stopAll() { for p in shares.keys { stop(p) }; connectorProcess.stop(); for t in ngrokRunning.values { t.stop() }; ngrokRunning = [:] }
+    /// Cloudflare gave an address but never put it in its DNS: nothing on this Mac can fix that.
+    static let unpublished = "Cloudflare gave an address but didn't publish it, so nobody can open it. That's on Cloudflare's side: try again later, or use ngrok or a permanent link."
+    func stop(_ id: UUID) {
+        guard let i = shares.firstIndex(where: { $0.id == id }) else { return }
+        let s = shares.remove(at: i)
+        s.tunnel.stop(); s.gate?.stop()
+    }
+    /// The same link again, with a new address.
+    func retry(_ id: UUID) {
+        guard let s = shares.first(where: { $0.id == id }) else { return }
+        stop(id)
+        share(s.port, ngrok: s.ngrok, password: s.gate?.password, hours: s.ends.map { max(1, Int(($0.timeIntervalSinceNow / 3600).rounded())) })
+    }
+    func stopAll() { for s in shares { stop(s.id) }; connectorProcess.stop(); for t in ngrokRunning.values { t.stop() }; ngrokRunning = [:] }
 
     func signInNgrok(_ token: String) async -> String? {
         let problem = await Task.detached { NgrokTunnel.signIn(token) }.value
@@ -772,6 +787,8 @@ struct LogRequest: Identifiable {
     /// Links whose name Cloudflare's DNS already answers for.
     @Published private(set) var resolved: Set<String> = []
     private var checkingNames: Set<String> = []
+    /// Links whose name Cloudflare still hadn't published after a few minutes.
+    @Published private(set) var unpublishedNames: Set<String> = []
     @Published private(set) var accountConnected = CloudflareAccount.connected
     @Published private(set) var connecting = false
     private let connectorProcess = TunnelConnector()
@@ -852,7 +869,7 @@ struct LogRequest: Identifiable {
     }
     func setOn(_ hostname: String, _ on: Bool) {
         guard let i = permanent.firstIndex(where: { $0.hostname == hostname }) else { return }
-        permanent[i].on = on; savePermanent()
+        permanent[i].on = on; unpublishedNames.remove(hostname); savePermanent()
         if permanent[i].ngrok { syncNgrok() } else { restartConnector() }
     }
 
@@ -951,7 +968,7 @@ struct LogRequest: Identifiable {
                         Task { [weak self] in
                             let ok = await QuickTunnel.waitUntilReachable(URL(string: "https://" + l.hostname)!)
                             self?.checkingNames.remove(l.hostname)
-                            if ok { self?.resolved.insert(l.hostname) }
+                            if ok { self?.resolved.insert(l.hostname); self?.unpublishedNames.remove(l.hostname) } else { self?.unpublishedNames.insert(l.hostname) }
                         }
                     }
                 } else { self.connector = .failed(reason ?? "cloudflared stopped. Turn the link off and on to try again.") }
@@ -1087,7 +1104,7 @@ struct LogRequest: Identifiable {
         let now = Date()
         results = [Demo.shop + "|web": Health(state: .ok, status: 200, ms: 38, at: now, fails: 0),
                    Demo.ml + "|api": Health(state: .slow, status: 200, ms: 1840, at: now, fails: 0),
-                   Demo.api + "|app": Health(state: .failing(500), status: 500, ms: 64, at: now, fails: 3),
+                   Demo.api + "|app": Demo.scene == nil ? Health(state: .failing(500), status: 500, ms: 64, at: now, fails: 3) : Health(state: .ok, status: 200, ms: 24, at: now, fails: 0),
                    Demo.billing + "|api": Health(state: .ok, status: 404, ms: 6, at: now, fails: 0),
                    Demo.blog + "|web": Health(state: .ok, status: 200, ms: 22, at: now, fails: 0),
                    Demo.mobile + "|metro": Health(state: .ok, status: 200, ms: 11, at: now, fails: 0)]

@@ -19,7 +19,7 @@ BIN="$(swift build -c release $ARCH --show-bin-path)"
 APP="dist/Devtop.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Helpers" "$APP/Contents/Resources" "$APP/Contents/Frameworks"
-cp Resources/App.icns "$APP/Contents/Resources/"
+cp Resources/App.icns Resources/Assets.car "$APP/Contents/Resources/"
 cp LICENSE THIRD_PARTY_NOTICES.md Resources/Credits.html "$APP/Contents/Resources/"
 cp "$BIN/devtop" "$APP/Contents/Helpers/devtop"
 # Local domains: devtopd (a LaunchAgent, runs as the user) and the small root helper the app installs when asked.
@@ -55,6 +55,7 @@ cat > "$APP/Contents/Info.plist" <<P
 <key>CFBundleExecutable</key><string>Devtop</string>
 <key>CFBundleIdentifier</key><string>io.github.islandboymv.devtop</string>
 <key>CFBundleIconFile</key><string>App</string>
+<key>CFBundleIconName</key><string>Devtop</string>
 <key>CFBundleName</key><string>Devtop</string>
 <key>CFBundleDisplayName</key><string>Devtop</string>
 <key>CFBundlePackageType</key><string>APPL</string>

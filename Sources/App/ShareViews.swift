@@ -23,33 +23,54 @@ struct ShareFlow: ViewModifier {
     struct Shown: Identifiable { let port: UInt16; var id: UInt16 { port } }
 }
 
-/// The public address of a shared part, with Copy, Open and Stop Sharing.
+/// A part's public addresses, temporary and permanent, each with Copy and its own off button.
 struct ShareLine: View {
     let port: UInt16
     @ObservedObject var shares: ShareStore
     var body: some View {
-        if let s = shares.shares[port] {
-            HStack(spacing: 8) {
-                Image(systemName: "globe").foregroundStyle(Color(nsColor: Tone.info.color))
-                if let u = s.url {
-                    StatusTag("Shared", .info)
-                    Button(u.host ?? u.absoluteString) { NSWorkspace.shared.open(u) }.linkAction().lineLimit(1).truncationMode(.middle)
-                    SquareIconButton("doc.on.doc", "Copy link") { Format.copy(u.absoluteString) }
-                } else if let p = s.problem {
-                    Text(p).foregroundStyle(Color(nsColor: Tone.critical.color)).lineLimit(2)
-                } else if let u = s.pending {
-                    Spinner(.mini); StatusTag("Resolving", .warning)
-                    Text(u.host ?? u.absoluteString).foregroundStyle(.tertiary).lineLimit(1).truncationMode(.middle)
-                        .help("Waiting for Cloudflare to publish this name. It opens and is copied once it resolves.")
-                } else {
-                    Spinner(.mini); Text("Starting tunnel…").foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 6)
-                Button(s.problem == nil ? "Stop Sharing" : "Dismiss") { shares.stop(port) }.destructiveAction()
+        let links = PublicLinks.links([], shares).filter { $0.port == port && !$0.off }
+        if !links.isEmpty {
+            VStack(spacing: 8) { ForEach(links) { line($0) } }
+                .smallControls()
+                .font(.caption)
+                .padding(8).tonedBox(.info)
+        }
+    }
+    private func line(_ l: PublicLinks.Link) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: l.permanent ? "pin.fill" : "globe").foregroundStyle(Color(nsColor: Tone.info.color)).frame(width: 14)
+            if let u = l.url {
+                StatusTag("Public", .critical)
+                Button(u.host ?? u.absoluteString) { NSWorkspace.shared.open(u) }.linkAction().lineLimit(1).truncationMode(.middle)
+                SquareIconButton("doc.on.doc", "Copy link") { Format.copy(u.absoluteString) }
+            } else if let p = l.problem {
+                Text(p).foregroundStyle(Color(nsColor: Tone.critical.color)).fixedSize(horizontal: false, vertical: true)
+            } else {
+                LinkWaiting(started: l.started, named: l.pending != nil)
+                if let u = l.pending { Text(u.host ?? u.absoluteString).foregroundStyle(.tertiary).lineLimit(1).truncationMode(.middle) }
             }
-            .smallControls()
-            .font(.caption)
-            .padding(8).tonedBox(.info)
+            Spacer(minLength: 6)
+            if let h = l.hostname { Button("Turn Off") { shares.setOn(h, false) }.destructiveAction().help("Stop serving it; the address stays saved") }
+            else if let id = l.share {
+                if l.problem != nil { Button("Try Again") { shares.retry(id) }.secondaryAction() }
+                Button(l.problem == nil ? "Stop Sharing" : "Dismiss") { shares.stop(id) }.destructiveAction()
+            }
+        }
+    }
+}
+
+/// A link on its way: opening the tunnel, then waiting for its name. Says so when that takes longer than it should.
+struct LinkWaiting: View {
+    let started: Date?, named: Bool
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 5)) { t in
+            let slow = named && (started.map { t.date.timeIntervalSince($0) > 45 } ?? false)
+            HStack(spacing: 6) {
+                Spinner(.mini)
+                StatusTag(!named ? "Starting" : slow ? "Waiting for Cloudflare" : "Publishing", .warning)
+            }
+            .help(!named ? "Opening the tunnel" : slow ? "The tunnel is open, but Cloudflare hasn't published its name yet. This usually takes seconds; Devtop keeps checking for three minutes."
+                  : "The tunnel is open. It can be opened and copied once Cloudflare publishes its name.")
         }
     }
 }
@@ -93,20 +114,22 @@ struct PublicLinks: View {
     struct Pointing: Identifiable { let hostname: String, port: UInt16, targets: [(name: String, port: UInt16)]; var id: String { hostname } }
 
     struct Link: Identifiable {
-        func with(url: URL?) -> Link { Link(id: id, kind: kind, url: url, port: port, ours: ours, key: key, pending: nil, problem: problem, permanent: permanent, off: off, hostname: hostname, recorded: recorded) }
+        func with(url: URL?) -> Link { Link(id: id, kind: kind, url: url, port: port, ours: ours, key: key, pending: nil, problem: problem, permanent: permanent, off: off, hostname: hostname, recorded: recorded, share: share, started: started) }
         let id: String, kind: String, url: URL?, port: UInt16?, ours: Bool, key: ProcKey?
         var pending: URL? = nil, problem: String? = nil
         /// A permanent link (saved, on the user's domain); `off` when saved but not served.
         var permanent = false, off = false, hostname: String? = nil
         /// The local domain its requests are recorded under, in Domains › Activity.
         var recorded: String? = nil
+        /// The temporary link it is in `ShareStore.shares`, and when it was started.
+        var share: UUID? = nil, started: Date? = nil
     }
 
     var body: some View {
         let links = Self.links(tunnels, shares)
-        let shareable = servers.filter { s in !links.contains { $0.port == s.port } && !DevServer.isService(s.proc) }
-        let live = links.filter { !$0.off }.count
-        SectionCard(title: "Public links", detail: live == 0 ? nil : "\(live)") {
+        let shareable = servers.filter { !DevServer.isService($0.proc) }
+        let live = links.filter { !$0.off && ($0.url != nil || !$0.ours) }.count
+        SectionCard(title: "Public links", detail: links.isEmpty ? nil : live == links.count ? "\(live) public" : "\(live) of \(links.count) public") {
             Menu {
                 ForEach(shareable) { s in
                     Button("\(s.proc.project ?? s.proc.label) · :\(String(s.port))…") { sharePort = s.port; request = true }
@@ -163,7 +186,7 @@ struct PublicLinks: View {
             VStack(alignment: .leading, spacing: 2) {
                 if l.off, let h = l.hostname { Text(h).fontWeight(.medium).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle) }
                 else if let u = l.url { Text(u.host ?? u.absoluteString).fontWeight(.medium).foregroundStyle(Color.accentColor).lineLimit(1).truncationMode(.middle) }
-                else if let p = l.problem { Text(p).foregroundStyle(Color(nsColor: Tone.critical.color)).lineLimit(2) }
+                else if let p = l.problem { Text(p).foregroundStyle(Color(nsColor: Tone.critical.color)).fixedSize(horizontal: false, vertical: true) }
                 else if let u = l.pending {
                     // Shown, but not openable: Cloudflare is still publishing the name.
                     Text(u.host ?? u.absoluteString).fontWeight(.medium).foregroundStyle(.tertiary).lineLimit(1).truncationMode(.middle)
@@ -174,12 +197,12 @@ struct PublicLinks: View {
                           ("To", l.port.map { ":" + String($0) } ?? "unknown port"),
                           ("", app.map { $0.proc.project ?? $0.proc.label } ?? (l.permanent && !l.off ? "server not running" : "")),
                           ("Requests", l.recorded.map { "recorded via \($0)" } ?? "")])
-                if let p = l.port, let s = shares.shares[p], s.gate != nil || s.ends != nil, l.ours, !l.permanent { LinkVisitors(share: s) }
+                if let s = shares.shares.first(where: { $0.id == l.share }), s.gate != nil || s.ends != nil, s.problem == nil { LinkVisitors(share: s) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if l.off { StatusTag("Off", .neutral) }
             else if l.ours && l.url == nil && l.problem == nil {
-                HStack(spacing: 6) { Spinner(.mini); StatusTag(l.pending == nil ? "Starting" : "Resolving", .warning) }
+                LinkWaiting(started: l.started, named: l.pending != nil)
             } else if l.problem == nil { StatusTag("Public", .critical) }
             HStack(spacing: 6) {
                 if let u = l.url { SquareIconButton("doc.on.doc", "Copy \(u.absoluteString)") { Format.copy(u.absoluteString) } }
@@ -202,7 +225,8 @@ struct PublicLinks: View {
                         Button("Remove Link…", role: .destructive) { removing = h }
                     }
                 } else {
-                    Button("Stop") { stop(l) }.destructiveAction()
+                    if l.problem != nil, let id = l.share { Button("Try Again") { shares.retry(id) }.secondaryAction() }
+                    Button(l.problem != nil && l.ours ? "Dismiss" : "Stop") { stop(l) }.destructiveAction()
                         .help(l.ours ? "Stop sharing" : "Stop the \(l.kind) process")
                     MoreMenu {
                         if let u = l.url {
@@ -218,13 +242,13 @@ struct PublicLinks: View {
     }
 
     private func stop(_ l: Link) {
-        if l.ours, let p = l.port { shares.stop(p); return }
+        if let id = l.share { shares.stop(id); return }
         if let key = l.key, let p = live.snapshot?.procs.first(where: { $0.key == key }) { model.stopTree(p) }
     }
 
     static func links(_ tunnels: [Tunnel], _ shares: ShareStore) -> [Link] {
-        var out = shares.shares.sorted { $0.key < $1.key }.map { port, s in
-            Link(id: "share:\(port)", kind: s.ngrok ? "ngrok" : "Cloudflare quick tunnel", url: s.url, port: port, ours: true, key: nil, pending: s.pending, problem: s.problem, recorded: s.recorded)
+        var out = shares.shares.sorted { ($0.port, $0.started) < ($1.port, $1.started) }.map { s in
+            Link(id: "share:\(s.id)", kind: s.ngrok ? "ngrok" : "Cloudflare quick tunnel", url: s.url, port: s.port, ours: true, key: nil, pending: s.pending, problem: s.problem, recorded: s.recorded, share: s.id, started: s.started)
         }
         for l in shares.permanent {
             let url = URL(string: "https://" + l.hostname)
@@ -235,14 +259,17 @@ struct PublicLinks: View {
                 if shares.resolved.contains(l.hostname) { link = link.with(url: url) } else { link.problem = shares.ngrokProblems[l.hostname] }
             } else if l.on {
                 switch shares.connector {
-                case .connected: if shares.resolved.contains(l.hostname) { link = link.with(url: url) } else { link.pending = url }
+                case .connected: if shares.resolved.contains(l.hostname) { link = link.with(url: url) }
+                    else if shares.unpublishedNames.contains(l.hostname) { link.problem = "Cloudflare hasn't published \(l.hostname) yet. Turn it off and on to check again." }
+                    else { link.pending = url }
                 case .failed(let why): link.problem = why
                 case .starting, .off: break
                 }
             }
             out.append(link)
         }
-        for t in tunnels where !out.contains(where: { !$0.permanent && $0.port != nil && $0.port == t.port }) {
+        // A tunnel of the user's own to the same server is another way in, so it is listed too.
+        for t in tunnels where !out.contains(where: { $0.url != nil && $0.url?.host == t.url.flatMap(URL.init(string:))?.host }) {
             out.append(Link(id: t.id, kind: t.name, url: t.url.flatMap(URL.init(string:)), port: t.port, ours: false, key: t.key))
         }
         return out
@@ -269,7 +296,7 @@ struct PhoneSheet: View {
 
     private var expo: Bool { Frameworks.of(server.proc)?.name == "Expo" }
     private var url: String? {
-        if let u = shares.shares[server.port]?.url { return u.absoluteString }
+        if let u = shares.url(on: server.port) { return u.absoluteString }
         if let u = tunnel?.url { return u }
         guard server.exposed, let ip = Integrations.lanAddress() else { return nil }
         return "\(expo ? "exp" : "http")://\(ip):\(server.port)"
@@ -277,11 +304,11 @@ struct PhoneSheet: View {
 
     var body: some View {
         SheetFrame(title: "Open \(name) on Your Phone", symbol: "iphone", subtitle: url == nil && !secure ? nil : "Point the phone's camera at the code.") {
-            if (route != nil || Demo.on) && shares.shares[server.port]?.url == nil {
+            if (route != nil || Demo.on) && shares.url(on: server.port) == nil {
                 Toggle("Over HTTPS, at its own address", isOn: Binding(get: { secure }, set: { on in secure = on; Task { on ? await openSecure() : closeSecure() } }))
                     .toggleStyle(.checkbox)
                     .help("Camera, location, passkeys and service workers need HTTPS. The phone trusts Devtop's certificate once.")
-            } else if domains != nil && shares.shares[server.port]?.url == nil {
+            } else if domains != nil && shares.url(on: server.port) == nil {
                 // Shown, but off, so it's found: it needs the project's local domain for its certificate.
                 VStack(alignment: .leading, spacing: 2) {
                     Toggle("Over HTTPS, at its own address", isOn: .constant(false)).toggleStyle(.checkbox).disabled(true)
@@ -436,6 +463,10 @@ struct ShareSheet: View {
                     Spacer()
                 }
                 .disabled(note != nil || working)
+                let others = PublicLinks.links([], shares).filter { $0.port == port && !$0.off && $0.problem == nil }.count
+                if others > 0, note == nil {
+                    Label("This server already has \(others) public link\(others == 1 ? "" : "s"). This adds another; the others keep working.", systemImage: "info.circle").foregroundStyle(.secondary)
+                }
                 // What leaves the Mac, and whether Devtop will see the requests.
                 VStack(alignment: .leading, spacing: 3) {
                     Label("Shares localhost:\(String(port))", systemImage: "arrow.up.forward.circle").fontWeight(.medium)
@@ -524,8 +555,7 @@ struct ShareSheet: View {
                     shares.share(port, host: hostHeader, ngrok: ngrok, password: protect ? password : nil, hours: expiry == 0 ? nil : expiry)
                     dismiss()
                 }.primaryAction().keyboardShortcut(.defaultAction)
-                    .disabled(shares.shares[port] != nil)
-                    .help(shares.shares[port] != nil ? "Already shared" : "Start a temporary link and copy it once it works")
+                    .help("Start a temporary link and copy it once it works")
             } else if !shares.accountConnected {
                 Button(shares.connecting ? "Connecting…" : "Connect Cloudflare…") {
                     problem = nil

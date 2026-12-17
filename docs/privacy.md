@@ -1,6 +1,6 @@
 # Privacy
 
-Devtop runs entirely on your Mac. It has no accounts, analytics or telemetry, and it sends nothing anywhere.
+Devtop runs entirely on your Mac. It has no accounts, analytics or telemetry. It goes online only for the things listed under [Network access](#network-access).
 
 ## What it reads
 

@@ -208,7 +208,7 @@ struct ServerTableRow: View {
         if let u = Integrations.databaseURL(server) { Button("Open in TablePlus") { NSWorkspace.shared.open(u) } }
         if let u = server.url { Button("Copy Address") { Format.copy(domains.first.map { "https://\($0.name)" } ?? u.absoluteString) } }
         if let url = tunnel?.url { Button("Copy Public Address") { Format.copy(url) } }
-        if tunnel == nil && web { Button("Share on a Public Link…") { shareRequest = true } }
+        if web { Button(tunnel == nil ? "Share on a Public Link…" : "Add Another Public Link…") { shareRequest = true } }
         if web { Button("Open on Your Phone…") { phone = true } }
         if server.exposed, let ip = Integrations.lanAddress() { Button("Copy Network Address") { Format.copy("http://\(ip):\(server.port)") } }
         Button(shown ? "Hide Details" : "Show Details") { model.inspect(server.proc.key, port: server.port) }

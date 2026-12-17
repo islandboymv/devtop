@@ -4,8 +4,9 @@
 
 # Devtop
 
-**给开发者用的 htop，一个原生 Mac 应用。**
-在一个地方看清 Mac 上所有的开发服务器、端口、项目、容器、数据库和编程代理，并直接启动、停止或修复它们。
+**按下 Start，整个项目就跑起来。**
+
+Devtop 是一个免费的原生 Mac 应用，用于本地开发。它运行你的项目，给它们真实的地址，并把日志、邮件、数据库、测试和 git 放在一处。通过内置的 MCP 服务器，你的编程代理也能使用这一切。
 
 [![CI](https://github.com/islandboymv/devtop/actions/workflows/ci.yml/badge.svg)](https://github.com/islandboymv/devtop/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -17,16 +18,24 @@
 
 ---
 
-活动监视器只会告诉你：有个叫 `node` 的进程占了 4 GB 内存。Devtop 会告诉你：**这是你 shop 项目在 4002 端口上的 Next 开发服务器，两小时前由一个你早已忘掉的编程代理启动**，并给你一个按钮把它停掉。
+![Devtop 的项目页面：七个示例项目，带有状态、内存、分支和启动、停止、打开按钮](docs/images/projects.png)
 
-![Devtop 演示：概览、项目、编程代理、服务器和历史，然后用 ⌘K 查找 4000 端口上运行的程序](docs/images/demo.gif)
+## 适合谁
+
+- **同时维护多个项目**：每个项目都按你上次的方式启动，使用自己的端口。
+- **一个应用由多个服务组成**：网站、API、队列和数据库按正确的顺序启动，并一起停止。
+- **和编程代理一起工作**：它们使用与你相同的项目、端口和日志，你也能看到每个代理启动了什么、留下了什么。
 
 <table>
-<tr><td><img src="docs/images/projects.png" alt="项目"><br><b>项目（Projects）</b>：每个运行中的项目及其资源占用，还能启动技术栈</td><td><img src="docs/images/agents.png" alt="编程代理"><br><b>编程代理（Agents）</b>：每个编程代理启动了什么、留下了什么</td></tr>
-<tr><td><img src="docs/images/servers.png" alt="服务器"><br><b>服务器（Servers）</b>：端口、容器、Herd 站点和端口登记表</td><td><img src="docs/images/services.png" alt="服务"><br><b>服务（Services）</b>：数据库和 Homebrew 服务，以及谁在用它们</td></tr>
+<tr><td><img src="docs/images/domains.png" alt="域名"><br><b>域名（Domains）</b>：每个项目都有带 HTTPS 的真实地址</td><td><img src="docs/images/mail.png" alt="邮件"><br><b>邮件（Mail）</b>：截获并检查项目发出的每封邮件</td></tr>
+<tr><td><img src="docs/images/project.png" alt="单个项目"><br><b>单个项目</b>：它的组成部分、运行记录和健康状况</td><td><img src="docs/images/services.png" alt="服务"><br><b>服务（Services）</b>：数据库，以及使用它们的项目</td></tr>
 </table>
 
 <sub>截图使用 Devtop 自带的演示数据。应用界面目前只有英文。</sub>
+
+## 编程代理（MCP）
+
+打开 **Agents**，在 Claude Code、Claude Desktop、Codex、Cursor、Gemini CLI、Windsurf 或 VS Code 旁边点 **Connect**。代理会得到 45 个工具：启动项目、读取日志和邮件、运行测试、查找空闲端口等。数据库查询是只读的。其他 MCP 客户端可以使用命令 `devtop mcp`。详见 [docs/mcp.md](docs/mcp.md)（英文）。
 
 ## 功能
 
@@ -67,18 +76,11 @@ devtop agents --json   # 正在运行的编程代理，方便脚本使用
 
 Devtop 直接从内核读取进程数据（`libproc`、`sysctl`），而不是每次刷新都调用 `ps` 或 `lsof`；大表格用 AppKit 绘制。窗口隐藏时会降低采样频率，并跳过完整的进程列表。
 
-在一台日常工作中的 M1 Pro 上，用 [`scripts/perf.sh`](scripts/perf.sh) 测得（默认每 2 秒刷新）：
-
-| 状态 | CPU（占单个核心的比例） | 内存 |
-|---|---|---|
-| 窗口在前台 | 约 1.8% | 约 105 MB |
-| 在后台，菜单栏开启 | 约 0.9% | 约 115 MB |
-
-可以在自己的 Mac 上运行 `scripts/perf.sh` 验证。
+在一台 M1 Pro 上，1.0 版打开窗口时约占**单个处理器核心的 2%，内存 80 MB**。可以在自己的 Mac 上运行 `scripts/perf.sh` 验证。
 
 ## 隐私
 
-所有数据都留在你的 Mac 上。Devtop 读取进程名、命令行和工作目录，但**从不读取环境变量**。对项目的 `.env`，只读取数据库连接相关的键，从不读取密码。不会向任何地方发送数据。详见 [docs/privacy.md](docs/privacy.md)（英文）。
+所有数据都留在你的 Mac 上。Devtop 读取进程名、命令行和工作目录，但**从不读取环境变量**。对项目的 `.env`，只读取数据库连接相关的键，从不读取密码。没有账号，也没有遥测。只有在你要求时才会联网，另外每天检查一次更新。详见 [docs/privacy.md](docs/privacy.md)（英文）。
 
 ## 安装
 

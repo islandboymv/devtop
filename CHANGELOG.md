@@ -5,6 +5,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ## [Unreleased]
 
 ### Added
+- **Several public links for one server.** A server can have any number of temporary and permanent links at once: one with a password for a client, another for webhooks. Each has its own Stop, the Stack card on a project's page lists them all, and a tunnel you started yourself is listed beside them.
 - **Arrange your projects your way.** Make your own categories on Projects (a client, a team, experiments) and tick the projects that belong in each from one searchable list, fold the ones you don't need, and drag cards into any order or from one category to another. Hide the projects you rarely open: their category says how many are hidden and shows them with one click, and search still finds them. The menu bar follows your order, and Sort Automatically goes back to pinned, running, then by name.
 - **Devtop can keep your whole port list.** Besides your projects' ports, reserve ones for databases, containers and test servers, and lock those that must never move, such as a sign-in redirect's. Coming from a PORTS.md, Keep in Devtop brings everything over in one step, so there is one list instead of two. A settings backup includes it. Agents read and add to the same list, and `devtop registry` prints it.
 - **Update cloudflared and ngrok where you share.** When a newer one is out, the share window says so with an Update button; links that are on stay up. A copy that didn't come from Homebrew can be updated too, in Settings › Sharing.
@@ -42,6 +43,11 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - **A project's server on its Overview.** Link the server it is deployed to, offered when a workflow deploys over SSH, and connect in its folder, read its logs or reach its database from there.
 
 ### Fixed
+- A temporary link Cloudflare never publishes no longer says Resolving for minutes and then fails without a reason. Devtop says when it is waiting for Cloudflare, gives up after three minutes, explains why, and offers Try Again. A permanent link whose name isn't published says so too, instead of resolving forever.
+- Adding or switching permanent links in quick succession could leave an older connector running that didn't know the newest names, so those links sometimes answered 404.
+- A short CI/CD log no longer leaves an empty space above its first line.
+- **A new icon.** A mug with a port on it, `{ : }`, and a green light for what's running. On macOS 26 and later it has a light and a dark version. The menu bar shows `{ : }`.
+- A search server or database that starts with a project no longer gives the project its name and logo.
 - **Projects say what they're really built with.** A Svelte, Vue or React site is named as that instead of Vite, Cloudflare Workers and WordPress plugins are recognised, and Payload, Filament and the library in front of an API are shown beside the main framework. The part you open comes first.
 - **The things to set up are the real ones.** A card's count now covers every app in the project, the same as its Health page. No more warnings about packages when there are none to install, about each package of a workspace, about Node or Go versions that are fine, or about Redis when a Laravel app doesn't use it.
 - The Agents page was empty for an agent whose command-line program comes inside an app bundle in a hidden folder.

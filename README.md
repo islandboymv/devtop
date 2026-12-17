@@ -4,8 +4,9 @@
 
 # Devtop
 
-**htop for developers, as a native Mac app.**
-See every dev server, port, project, container, database and coding agent on your Mac, and start, stop or fix them in one place.
+**Press Start, and your whole project runs.**
+
+Devtop is a free, native Mac app for local development. It runs your projects, gives them real addresses, and keeps their logs, email, databases, tests and git in one place. Your coding agent can use all of it too, through a built-in MCP server.
 
 [![CI](https://github.com/islandboymv/devtop/actions/workflows/ci.yml/badge.svg)](https://github.com/islandboymv/devtop/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -13,85 +14,77 @@ See every dev server, port, project, container, database and coding agent on you
 [![Sponsor](https://img.shields.io/badge/sponsor-%E2%9D%A4-pink)](https://github.com/sponsors/islandboymv)
 <a href="https://alternativeto.net/software/devtop/about/?utm_source=badge&utm_medium=referral"><img src="https://alternativeto.net/static/badges/badge-compact-color.svg" height="20" alt="Devtop on AlternativeTo"></a>
 
-[Website](https://devtop.islandboy.xyz/) · [中文](README.zh-CN.md) · [Screenshots](#what-it-does) · [Install](#install) · [Contribute](#contributing)
+[Website](https://devtop.islandboy.xyz/) · [Install](#install) · [For coding agents](#for-coding-agents) · [Docs](#docs) · [中文](README.zh-CN.md)
 
 </div>
 
----
+![Devtop's Projects page: seven projects with their status, memory, branch and buttons to start, stop or open them](docs/images/projects.png)
 
-Activity Monitor tells you a process called `node` is using 4 GB. Devtop tells you it's **your shop project's Next dev server on port 4002, started two hours ago by a coding agent you forgot about**, and gives you a button to stop it.
+<sub>Screenshots use Devtop's built-in sample data.</sub>
 
-![Devtop tour: Overview, Projects, Agents, Servers and History, then the ⌘K palette finding what's on port 4000](docs/images/demo.gif)
+## Who it's for
+
+Developers who run things locally on a Mac, and most of all if:
+
+- **You keep several projects.** Each starts the way you left it, on its own port.
+- **Your app is more than one server.** The site, the API, the queue and the database start in the right order and stop together.
+- **You work with coding agents.** They use the same projects, ports and logs as you, and you see what each one started and left running.
+
+It works with what you already have: Next.js, Nuxt, SvelteKit, Astro, React, Vue, Expo, Laravel, Symfony, Rails, Django, FastAPI, Express, NestJS, Go and more. Docker, Laravel Herd, DBngin and Homebrew services show up beside your projects.
+
+## What it answers
+
+| You ask | Devtop |
+|---|---|
+| **What is running?** | Every project with its parts, processor and memory use, branch and problems. Start, stop or restart one with a click, or type its first letters in ⌘K. |
+| **Where do I open it?** | At `https://shop.test` instead of `localhost:4000`, with a certificate your browser trusts. [Local domains](docs/local-domains.md) work beside Herd, Valet and Caddy. Share one on a public link when someone else needs to see it. |
+| **Why did it stop?** | A notification with the last lines of its log, one searchable log for all its parts, and the likely cause. |
+| **Did the email go out?** | Devtop catches the mail your projects send, shows it as desktop or phone, and checks it against real mail apps. |
+| **What broke?** | Test results with the file and line of each failure, for Laravel, Pest, PHPUnit, Vitest, Jest, pytest, Go, Cargo and Swift. |
+| **Which database is that?** | PostgreSQL, MySQL, MariaDB and Redis of any version, side by side, with the projects that use them. Back up, restore, or take a snapshot for each branch. |
+| **What haven't I pushed?** | Commit, pull and push every repository from one page, monorepos included, and follow GitHub Actions afterwards. |
+| **Who has port 3000?** | One list of every port, running or reserved, so two projects never fight over one. |
+| **Why is my Mac slow?** | Diagnose explains it in plain words. Usage by project, 30 days of history, network traffic and caches that are safe to clear. |
 
 <table>
-<tr><td><img src="docs/images/projects.png" alt="Projects"><br><b>Projects</b>: each running project with its usage, and stacks to start</td><td><img src="docs/images/agents.png" alt="Agents"><br><b>Agents</b>: what each coding agent started and left running</td></tr>
-<tr><td><img src="docs/images/servers.png" alt="Servers"><br><b>Servers</b>: ports, containers, Herd sites and the port registry</td><td><img src="docs/images/services.png" alt="Services"><br><b>Services</b>: databases and Homebrew services, and who uses them</td></tr>
+<tr><td><img src="docs/images/project.png" alt="A project's page"><br><b>A project</b>: its parts, runs, health and everything at a glance</td><td><img src="docs/images/domains.png" alt="Domains"><br><b>Domains</b>: a real address with HTTPS for each project</td></tr>
+<tr><td><img src="docs/images/mail.png" alt="Mail"><br><b>Mail</b>: every email your projects send, caught and checked</td><td><img src="docs/images/services.png" alt="Services"><br><b>Services</b>: databases, and the projects that use them</td></tr>
 </table>
 
-<sub>Screenshots use Devtop's built-in demo data.</sub>
+Also in the app: scheduled tasks, PHP `dump()` and Xdebug without setup, SSH servers and tunnels, desktop widgets, and a menu bar panel. Most of it is made of [modules](docs/modules.md): one that is off has no screen and does no background work.
 
-## What it does
+## For coding agents
 
-Most screens open with a summary strip and notes worth knowing. **Overview** brings it all together: CPU, memory, network and disk, every dev server as a card, and things worth a look.
+An agent can read your code, but not what happens when it runs. Devtop's MCP server gives it 45 tools for that. Open **Agents**, click **Connect** beside Claude Code, Claude Desktop, Codex, Cursor, Gemini CLI, Windsurf or VS Code, and ask:
 
-**Work**
-- **Projects**: each running project with CPU and memory, ports, git status, coding agents and notes such as memory above its normal. Saved **stacks** start a whole project with one click, or when you log in; suggested from `package.json`, Laravel, Go, Rails, `Procfile`, compose files and a project's own `.devtop.yaml`. Stacks can keep other environments, including Kubernetes port-forwards.
-- **Agents**: terminal coding agents such as Codex, Gemini CLI and Aider: what each session started, a timeline, and anything left running after it ended.
+> Start the shop and check that sign-up works.
 
-**Running**
-- **Servers**: every listening port and who owns it, whether your network can reach it, and public tunnels (ngrok, cloudflared, Expose, localtunnel). Docker containers, Laravel Herd sites and your `PORTS.md` [port registry](docs/port-registry.md) are here too.
-- **Domains**: real addresses for your projects, such as `https://shop.test` instead of `localhost:4000`, with HTTPS that Safari and Chrome trust. Wildcards, paths to other ports, WebSockets, any target (a container, your network, a staging server) and a live request log. Works beside Herd, Valet and Caddy. See [docs/local-domains.md](docs/local-domains.md).
-- **Services**: new database servers of any PostgreSQL, MySQL, MariaDB or Redis version, side by side on their own ports; servers from DBngin, Homebrew or started by hand; their sizes and which projects use them; and other `brew services` with start, stop, restart and logs.
-
-**This Mac**
-- **Network**: traffic per process, your projects and agents first, and who each one talks to.
-- **Storage**: developer caches and project folders, and what is safe to clean.
-- **History**: CPU and memory per project for 30 days, build and test times, and response times for servers you watch.
-- **Processes**: a fast list or tree with search such as `port:3000 project:shop cpu>20 mem>500`.
-
-**Widgets** put your servers, projects, coding agents, CPU and memory, and anything worth a look on the desktop, in every size; click one to jump to it in Devtop.
-
-**Diagnose** (⇧⌘D) explains in plain language why your Mac feels slow. The **command palette** (⌘K, or **⌃⌥Space** from anywhere) starts, opens or finds anything: type a project's first letters and press Return to start it and open it when it's ready, or `3000` to see what's on port 3000.
-
-**Modules.** Overview, Projects, Servers, Processes and Diagnose are always on. Everything else is a module: stacks, local domains, coding agents, Git, the port registry, Docker, Laravel Herd, databases, Homebrew services, local model servers (Ollama), network, history, storage and alerts. A module that is off has no screen and does **no background work**. Pick yours on first launch or in **Settings › Modules**. See [docs/modules.md](docs/modules.md).
-
-**Command-line tool**
-
-```sh
-devtop who 3000        # what is listening on port 3000
-devtop stop 3000       # stop it (asks first)
-devtop free 4000       # next free port, skipping registered ones
-devtop agents --json   # running coding agents, for scripts
-devtop domains add shop.test 4000   # https://shop.test for port 4000
-devtop mcp             # Devtop's tools for coding agents (MCP over stdio)
+```text
+start_project shop        database, api, queue and web are running, at https://shop.test
+wait_for_problem shop     no crash and no new errors
+wait_for_mail "Welcome"   caught "Welcome to the shop", with its confirmation link
 ```
 
-**Hand a problem to an agent.** When a part crashes, **Fix with Agent** gives Claude Code, Codex, Gemini CLI or OpenCode the log and the project, shows each step, then lists every file it changed with the diff. Keep the changes or undo them in one click.
+Database queries are read-only, it can't stop Docker, and your agent's own settings decide what it asks you first. When something crashes, **Fix with Agent** hands over the log and shows every file that changed, with one click to undo.
 
-**PHP, without the setup.** `dump()` lands on the project's Dumps tab with the request and line it came from; Xdebug switches on for one part at a time from its ⋯ menu. Neither changes a file in the project.
+[All 45 tools, and how to connect any other MCP client](docs/mcp.md)
 
-**Tasks, servers and backups.** Scheduled tasks on each project's Jobs tab (with catch-up after sleep and the output of every run), your servers (how each is doing, its logs and tunnels to its databases, next to the project deployed there), and one file with all your settings for another Mac.
+## In the terminal
 
-**Git without leaving.** Every project has a Git tab: see what changed, commit the files you tick, pull, push and switch branches, also when its folder holds several repositories or is one app of a monorepo. After a pull, Devtop lists the packages, migrations and settings the project now needs. The CI/CD page shows GitHub Actions runs, with the log of what failed. The Git screen shows every repository with work not committed or pushed.
+```sh
+devtop start shop      # start a project, or one part of it
+devtop logs shop -f    # every part's output together
+devtop open shop       # open it in the browser
+devtop who 3000        # what is on port 3000
+devtop free 4000       # the next free port
+devtop mcp             # the MCP server, over stdio
+```
 
-**Coding agents run your projects.** On **Agents**, connect Claude Code, Codex, Cursor, Gemini CLI, Windsurf or VS Code to Devtop in one click. They can then start and stop your saved projects, read their logs, find problems, pick a free port from your registry, read the mail your projects send and save a git checkpoint, the way you set things up in Devtop. Each app asks you before anything that changes something.
+## Light and private
 
-## Fast and light
+Devtop is written in Swift and reads process data straight from the kernel. On an M1 Pro, version 1.0 with its window open used about **2% of one processor core and 80 MB of memory**. Run [`scripts/perf.sh`](scripts/perf.sh) to measure it on your Mac.
 
-Devtop reads process data straight from the kernel (`libproc`, `sysctl`) instead of running `ps` or `lsof` on every refresh, and draws its big tables with AppKit. When its window is hidden it samples less often and skips the full process list.
-
-Measured with [`scripts/perf.sh`](scripts/perf.sh) on an M1 Pro running a normal day's work, with the default 2-second refresh:
-
-| State | CPU (share of one core) | Memory |
-|---|---|---|
-| Window in front | about 1.8% | about 105 MB |
-| In the background, menu bar on | about 0.9% | about 115 MB |
-
-Run `scripts/perf.sh` on your own Mac to check.
-
-## Private by design
-
-Everything stays on your Mac. Devtop reads process names, command lines and working folders, but **never environment variables**. From a project's `.env` it reads only database connection keys, never passwords. Nothing is sent anywhere. See [docs/privacy.md](docs/privacy.md).
+There is no account and no telemetry. Devtop never reads other processes' environment variables. It goes online when you ask it to, and once a day to look for an update. [What it reads and stores](docs/privacy.md).
 
 ## Install
 
@@ -120,6 +113,16 @@ cd devtop
 scripts/bundle.sh            # builds dist/Devtop.app
 open dist/Devtop.app
 ```
+
+## Docs
+
+- [Installing and updating](docs/install.md)
+- [Coding agents and MCP](docs/mcp.md)
+- [Local domains and HTTPS](docs/local-domains.md)
+- [The port list](docs/port-registry.md)
+- [Modules](docs/modules.md)
+- [Privacy](docs/privacy.md)
+- [Architecture](docs/architecture.md), for contributors
 
 ## Contributing
 

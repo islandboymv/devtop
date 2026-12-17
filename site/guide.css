@@ -1,23 +1,19 @@
 /* Shared by the guide pages. Same colours as index.html. */
 :root {
-  --bg: #12151e; --card: #171b25; --line: rgba(255,255,255,.09);
-  --text: #e9edf5; --muted: #9aa4b8; --blue: #3b82f6; --teal: #2dd4bf; --amber: #f59e0b;
-}
-@media (prefers-color-scheme: light) {
-  :root { --bg: #f3f5f9; --card: #ffffff; --line: rgba(0,0,0,.1); --text: #141824; --muted: #535c6e; --blue: #2563eb; --teal: #0d9488; --amber: #d97706; }
+  --bg: #f4f6fb; --card: #fff; --line: #d9dfec; --text: #15171f; --muted: #565d70; --blue: #0a66f5; --amber: #e07a10;
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--text); font: 17px/1.65 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
 a { color: var(--blue); text-decoration: none; }
 a:hover { text-decoration: underline; }
-nav { border-bottom: 1px solid var(--line); }
+nav { background: #0c0d12; color: #fff; }
 nav .in, main, footer .in { max-width: 760px; margin: 0 auto; padding: 0 20px; }
 nav .in { display: flex; align-items: center; gap: 10px; height: 58px; }
-nav .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; color: var(--text); }
+nav .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; color: #fff; }
 nav .brand img { width: 26px; height: 26px; }
-nav .get { margin-left: auto; font-size: 15px; }
+nav .get { margin-left: auto; font-size: 15px; font-weight: 650; background: #fff; color: #15171f; padding: 8px 18px; border-radius: 99px; }
 main { padding-top: 40px; padding-bottom: 40px; }
-h1 { font-size: clamp(30px, 5vw, 42px); line-height: 1.15; letter-spacing: -0.02em; margin: 0 0 14px; }
+h1 { font-stretch: 125%; font-weight: 750; text-wrap: balance; font-size: clamp(30px, 5vw, 42px); line-height: 1.15; letter-spacing: -0.02em; margin: 0 0 14px; }
 h2 { font-size: 24px; letter-spacing: -0.01em; margin: 40px 0 8px; }
 .lead { font-size: 19px; color: var(--muted); margin: 0 0 8px; }
 code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: .9em; background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 1px 5px; }

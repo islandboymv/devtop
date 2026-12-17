@@ -37,7 +37,7 @@ public final class QuickTunnel: @unchecked Sendable {
             err.fileHandleForReading.readabilityHandler = nil
             DispatchQueue.main.async {
                 guard let self else { return }
-                if self.url == nil { self.ready?(nil, "cloudflared stopped before it had an address. Check your internet connection."); self.ready = nil }
+                if self.url == nil { self.ready?(nil, Self.refusal(self.buffer)); self.ready = nil }
                 self.ended?()
             }
         }
@@ -47,27 +47,41 @@ public final class QuickTunnel: @unchecked Sendable {
             self.ready?(nil, "No address after 30 seconds. Cloudflare may be busy; try again."); self.ready = nil; self.stop()
         }
     }
-    /// Asks Cloudflare's DNS (1.1.1.1, so the Mac's own resolver never caches a miss) until the name exists, then
-    /// waits a moment for it to answer. True once it does, false after two minutes.
-    public static func waitUntilReachable(_ url: URL, timeout: TimeInterval = 120) async -> Bool {
+    /// Asks the domain's own name server until the name exists, then waits a moment for it to answer. Neither the
+    /// Mac's resolver nor a public one is asked: they remember a miss for a minute. True once it does, false after
+    /// three minutes.
+    public static func waitUntilReachable(_ url: URL, timeout: TimeInterval = 180) async -> Bool {
         guard let host = url.host else { return false }
+        let server = await nameServer(of: host) ?? "1.1.1.1"
         let end = Date().addingTimeInterval(timeout)
         while Date() < end {
-            if await resolves(host) { try? await Task.sleep(for: .seconds(2)); return true }
+            if await resolves(host, at: server) { try? await Task.sleep(for: .seconds(2)); return true }
             try? await Task.sleep(for: .seconds(3))
         }
         return false
     }
-    static func resolves(_ host: String) async -> Bool {
+    static func resolves(_ host: String, at server: String) async -> Bool {
+        await dig(["A", host, "@" + server]).contains { $0.split(separator: ".").count == 4 && $0.allSatisfy { $0.isNumber || $0 == "." } }
+    }
+    /// The name server that answers for the domain `host` is in: ns1.example.com for shop.dev.example.com.
+    static func nameServer(of host: String) async -> String? {
+        var labels = host.split(separator: ".").dropFirst()
+        while labels.count >= 2 {
+            if let s = await dig(["NS", labels.joined(separator: "."), "@1.1.1.1"]).first(where: { $0.hasSuffix(".") }) { return String(s.dropLast()) }
+            labels = labels.dropFirst()
+        }
+        return nil
+    }
+    private static func dig(_ ask: [String]) async -> [String] {
         await Task.detached {
             let p = Process(), out = Pipe()
             p.executableURL = URL(fileURLWithPath: "/usr/bin/dig")
-            p.arguments = ["+short", "+time=2", "+tries=1", host, "@1.1.1.1"]
+            p.arguments = ["+short", "+time=2", "+tries=1"] + ask
             p.standardOutput = out; p.standardError = FileHandle.nullDevice
-            guard (try? p.run()) != nil else { return false }
-            p.waitUntilExit()
+            guard (try? p.run()) != nil else { return [] }
             let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-            return text.split(separator: "\n").contains { $0.split(separator: ".").count == 4 }
+            p.waitUntilExit()
+            return text.split(separator: "\n").map(String.init)
         }.value
     }
 
@@ -80,6 +94,11 @@ public final class QuickTunnel: @unchecked Sendable {
         guard url == nil, let u = Self.address(in: buffer) else { if buffer.count > 20_000 { buffer.removeFirst(10_000) }; return }
         url = u
         DispatchQueue.main.async { self.ready?(u, nil); self.ready = nil }
+    }
+    /// Why cloudflared gave up before it had an address.
+    static func refusal(_ output: String) -> String {
+        if output.contains("429") || output.contains("1015") { return "Cloudflare is limiting new temporary links from this network. Wait a few minutes, or use a permanent link." }
+        return "cloudflared stopped before it had an address. Check your internet connection."
     }
     /// The trycloudflare.com address in cloudflared's output.
     public static func address(in text: String) -> URL? {

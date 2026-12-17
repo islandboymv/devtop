@@ -890,7 +890,7 @@ struct ProjectCard: View {
                     }
                     MoreMenu {
                         Button("Show Logs") { logs(stack, part, state) }
-                        if let port = part.port, model.shares.shares[port] == nil, isUp(state) {
+                        if part.port != nil, isUp(state) {
                             Button("Share on a Public Link…") { shareRequest = part.name }
                         }
                         if case .ours(let st) = state { Button("Show Details") { if let p = procs.first(where: { $0.pid == st.pid }) { model.inspect(p.key) } } }

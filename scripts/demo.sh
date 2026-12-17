@@ -9,7 +9,7 @@ swift build --product DevtopApp
 BIN="$(swift build --show-bin-path)"
 APP="dist/Devtop Dev.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Frameworks" "$APP/Contents/Resources"
-cp Resources/App.icns "$APP/Contents/Resources/"
+cp Resources/App.icns Resources/Assets.car "$APP/Contents/Resources/"
 cp "$BIN/DevtopApp" "$APP/Contents/MacOS/Devtop"
 scripts/stamp-sdk.sh "$APP/Contents/MacOS/Devtop" # without it macOS shows its pre-Liquid Glass compatibility look
 [ -d "$APP/Contents/Frameworks/Sparkle.framework" ] || ditto "$BIN/Sparkle.framework" "$APP/Contents/Frameworks/Sparkle.framework"
@@ -21,6 +21,7 @@ cat > "$APP/Contents/Info.plist" <<P
 <key>CFBundleExecutable</key><string>Devtop</string>
 <key>CFBundleIdentifier</key><string>io.github.islandboymv.devtop</string>
 <key>CFBundleIconFile</key><string>App</string>
+<key>CFBundleIconName</key><string>Devtop</string>
 <key>CFBundleName</key><string>Devtop</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>$(cat VERSION)</string>

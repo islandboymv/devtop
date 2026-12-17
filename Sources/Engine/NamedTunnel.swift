@@ -186,21 +186,23 @@ public enum CloudflareAccount {
 /// The one cloudflared process that serves every permanent link. Restarted when the list changes.
 public final class TunnelConnector: @unchecked Sendable {
     private var process: Process?
+    /// Replaced connectors, still serving until the newest one has connected. Links added in quick succession leave
+    /// several; one left behind would answer 404 for names it doesn't know.
+    private var replaced: [Process] = []
+    private let binary: String?
     /// Each start gets a number; output from a replaced process no longer reports.
     private var generation = 0
     /// Called on the main queue: true once the current process registered with Cloudflare, false if it stops.
     public var connected: ((Bool, String?) -> Void)?
-    public init() {}
+    public init(binary: String? = QuickTunnel.binary) { self.binary = binary }
     public var pid: Int32? { process?.isRunning == true ? process?.processIdentifier : nil }
 
     /// Starts a connector with the new settings. A running one keeps serving until the new one has connected, so
     /// links that were already up never drop while one is added or removed.
     public func start(configPath: String) throws {
-        guard let bin = QuickTunnel.binary else { throw DBTools.Failure("cloudflared isn't installed.") }
+        guard let bin = binary ?? QuickTunnel.binary else { throw DBTools.Failure("cloudflared isn't installed.") }
         generation += 1
         let gen = generation
-        let previous = process
-        previous?.terminationHandler = nil
         let p = Process(), out = Pipe()
         p.executableURL = URL(fileURLWithPath: bin)
         p.arguments = ["tunnel", "--config", configPath, "run", CloudflareAccount.tunnelName]
@@ -211,7 +213,6 @@ public final class TunnelConnector: @unchecked Sendable {
         if !FileManager.default.fileExists(atPath: logPath) { FileManager.default.createFile(atPath: logPath, contents: nil) }
         let log = FileHandle(forWritingAtPath: logPath)
         log?.seekToEndOfFile()
-        var handedOver = previous == nil
         out.fileHandleForReading.readabilityHandler = { [weak self] h in
             let d = h.availableData
             guard !d.isEmpty else { return }
@@ -221,8 +222,8 @@ public final class TunnelConnector: @unchecked Sendable {
             guard s.contains("Registered tunnel connection") else { return }
             DispatchQueue.main.async {
                 guard let self, self.generation == gen else { return }
-                if !handedOver, let old = previous, old.isRunning { old.terminate() } // the new one serves now
-                handedOver = true
+                for old in self.replaced where old.isRunning { old.terminate() } // the new one serves now
+                self.replaced = []
                 self.connected?(true, nil)
             }
         }
@@ -236,14 +237,15 @@ public final class TunnelConnector: @unchecked Sendable {
                 self.connected?(false, reason)
             }
         }
-        do { try p.run() } catch { previous?.terminationHandler = nil; throw error }
+        try p.run()
+        if let old = process, old.isRunning { old.terminationHandler = nil; replaced.append(old) }
         process = p
     }
     /// Stops serving every link.
     public func stop() {
         generation += 1
-        if let p = process, p.isRunning { p.terminationHandler = nil; p.terminate() }
-        process = nil
+        for p in replaced + [process].compactMap({ $0 }) where p.isRunning { p.terminationHandler = nil; p.terminate() }
+        process = nil; replaced = []
     }
 }
 

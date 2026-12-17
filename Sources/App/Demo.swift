@@ -28,6 +28,11 @@ enum Demo {
         return (loose || b.object(forInfoDictionaryKey: "DevtopTestBuild") != nil) && env["DEVTOP_CHECK"] != "1" && env["DEVTOP_HISTORY"] == nil
     }
     static let home = "/Users/demo", dev = "/Users/demo/dev"
+    /// `-demoScene ready` shows six projects, all stopped and ready to start; `-demoScene running` the same six, all
+    /// running with nothing wrong. Without it the sample Mac has a crash, an error and a few warnings to look at.
+    enum Scene: String { case ready, running }
+    static let scene = UserDefaults.standard.string(forKey: "demoScene").flatMap(Scene.init(rawValue:))
+    private static let sceneProjects: Set<String> = [shop, api, blog, billing, mobile, admin]
     /// Each demo copy gets its own folder, so two running at once never delete each other's files.
     static let folder = NSTemporaryDirectory() + "devtop-demo-\(getpid())"
     static var ports: String { folder + "/PORTS.md" }
@@ -96,7 +101,18 @@ enum Demo {
     static func start(_ minutes: Double) -> UInt64 { UInt64((now.timeIntervalSince1970 - minutes * 60) * 1e6) }
     static let shop = dev + "/shop-web", api = dev + "/shop-api", blog = dev + "/blog", billing = dev + "/billing"
     static let mobile = dev + "/mobile", admin = dev + "/admin", ml = dev + "/ml-api", edge = dev + "/edge"
-    static let procs: [P] = [
+    /// The sample processes in the scene asked for.
+    static let procs: [P] = {
+        guard let scene else { return everyProc }
+        let agents: Set<Int32> = [2010, 4001, 4002, 4003, 4101, 4201, 4301]
+        let left = everyProc.filter { p in
+            !agents.contains(p.pid) && (p.root.map { scene == .running && sceneProjects.contains($0) } ?? true)
+        }
+        guard scene == .running else { return left }
+        return left + [P(pid: 2501, ppid: 1300, name: "ruby", label: "rails server", command: "ruby bin/rails server -p 4003", path: "/opt/homebrew/bin/ruby", cwd: admin, root: admin,
+                         ports: [4003], address: "127.0.0.1", cpu: 0.9, mem: 310, minutes: 60)]
+    }()
+    private static let everyProc: [P] = [
         P(pid: 1, ppid: 0, name: "launchd", label: "launchd", command: "/sbin/launchd", path: "/sbin/launchd", cwd: "/", root: nil, ports: [], address: "", cpu: 0.2, mem: 12, minutes: 9000),
         P(pid: 310, ppid: 1, name: "WindowServer", label: "WindowServer", command: "WindowServer -daemon", path: "/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer", cwd: "/", root: nil, ports: [], address: "", cpu: 9, mem: 410, minutes: 9000),
         P(pid: 402, ppid: 1, name: "mds_stores", label: "mds_stores", command: "/System/Library/Frameworks/CoreServices.framework/mds_stores", path: "/System/Library/Frameworks/CoreServices.framework/mds_stores", cwd: "/", root: nil, ports: [], address: "", cpu: 1.5, mem: 88, minutes: 9000),
@@ -147,7 +163,8 @@ enum Demo {
         P(pid: 4201, ppid: 1, name: "Python", label: "http.server", command: "python3 -m http.server 8102", path: "/usr/bin/python3", cwd: "/private/tmp/codex-501/session/scratchpad/preview", root: nil, ports: [8102], address: "127.0.0.1", cpu: 0, mem: 18, minutes: 210),
     ]
 
-    static let containers: [Container] = [
+    static let containers: [Container] = scene == nil ? everyContainer : everyContainer.filter { $0.compose == "mail" }
+    private static let everyContainer: [Container] = [
         Container(id: "c1", name: "mailpit", image: "axllent/mailpit", state: "running", status: "Up 2 days (healthy)", compose: "mail", folder: dev + "/infra/mail", ports: [1025, 8025],
                   published: [1025: 1025, 8025: 8025], labels: ["caddy": "http://mail.local", "caddy.reverse_proxy": "{{upstreams 8025}}"], cpu: 0.1, memory: 38 << 20),
         Container(id: "c2", name: "shop-search", image: "meilisearch:v1.9", state: "running", status: "Up 3 hours", compose: "shop", folder: shop, ports: [7700], cpu: 0.6, memory: 140 << 20),
@@ -255,8 +272,16 @@ enum Demo {
          PortMove.Change(file: ".env", line: 5, before: "APP_URL=http://localhost:\(old)", after: "APP_URL=http://localhost:\(new)"),
          PortMove.Change(file: "package.json", line: 6, before: "    \"dev\": \"next dev -p \(old)\",", after: "    \"dev\": \"next dev -p \(new)\",")]
     }
-    static let stacks = [
-        Stack(root: shop, parts: [StackPart(name: "web", command: "npm run dev -- -p 4000", port: 4000), StackPart(name: "search", command: "docker compose up meilisearch")]),
+    static var stacks: [Stack] {
+        guard scene != nil else { return savedStacks }
+        return (savedStacks + suggestions).filter { sceneProjects.contains($0.root) }.map { s in
+            var s = s; s.parts.removeAll { $0.port == nil }
+            if s.root == blog { s.parts[0].command = "npx astro dev --port 4001" }
+            return s
+        }
+    }
+    private static let savedStacks = [
+        Stack(root: shop, parts: [StackPart(name: "web", command: "npx next dev -p 4000", port: 4000), StackPart(name: "search", command: "docker compose up meilisearch")]),
         Stack(root: api, parts: [StackPart(name: "app", command: "php artisan serve --port=8100", port: 8100), StackPart(name: "queue", command: "php artisan queue:work"), StackPart(name: "vite", command: "npm run dev")]),
         Stack(root: billing, parts: [StackPart(name: "api", command: "go run ./cmd/billing serve --addr :8101", port: 8101)]),
         Stack(root: ml, parts: [StackPart(name: "api", command: "uvicorn app.main:app --reload --port 8103", port: 8103), StackPart(name: "worker", command: "celery -A app.worker worker"), StackPart(name: "vectors", command: "docker compose up qdrant")]),

@@ -22,8 +22,8 @@ func draw(scale: CGFloat, to path: String) {
     ctx.translateBy(x: 0, y: H); ctx.scaleBy(x: 1, y: -1)
 
     // Background: the website's dark blue, with a soft glow behind the title.
-    NSGradient(colors: [color(0x161b29), color(0x0f121a)])!.draw(in: NSRect(x: 0, y: 0, width: W, height: H), angle: 90)
-    NSGradient(colors: [color(0x5b9bff, 0.22), color(0x5b9bff, 0)])!.draw(fromCenter: NSPoint(x: W / 2, y: 40), radius: 0, toCenter: NSPoint(x: W / 2, y: 40), radius: 260, options: [])
+    NSGradient(colors: [color(0x0d1a44), color(0x0a1233)])!.draw(in: NSRect(x: 0, y: 0, width: W, height: H), angle: 90)
+    NSGradient(colors: [color(0x1d4dff, 0.22), color(0x1d4dff, 0)])!.draw(fromCenter: NSPoint(x: W / 2, y: 40), radius: 0, toCenter: NSPoint(x: W / 2, y: 40), radius: 260, options: [])
 
     // Text is drawn unflipped.
     func text(_ s: String, size: CGFloat, weight: NSFont.Weight, color c: NSColor, y: CGFloat) {
@@ -34,7 +34,7 @@ func draw(scale: CGFloat, to path: String) {
         ctx.restoreGState()
     }
     text("Drag Devtop to Applications", size: 20, weight: .semibold, color: color(0xe9edf5), y: 34)
-    text("htop for developers, as a native Mac app", size: 12.5, weight: .regular, color: color(0x9aa4b8), y: 66)
+    text("Press Start, and your whole project runs", size: 12.5, weight: .regular, color: color(0x9aa4b8), y: 66)
 
     // The panel the icons and their labels sit on.
     let panel = NSBezierPath(roundedRect: NSRect(x: 50, y: 112, width: W - 100, height: 210), xRadius: 22, yRadius: 22)

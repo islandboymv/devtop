@@ -50,3 +50,28 @@ final class LiveToolStatusTests: XCTestCase {
         for t in SharingTool.allCases { print("LIVE", t.rawValue, t.status()) }
     }
 }
+
+final class ConnectorHandoverTests: XCTestCase {
+    /// Links added one right after another: only the newest connector may stay, since an older one answers 404 for
+    /// names it doesn't know.
+    func testQuickChangesLeaveOneConnector() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("connector-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let fake = dir.appendingPathComponent("cloudflared").path, pids = dir.appendingPathComponent("pids").path
+        try "#!/bin/sh\necho $$ >> '\(pids)'\nsleep 0.6\necho 'INF Registered tunnel connection'\nexec sleep 30\n".write(toFile: fake, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake)
+        let c = TunnelConnector(binary: fake), config = dir.appendingPathComponent("c.yml").path
+        func alive() -> [Int32] { ((try? String(contentsOfFile: pids, encoding: .utf8)) ?? "").split(separator: "\n").compactMap { Int32($0) }.filter { kill($0, 0) == 0 } }
+        func settle(_ s: TimeInterval) { RunLoop.main.run(until: Date().addingTimeInterval(s)) }
+        try c.start(configPath: config); settle(1.5)
+        XCTAssertEqual(alive().count, 1)
+        let first = c.pid
+        try c.start(configPath: config); settle(0.2); try c.start(configPath: config); settle(0.2)
+        XCTAssertTrue(alive().contains(first ?? 0), "the first keeps serving until the newest has connected")
+        settle(2)
+        XCTAssertEqual(alive(), [c.pid].compactMap { $0 })
+        try c.start(configPath: config); settle(0.2); c.stop(); settle(0.8)
+        XCTAssertEqual(alive(), [])
+    }
+}

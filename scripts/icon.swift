@@ -1,27 +1,80 @@
+// Draws Devtop's icon from the layers in Resources/Devtop.icon, the same ones macOS 26 and later show.
+//   swift scripts/icon.swift   → Resources/App.icns, Resources/icon-256.png, Resources/Assets.car,
+//                                Sources/LocalDomains/PageIcon.swift
+// Assets.car holds the light and dark versions and needs Xcode; it is kept in the repository, so building
+// Devtop doesn't.
 import AppKit
-// swift scripts/icon.swift <iconset folder>
-let out = CommandLine.arguments[1]
-try? FileManager.default.createDirectory(atPath: out, withIntermediateDirectories: true)
-func c(_ h: Int) -> NSColor { NSColor(srgbRed: CGFloat(h >> 16 & 255) / 255, green: CGFloat(h >> 8 & 255) / 255, blue: CGFloat(h & 255) / 255, alpha: 1) }
-for (pt, scale) in [(16, 1), (16, 2), (32, 1), (32, 2), (128, 1), (128, 2), (256, 1), (256, 2), (512, 1), (512, 2)] {
-    let n = pt * scale, s = CGFloat(n)
-    let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: n, pixelsHigh: n, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
-    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-    let box = NSRect(x: s * 0.1, y: s * 0.1, width: s * 0.8, height: s * 0.8)
-    let tile = NSBezierPath(roundedRect: box, xRadius: s * 0.18, yRadius: s * 0.18)
-    NSGradient(starting: c(0x0F131C), ending: c(0x263149))!.draw(in: tile, angle: 90)
-    // Three load bars inside a ring that isn't quite closed.
-    let mid = NSPoint(x: s / 2, y: s / 2)
-    let track = NSBezierPath(); track.appendArc(withCenter: mid, radius: s * 0.27, startAngle: 0, endAngle: 360); track.lineWidth = s * 0.06; c(0x2B364F).setStroke(); track.stroke()
-    let segs = 60
-    for i in 0..<segs {
-        let t = CGFloat(i) / CGFloat(segs), a = 90 - t * 265
-        let p = NSBezierPath(); p.appendArc(withCenter: mid, radius: s * 0.27, startAngle: a, endAngle: a - 265 / CGFloat(segs) - 0.6, clockwise: true)
-        p.lineWidth = s * 0.06; c(0x5B9BFF).blended(withFraction: t, of: c(0x3ED9C0))!.setStroke(); p.stroke()
-    }
-    for (i, (h, col)) in [(0.12, 0x3ED9C0), (0.2, 0x5B9BFF), (0.26, 0xFF9F45)].enumerated() {
-        c(col).setFill()
-        NSBezierPath(roundedRect: NSRect(x: s * (0.385 + 0.085 * CGFloat(i)), y: s * 0.38, width: s * 0.06, height: s * CGFloat(h)), xRadius: s * 0.02, yRadius: s * 0.02).fill()
-    }
-    try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: "\(out)/icon_\(pt)x\(pt)\(scale == 2 ? "@2x" : "").png"))
+
+let layers = "Resources/Devtop.icon/Assets/"
+func color(_ h: Int, _ a: CGFloat = 1) -> NSColor {
+    NSColor(srgbRed: CGFloat(h >> 16 & 255) / 255, green: CGFloat(h >> 8 & 255) / 255, blue: CGFloat(h & 255) / 255, alpha: a)
 }
+func bitmap(_ n: Int, _ draw: () -> Void) -> NSBitmapImageRep {
+    let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: n, pixelsHigh: n, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+                               isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+    NSGraphicsContext.current!.imageInterpolation = .high
+    draw()
+    NSGraphicsContext.restoreGraphicsState()
+    return rep
+}
+/// One layer's shape, filled with a colour.
+func layer(_ name: String, _ c: NSColor, _ n: Int) -> NSImage {
+    let shape = NSImage(contentsOfFile: layers + name + ".svg")!
+    let all = NSRect(x: 0, y: 0, width: n, height: n)
+    let rep = bitmap(n) { shape.draw(in: all); c.set(); all.fill(using: .sourceAtop) }
+    let i = NSImage(size: all.size); i.addRepresentation(rep); return i
+}
+/// The rounded square macOS icons have.
+func tile(_ r: NSRect) -> NSBezierPath {
+    let p = NSBezierPath(), steps = 720
+    for i in 0..<steps {
+        let t = 2 * CGFloat.pi * CGFloat(i) / CGFloat(steps), c = cos(t), s = sin(t)
+        let at = NSPoint(x: r.midX + r.width / 2 * copysign(pow(abs(c), 0.4), c), y: r.midY + r.height / 2 * copysign(pow(abs(s), 0.4), s))
+        if i == 0 { p.move(to: at) } else { p.line(to: at) }
+    }
+    p.close(); return p
+}
+func icon(_ n: Int) -> Data {
+    // 16 px has its own drawing, on whole pixels.
+    let s = CGFloat(n), edge = n == 16 ? 1 : s * 100 / 1024, box = NSRect(x: edge, y: edge, width: s - 2 * edge, height: s - 2 * edge)
+    return bitmap(n) {
+        let shape = tile(box)
+        NSGradient(starting: color(0x0C0D12), ending: color(0x34363F))!.draw(in: shape, angle: 90)
+        // A fine light edge, so the dark square shows on a dark Dock.
+        NSGraphicsContext.saveGraphicsState(); shape.addClip()
+        color(0xFFFFFF, 0.22).setStroke(); shape.lineWidth = max(1, s * 12 / 1024); shape.stroke()
+        NSGraphicsContext.restoreGraphicsState()
+        let px = n * 4, parts = n == 16 ? ["tiny-mug", "tiny-dot", "tiny-light"] : n <= 32 ? ["mug", "small-dot", "small-light"] : ["mug", "braces", "light"]
+        for (name, c) in zip(parts, [0xFFFFFF, 0x15171F, 0x12B562]) {
+            layer(name, color(c), px).draw(in: box)
+        }
+    }.representation(using: .png, properties: [:])!
+}
+func run(_ tool: String, _ args: [String]) -> Int32 {
+    let p = Process(); p.executableURL = URL(fileURLWithPath: tool); p.arguments = args; p.standardOutput = FileHandle.nullDevice
+    do { try p.run() } catch { return 1 }
+    p.waitUntilExit(); return p.terminationStatus
+}
+
+let work = NSTemporaryDirectory() + "devtop-icon-\(ProcessInfo.processInfo.processIdentifier)"
+let set = work + "/App.iconset"
+try! FileManager.default.createDirectory(atPath: set, withIntermediateDirectories: true)
+for (pt, scale) in [(16, 1), (16, 2), (32, 1), (32, 2), (128, 1), (128, 2), (256, 1), (256, 2), (512, 1), (512, 2)] {
+    try! icon(pt * scale).write(to: URL(fileURLWithPath: "\(set)/icon_\(pt)x\(pt)\(scale == 2 ? "@2x" : "").png"))
+}
+guard run("/usr/bin/iconutil", ["-c", "icns", set, "-o", "Resources/App.icns"]) == 0 else { fatalError("iconutil failed") }
+try! icon(256).write(to: URL(fileURLWithPath: "Resources/icon-256.png"))
+try! """
+// Generated by scripts/icon.swift (64 px): Devtop's icon on the pages devtopd shows.
+enum PageIcon { static let png = "\(icon(64).base64EncodedString())" }
+
+""".write(toFile: "Sources/LocalDomains/PageIcon.swift", atomically: true, encoding: .utf8)
+let car = run("/usr/bin/xcrun", ["actool", "Resources/Devtop.icon", "--compile", work, "--app-icon", "Devtop", "--platform", "macosx",
+                                 "--minimum-deployment-target", "14.0", "--output-partial-info-plist", work + "/info.plist"])
+if car == 0, let d = FileManager.default.contents(atPath: work + "/Assets.car") {
+    try! d.write(to: URL(fileURLWithPath: "Resources/Assets.car"))
+    print("App.icns, icon-256.png, PageIcon.swift and Assets.car written")
+} else { print("App.icns, icon-256.png and PageIcon.swift written. Assets.car was left as it was: it needs Xcode 26 or later.") }
+try? FileManager.default.removeItem(atPath: work)
