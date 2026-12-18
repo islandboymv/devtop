@@ -5,7 +5,7 @@ import SwiftUI
 /// Optional parts of Devtop. A module that is off has no screen, no menu entries and does no background work.
 /// Overview, Projects, Servers, Processes and Diagnose are always on.
 enum Module: String, CaseIterable, Identifiable {
-    case stacks, registry, agents, domains, docker, databases, brew, herd, models, network, history, alerts, storage, git, mail, ssh
+    case stacks, registry, agents, domains, docker, databases, brew, herd, models, simulators, network, history, alerts, storage, git, mail, ssh
     var id: String { rawValue }
 
     var title: String {
@@ -19,6 +19,7 @@ enum Module: String, CaseIterable, Identifiable {
         case .brew: "Homebrew services"
         case .herd: "Laravel Herd"
         case .models: "Local model servers"
+        case .simulators: "Simulators"
         case .network: "Network per process"
         case .history: "History"
         case .alerts: "Alerts"
@@ -38,6 +39,7 @@ enum Module: String, CaseIterable, Identifiable {
         case .databases: "Database servers on Services: new ones of any PostgreSQL, MySQL, MariaDB or Redis version, and those from DBngin, Homebrew or started by hand, with their sizes, which projects use them, start and stop."
         case .brew: "Services started with brew services, such as PostgreSQL, Redis and nginx, on Services with start, stop, restart and logs. Runs brew only while Services is open."
         case .models: "Models Ollama has loaded and the memory each holds, with a button to unload one. Asks Ollama only while it runs and Overview is open."
+        case .simulators: "Booted iOS, watchOS and visionOS simulators on Overview, with the memory each uses and Shut Down. Asks Xcode's simctl only while one is running and Overview is open."
         case .herd: "Sites served by Laravel Herd, on Servers, with HTTPS, PHP version and logs."
         case .network: "Traffic per process and who each process talks to. Runs nettop only while Network is open."
         case .history: "CPU and memory per project for 30 days, build and test times, and response times for servers you watch."
@@ -61,6 +63,7 @@ enum Module: String, CaseIterable, Identifiable {
         case .databases: "Database servers, sizes and who uses them"
         case .brew: "brew services: start, stop and logs"
         case .models: "Loaded Ollama models and their memory"
+        case .simulators: "Booted simulators and the memory they use"
         case .network: "Traffic per process and who it talks to"
         case .history: "30 days of usage, build and test times"
         case .storage: "Developer caches and what is safe to clean"
@@ -72,7 +75,7 @@ enum Module: String, CaseIterable, Identifiable {
     /// Groups in the module list, in the sidebar's order.
     static let groups: [(String, [Module])] = [
         ("Work", [.stacks, .agents, .git, .registry]),
-        ("Running", [.domains, .docker, .herd, .databases, .brew, .models, .mail, .ssh]),
+        ("Running", [.domains, .docker, .herd, .databases, .brew, .models, .simulators, .mail, .ssh]),
         ("This Mac", [.network, .history, .storage, .alerts]),
     ]
 
@@ -87,6 +90,7 @@ enum Module: String, CaseIterable, Identifiable {
         case .brew: "mug"
         case .herd: "globe"
         case .models: "cpu"
+        case .simulators: "iphone"
         case .network: "arrow.up.arrow.down"
         case .history: "chart.xyaxis.line"
         case .alerts: "bell.badge"
@@ -113,7 +117,7 @@ enum Module: String, CaseIterable, Identifiable {
         case .mail: [.mail]
         case .ssh: [.ssh]
         case .git: [.git]
-        case .alerts, .models: []
+        case .alerts, .models, .simulators: []
         }
     }
     /// Why it can't do anything on this Mac, if so.
@@ -127,6 +131,7 @@ enum Module: String, CaseIterable, Identifiable {
         case .herd: return Herd.installed ? nil : "Laravel Herd isn't installed."
         case .brew: return Brew.installed ? nil : "Homebrew isn't installed."
         case .models: return Ollama.installed ? nil : "Ollama isn't installed."
+        case .simulators: return Simulators.installed ? nil : "Xcode's simulators aren't installed."
         case .ssh: return fm.fileExists(atPath: SSHConfig.path) ? nil : "No ~/.ssh/config on this Mac."
         case .registry: return nil // works without a PORTS.md: Devtop keeps the list from your projects
         default: return nil

@@ -217,6 +217,15 @@ import SwiftUI
         model.modules.set(.models, false); await wait(1)
         check(!Module.models.isOn, "modules: local models off")
         model.modules.set(.models, true)
+        model.modules.set(.simulators, false); await wait(1)
+        check(!Module.simulators.isOn, "modules: simulators off")
+        model.modules.set(.simulators, true)
+        // A simulator booted on this Mac is listed with its memory; with none, simctl isn't asked at all.
+        let procs = model.live.snapshot?.procs ?? []
+        if Simulators.roots(procs).isEmpty { print("INFO  simulators: none booted, simctl not asked") }
+        else if let sims = await Task.detached(operation: { Simulators.booted(procs: procs) }).value {
+            check(!sims.isEmpty && sims.allSatisfy { ($0.memory ?? 0) > 0 }, "simulators: booted ones listed with their memory", "\(sims.map { "\($0.name) \($0.memory ?? 0)" })")
+        }
     }
 
     private func run() async {

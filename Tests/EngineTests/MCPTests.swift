@@ -450,8 +450,16 @@ final class MCPReloadTests: XCTestCase {
             let out = Flags(); s.output { out.add($0) }
             let h = MCPHandoff(protocolVersion: "2025-06-18", initialized: true, pending: Data((first + "\n" + #"{"jsonrpc":"2.0","id":8,"method":"ping"}"#).utf8))
             s.resume(h)
-            var fds: [Int32] = [0, 0]; XCTAssertEqual(pipe(&fds), 0); close(fds[1])
-            s.run(input: fds[0]); close(fds[0])
+            // The app stays connected until it has its answers: closing first would cancel calls that hadn't started.
+            var fds: [Int32] = [0, 0]; XCTAssertEqual(pipe(&fds), 0)
+            let done = expectation(description: "run ends"), input = fds[0]
+            DispatchQueue.global().async { s.run(input: input); done.fulfill() }
+            let end = Date().addingTimeInterval(10)
+            // (The last line read ahead has no line end, so it is only taken in when the input closes.)
+            while Date() < end, !(out.all.contains { $0.contains(#""id":7"#) } && out.all.contains { $0.contains("list_changed") }) {
+                Thread.sleep(forTimeInterval: 0.02)
+            }
+            close(fds[1]); wait(for: [done], timeout: 10); close(fds[0])
             let lines = out.all
             let answered = try XCTUnwrap(lines.firstIndex { $0.contains(#""id":7"#) }, "\(lines)")
             let changed = try XCTUnwrap(lines.firstIndex { $0.contains("notifications/tools/list_changed") }, "\(lines)")

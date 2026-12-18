@@ -4,7 +4,7 @@ import SwiftUI
 /// The tabs of a project's page. Dumps shows only for PHP projects; the others always show, and say what they need
 /// when the project doesn't have it yet.
 enum ProjectTab: String, CaseIterable, Hashable {
-    case overview = "Overview", git = "Git", health = "Health", jobs = "Jobs", tests = "Tests", dumps = "Dumps", traffic = "Traffic", snapshots = "Snapshots"
+    case overview = "Overview", git = "Git", health = "Health", jobs = "Jobs", tests = "Tests", dumps = "Dumps", mail = "Mail", traffic = "Traffic", snapshots = "Snapshots"
     /// The tab each project was left on, so going back to Projects and returning keeps it, across launches too.
     @MainActor static var last: [String: ProjectTab] {
         get { (UserDefaults.standard.dictionary(forKey: "projectTabs") as? [String: String] ?? [:]).compactMapValues(ProjectTab.init(rawValue:)) }
@@ -18,6 +18,7 @@ enum ProjectTab: String, CaseIterable, Hashable {
         case .tests: "Run its tests and see what failed, with each failure's file and line"
         case .jobs: "Scheduled tasks, and for Laravel the queue worker, the scheduler and failed jobs"
         case .dumps: "What dump() printed, with the request and line it came from"
+        case .mail: "The emails it sent, caught on this Mac instead of reaching anyone"
         case .traffic: "How fast each page answers through its local address, and sleeping when idle"
         case .snapshots: "Copies of its database, saved before migrations and on branch switches"
         }
@@ -131,8 +132,18 @@ struct ProjectGlance: View {
     /// The agents that worked here before, latest first.
     @State private var used: [AgentUse.Last] = []
     @ObservedObject private var tasks = TaskStore.shared
+    @ObservedObject private var mail: MailStore
+    @ObservedObject private var docker: DockerStore
     @ObservedObject private var tests = TestStore.shared
     private var name: String { (root as NSString).lastPathComponent }
+    init(root: String, model: Model, tabs: [ProjectTab], health: HealthSummaryStore, traffic: TrafficStore, jobs: JobsSummary?, routes: [DomainRoute],
+         databases: [ProjectDB], agents: [AgentSession], git: GitInfo?, processes: Int, ports: [UInt16] = [], open: @escaping (ProjectTab) -> Void) {
+        self.root = root; self.model = model; self.tabs = tabs; self.health = health; self.traffic = traffic; self.jobs = jobs; self.routes = routes
+        self.databases = databases; self.agents = agents; self.git = git; self.processes = processes; self.ports = ports; self.open = open
+        mail = model.mail; docker = model.docker
+    }
+    /// The project's name as the Processes and Agents filters take it.
+    private var filter: String { "project:" + name.replacingOccurrences(of: " ", with: "") }
     var body: some View {
         SectionCard("At a glance") {
             VStack(spacing: 0) {
@@ -159,6 +170,11 @@ struct ProjectGlance: View {
                         GlanceRow(symbol: "speedometer", title: "Pages", value: "Needs a local address", action: { open(.traffic) })
                     }
                 }
+                if tabs.contains(.mail) {
+                    RowDivider()
+                    let n = mail.mails.filter { $0.project.map { $0 == root || $0.hasPrefix(root + "/") } ?? false }.count
+                    GlanceRow(symbol: "envelope", title: "Mail", value: n == 0 ? "None yet" : n == 1 ? "1 email" : "\(n) emails", action: { open(.mail) })
+                }
                 if tabs.contains(.snapshots) {
                     RowDivider()
                     GlanceRow(symbol: "clock.arrow.circlepath", title: "Snapshots", value: snapshotText, action: { open(.snapshots) })
@@ -167,10 +183,16 @@ struct ProjectGlance: View {
                 GlanceRow(symbol: "link", title: "Domains", value: routes.isEmpty ? "None" : routes.count <= 2 ? routes.map(\.sampleHost).joined(separator: ", ")
                           : "\(routes[0].sampleHost) +\(routes.count - 1)", action: { model.show(.domains) })
                 RowDivider()
-                PublicLinksRow(shares: model.shares, ports: ports, open: { model.show(.ports) })
+                PublicLinksRow(shares: model.shares, tunnels: model.digests.digest.tunnels, ports: ports, open: { open(.overview) })
+                if Module.docker.isOn, case let c = ContainersBlock.of(root, docker.containers), !c.isEmpty {
+                    RowDivider()
+                    let up = c.filter(\.running).count
+                    GlanceRow(symbol: "shippingbox", title: "Containers", value: up == c.count ? "\(up) running" : "\(up) of \(c.count) running",
+                              tone: up == c.count ? .good : .neutral, action: { open(.overview) })
+                }
                 RowDivider()
                 GlanceRow(symbol: "sparkles", title: "Agents", value: agentsText,
-                          tone: agents.isEmpty ? nil : agents.contains(where: \.working) ? .good : .neutral, action: { model.show(.agents) })
+                          tone: agents.isEmpty ? nil : agents.contains(where: \.working) ? .good : .neutral, action: { model.show(.agents, query: agents.isEmpty ? "" : filter) })
                     .help(used.isEmpty ? "No coding agent has worked here yet, as far as Devtop can tell"
                           : used.map { "\($0.tool): \($0.at.formatted(date: .abbreviated, time: .shortened))" }.joined(separator: "\n"))
                 RowDivider()
@@ -179,7 +201,7 @@ struct ProjectGlance: View {
                 if tabs.contains(.git) { CIGlance(root: root, model: model) }
                 RowDivider()
                 GlanceRow(symbol: "list.bullet", title: "Processes", value: "\(processes)",
-                          action: { model.show(.processes, query: "project:\(name.replacingOccurrences(of: " ", with: ""))") })
+                          action: { model.show(.processes, query: filter) })
                 RowDivider()
                 GlanceRow(symbol: "doc.text", title: "Logs", action: { model.showProjectLogs(root) })
             }
@@ -252,10 +274,12 @@ struct ProjectTabEmpty<Actions: View>: View {
 /// The project's public links: how many, from which port, and whether their requests are recorded.
 struct PublicLinksRow: View {
     @ObservedObject var shares: ShareStore
+    /// Tunnels started outside Devtop (ngrok, cloudflared…), which the Overview card lists too.
+    var tunnels: [Tunnel] = []
     let ports: [UInt16]
     let open: () -> Void
     var body: some View {
-        let all = PublicLinks.links([], shares).filter { l in l.port.map(ports.contains) ?? false }
+        let all = PublicLinks.links(tunnels, shares).filter { l in l.port.map(ports.contains) ?? false }
         let live = all.filter { $0.url != nil }.count, failed = all.contains { $0.problem != nil }
         GlanceRow(symbol: "globe", title: "Public links",
                   value: all.isEmpty ? "None" : live == all.count ? "\(live) public" : "\(live) of \(all.count) public",

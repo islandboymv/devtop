@@ -14,7 +14,8 @@ PAGES = {"docs/install.md": "install.html", "docs/privacy.md": "privacy.html", "
          "docs/mcp.md": "mcp.html", "docs/local-domains.md": "local-domains.html", "docs/port-registry.md": "port-registry.html",
          "docs/modules.md": "modules.html"}
 
-HEAD = '<script>document.documentElement.classList.add("js");try{if(localStorage.theme==="dark")document.documentElement.dataset.theme="dark"}catch{}</script>'
+HEAD = ('<script>document.documentElement.classList.add("js");try{const t=localStorage.theme;if(t==="dark"||(!t&&matchMedia("(prefers-color-scheme: dark)").matches))'
+        'document.documentElement.dataset.theme="dark"}catch{}</script>')
 TAIL = ("<script>(()=>{const r=document.documentElement,t=document.querySelector('.bar .thm');if(!t)return;t.hidden=false;"
         "const s=()=>t.setAttribute('aria-checked',r.dataset.theme==='dark');s();t.onclick=()=>{const d=r.dataset.theme!=='dark';"
         "if(d)r.dataset.theme='dark';else delete r.dataset.theme;try{localStorage.theme=d?'dark':'light'}catch{};s()}})()</script>")
@@ -64,11 +65,9 @@ def dress(page, bar, foot):
     page = re.sub(r'<!--foot-->|<footer.*?</footer>', lambda m: foot, page, count=1, flags=re.S)
     if 'href="site.css"' not in page:
         page = page.replace('<link rel="stylesheet" href="guide.css">', '<link rel="stylesheet" href="site.css">\n<link rel="stylesheet" href="guide.css">')
-    head = page.split("</head>")[0]
-    if "localStorage.theme===" in head and 'classList.add("js")' not in head:
-        page = re.sub(r"<script>try\{if\(localStorage\.theme===.*?</script>", lambda m: HEAD, page, count=1)
-    elif "localStorage.theme===" not in head:
-        page = page.replace("</head>", HEAD + "\n</head>", 1)
+    # One theme script, the current one, whatever an older page carried.
+    page = re.sub(r'<script>(?:document\.documentElement\.classList\.add\("js"\);)?try\{(?:if\(localStorage|const t=localStorage).*?</script>\n?', "", page, flags=re.S)
+    page = page.replace("</head>", HEAD + "\n</head>", 1)
     page = re.sub(r"<script>(?:document\.querySelector\('\.thm'\)|\(\(\)=>\{const r=document\.documentElement,t=).*?</script>", "", page, flags=re.S)
     page = page.replace("</body>", TAIL + "\n</body>", 1)
     page = re.sub(r"<body(?: class=\"[^\"]*\")?>", '<body class="page">', page, count=1)

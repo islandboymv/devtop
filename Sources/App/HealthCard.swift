@@ -315,6 +315,19 @@ struct HealthCard: View {
                 items.append(Item(check: .init(id: "port-" + p.name, title: "Port \(String(port))", detail: "\(p.name) needs it; \(holder.label) has it", ok: false), action: .movePort(stack!, p)))
             }
         }
+        // The smoke checks an agent saved for it (set_smoke), asked while it runs, as project_health does.
+        if let s = stack, let checks = s.smoke, !checks.isEmpty, !Demo.on {
+            let ports = Set(s.parts.compactMap(\.port))
+            if procs.contains(where: { p in p.listeners.contains { ports.contains($0.port) } }) {
+                let routes = model.localDomains.routes
+                items += await Task.detached { Smoke.run(checks, routes: routes) }.value.enumerated().map { i, r in
+                    Item(check: .init(id: "smoke-\(i)", title: "Answers \(r.check.url)", detail: r.summary, ok: r.ok))
+                }
+            } else {
+                items.append(Item(check: .init(id: "smoke", title: checks.count == 1 ? "1 smoke check" : "\(checks.count) smoke checks",
+                                               detail: "Asked once it's running", ok: true)))
+            }
+        }
         // Background parts its code needs that it was saved without.
         if let s = stack, Module.stacks.isOn {
             let registry = model.registry, taken = model.takenPorts

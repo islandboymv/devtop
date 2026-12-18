@@ -247,7 +247,7 @@ enum Demo {
     static var mails: [CaughtMail] {
         let now = Date()
         func mail(_ i: Int, _ to: String, _ subject: String, _ from: String, _ body: String, ago: Double) -> CaughtMail {
-            MailParser.parse("From: \(from)\r\nTo: \(to)\r\nSubject: \(subject)\r\nContent-Type: text/html; charset=utf-8\r\n\r\n\(body)", id: "demo-\(i)", received: now.addingTimeInterval(-ago))
+            MailParser.parse("From: \(from)\r\nTo: \(to)\r\nSubject: \(subject)\r\nX-Devtop-Project: \(shop)\r\nContent-Type: text/html; charset=utf-8\r\n\r\n\(body)", id: "demo-\(i)", received: now.addingTimeInterval(-ago))
         }
         let style = "<div style='font-family:-apple-system,Helvetica;max-width:520px;margin:24px auto;color:#1d1d1f'>"
         return [

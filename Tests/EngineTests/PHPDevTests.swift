@@ -3,16 +3,19 @@ import XCTest
 
 final class PHPDevTests: XCTestCase {
     var support = ""
+    var suite = ""
     override func setUp() {
         support = Paths.support
+        // Settings of its own: tests running at the same time in other processes share the standard ones.
+        suite = "phpdev-tests-\(UUID().uuidString)"
+        PHPDev.defaults = UserDefaults(suiteName: suite)!
         Paths.support = NSTemporaryDirectory() + "phpdev-\(UUID().uuidString)"
     }
     override func tearDown() {
         try? FileManager.default.removeItem(atPath: Paths.support)
         Paths.support = support
-        UserDefaults.standard.removeObject(forKey: "catchDumps")
-        UserDefaults.standard.removeObject(forKey: "xdebugParts")
-        UserDefaults.standard.removeObject(forKey: "xdebugFiles")
+        PHPDev.defaults.removePersistentDomain(forName: suite)
+        PHPDev.defaults = .standard
     }
 
     func testWhichCommandsRunPHP() {
@@ -28,12 +31,12 @@ final class PHPDevTests: XCTestCase {
         let p = StackPart(name: "api", command: "php artisan serve")
         let r = PHPDev.prepared(p, root: "/w/shop")
         XCTAssertEqual(r.prefix, ""); XCTAssertEqual(r.command, "php artisan serve"); XCTAssertTrue(r.env.isEmpty)
-        UserDefaults.standard.set(true, forKey: "catchDumps")
+        PHPDev.defaults.set(true, forKey: "catchDumps")
         XCTAssertTrue(PHPDev.prepared(StackPart(name: "web", command: "npm run dev"), root: "/w/shop").env.isEmpty)
     }
 
     func testDumpsAndXdebugVariables() {
-        UserDefaults.standard.set(true, forKey: "catchDumps")
+        PHPDev.defaults.set(true, forKey: "catchDumps")
         PHPDev.setXdebug(true, root: "/w/shop", part: "api")
         let r = PHPDev.prepared(StackPart(name: "api", command: "php artisan serve"), root: "/w/shop")
         XCTAssertEqual(r.env["VAR_DUMPER_FORMAT"], "server")
@@ -53,7 +56,7 @@ final class PHPDevTests: XCTestCase {
     }
 
     func testShellLineSurvivesSpacesInPaths() throws {
-        UserDefaults.standard.set(true, forKey: "catchDumps")
+        PHPDev.defaults.set(true, forKey: "catchDumps")
         let r = PHPDev.prepared(StackPart(name: "api", command: "php -v"), root: "/w/shop")
         guard !r.prefix.isEmpty else { throw XCTSkip("Herd isn't installed here") }
         let p = Process(), out = Pipe()

@@ -688,6 +688,7 @@ struct OverviewSide: View {
                     }
                 }
                 if Module.models.isOn, let s = d.servers.first(where: { Ollama.isServer($0.proc) }) { LoadedModelsBlock(port: s.port) }
+                if Module.simulators.isOn, let procs = model.live.snapshot?.procs, !Simulators.roots(procs).isEmpty { SimulatorsBlock(model: model) }
                 // Containers not already a server card on this dashboard (those with no published port), so each shows once.
                 let carded = Set(d.servers.compactMap { docker.container($0)?.id })
                 let rest = docker.containers.filter { $0.running && !carded.contains($0.id) }

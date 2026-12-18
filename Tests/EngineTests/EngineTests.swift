@@ -24,6 +24,48 @@ final class EngineTests: XCTestCase {
         XCTAssertEqual(l("nodemon-helper", "dev"), "nodemon-helper")
     }
 
+    /// Python tools read as themselves, not as "python3.12" (issue #6).
+    func testPythonToolsHaveFriendlyNames() {
+        func l(_ a: String...) -> String { RuntimeLabel.label(name: a[0], args: a) }
+        XCTAssertEqual(l("python3.12", "/w/api/.venv/bin/uvicorn", "app.main:app", "--reload"), "Uvicorn app.main:app")
+        XCTAssertEqual(l("python3.12", "-m", "uvicorn", "app:main"), "Uvicorn app:main")
+        XCTAssertEqual(l("python3.11", "/w/api/.venv/bin/gunicorn", "app:app", "-w", "4"), "Gunicorn app:app")
+        XCTAssertEqual(l("python3.12", "/w/api/.venv/bin/celery", "-A", "shop", "worker", "-l", "info"), "Celery worker")
+        XCTAssertEqual(l("python3.12", "-m", "celery", "-A", "shop", "beat"), "Celery beat")
+        XCTAssertEqual(l("python3.12", "/w/dash/.venv/bin/streamlit", "run", "app.py"), "Streamlit run")
+        XCTAssertEqual(l("python3.12", "/w/site/.venv/bin/flask", "run"), "Flask run")
+        XCTAssertEqual(l("python3", "-m", "flask", "run", "--port", "5050"), "Flask run")
+        XCTAssertEqual(l("python3.12", "manage.py", "runserver"), "Django runserver")
+        XCTAssertEqual(l("python3.12", "-m", "ipykernel_launcher", "-f", "/Users/x/Library/Jupyter/runtime/kernel-1a2b.json"), "Jupyter kernel")
+        XCTAssertEqual(l("python3.12", "/w/nb/.venv/bin/jupyter-lab"), "JupyterLab")
+        XCTAssertEqual(l("python3.12", "/w/nb/.venv/bin/jupyter", "lab", "--no-browser"), "JupyterLab")
+        XCTAssertEqual(l("python3.12", "/w/nb/.venv/bin/jupyter-notebook"), "Jupyter Notebook")
+        XCTAssertEqual(l("python3.12", "/w/nb/.venv/bin/jupyter", "notebook"), "Jupyter Notebook")
+    }
+
+    /// The details panel says which environment a Python process runs from (issue #6).
+    func testPythonEnvironment() throws {
+        let home = "/Users/x"
+        func env(_ command: String, path: String = "/opt/homebrew/Cellar/python@3.12/3.12.4/Frameworks/Python.framework/Versions/3.12/Resources/Python.app/Contents/MacOS/Python") -> String? {
+            RuntimeLabel.pythonEnvironment(path: path, command: command, home: home)
+        }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("venv-\(UUID().uuidString)").path
+        try FileManager.default.createDirectory(atPath: dir + "/.venv/bin", withIntermediateDirectories: true)
+        try "home = /opt/homebrew/bin\n".write(toFile: dir + "/.venv/pyvenv.cfg", atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        XCTAssertEqual(env("\(dir)/.venv/bin/python \(dir)/.venv/bin/uvicorn app:app"), dir + "/.venv")
+        XCTAssertEqual(RuntimeLabel.pythonEnvironment(path: "", command: "\(dir)/.venv/bin/python -m flask run", home: dir), "~/.venv")
+        XCTAssertEqual(env("/Users/x/miniforge3/envs/ml/bin/python -m ipykernel_launcher"), "conda: ml")
+        XCTAssertEqual(env("/Users/x/miniconda3/bin/python app.py"), "conda: base")
+        XCTAssertEqual(env("/Users/x/.pyenv/versions/3.12.4/bin/python3.12 manage.py runserver"), "pyenv 3.12.4")
+        XCTAssertEqual(env("/Users/x/.pyenv/versions/3.12.4/envs/shop/bin/python3.12 manage.py runserver"), "pyenv: shop")
+        XCTAssertEqual(env("/Users/x/Library/Caches/pypoetry/virtualenvs/api-x1y2-py3.12/bin/python -m uvicorn main:app"), "Poetry: api-x1y2-py3.12")
+        XCTAssertEqual(env("/Users/x/.local/pipx/venvs/jupyterlab/bin/python /Users/x/.local/bin/jupyter-lab"), "pipx: jupyterlab")
+        XCTAssertEqual(env("/Users/x/.local/share/uv/tools/ruff/bin/python -m ruff"), "uv tool: ruff")
+        XCTAssertNil(env("/usr/bin/python3 script.py"), "the system's own Python has no environment to name")
+        XCTAssertNil(RuntimeLabel.pythonEnvironment(path: "/usr/local/bin/node", command: "node /Users/x/miniconda3/bin/server.js", home: home), "not Python")
+    }
+
     func testInsights() {
         func s(_ pid: Int32, _ ppid: Int32, _ port: UInt16, addr: String = "127.0.0.1", cpu: Double? = nil) -> Proc {
             Proc(key: .init(pid: pid, start: UInt64(pid)), ppid: ppid, uid: 501, name: "node", label: "Vite dev", cwd: "/w/app", projectRoot: "/w/app",

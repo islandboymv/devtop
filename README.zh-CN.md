@@ -57,7 +57,7 @@ Devtop 是一个免费的原生 Mac 应用，用于本地开发。它运行你�
 
 **诊断（Diagnose，⇧⌘D）**用大白话解释你的 Mac 为什么变慢。**命令面板**（⌘K，或在任何地方按 **⌃⌥Space**）什么都能找：输入 `3000` 就能看到 3000 端口上是什么。
 
-**模块。**概览、项目、服务器、进程和诊断始终开启。其余都是模块：技术栈、编程代理、Git 状态、端口登记表、Docker、Laravel Herd、数据库、Homebrew 服务、本地模型服务（Ollama）、网络、历史、存储和提醒。关闭的模块没有界面，也**不做任何后台工作**。首次启动时选择，之后可在 **Settings › Modules** 里修改。详见 [docs/modules.md](docs/modules.md)（英文）。
+**模块。**概览、项目、服务器、进程和诊断始终开启。其余都是模块：技术栈、编程代理、Git 状态、端口登记表、Docker、Laravel Herd、数据库、Homebrew 服务、本地模型服务（Ollama）、模拟器、网络、历史、存储和提醒。关闭的模块没有界面，也**不做任何后台工作**。首次启动时选择，之后可在 **Settings › Modules** 里修改。详见 [docs/modules.md](docs/modules.md)（英文）。
 
 **本地域名**：为项目提供真实地址，例如用 `https://shop.test` 代替 `localhost:4000`，HTTPS 证书受 Safari 和 Chrome 信任。支持通配符、按路径转发、WebSocket 和实时请求记录，可与 Herd、Valet 和 Caddy 共存。基于 Aseel Shareef 的 [LocalDock](https://github.com/aseelsharyf/localdock)。详见 [docs/local-domains.md](docs/local-domains.md)。
 

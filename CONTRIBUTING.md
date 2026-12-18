@@ -17,7 +17,7 @@ You need macOS 14 or later and Xcode 16 or later.
 git clone https://github.com/islandboymv/devtop.git
 cd devtop
 swift build                 # app, CLI and engine
-swift test                  # engine unit tests
+swift test --parallel       # unit tests, each in its own process (about 35 s instead of 80)
 scripts/bundle.sh           # builds dist/Devtop.app
 open dist/Devtop.app
 ```
@@ -36,7 +36,7 @@ You can also open `Package.swift` in Xcode. The `DevtopApp` scheme runs the app;
 
 ## Before you open a pull request
 
-1. `swift test` passes.
+1. `swift test --parallel` passes. A test that changes shared settings (UserDefaults, files in Application Support) uses its own copy, since tests run side by side.
 2. For UI changes, run the end-to-end suite: `scripts/e2e.sh`. It drives the real window for about 10 minutes. It only starts and stops processes it creates itself, on ports 8192–8199, and uses a stand-in Docker engine.
 3. Use the shared components in `Sources/App/DesignSystem.swift` (cards, headers, tags, icon buttons, notices) rather than styling views by hand; `DesignRulesTests` fails otherwise. If a part is missing, add it there. See [docs/architecture.md](docs/architecture.md#design-system).
 4. Keep CPU low. Anything that runs every refresh must be cheap; heavier work belongs in a module, off the main thread, and only while its screen is visible. Say in the pull request if you measured it.

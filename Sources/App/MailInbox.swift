@@ -97,6 +97,8 @@ import WebKit
 struct MailScreen: View {
     let model: Model
     @ObservedObject var store: MailStore
+    /// On a project's page: only that project's mail, without the screen's own heading and margins.
+    var only: String? = nil
     @State private var selected: String?
     @AppStorage("mailView") private var showing = Shown.html
     @State private var connecting = false
@@ -112,11 +114,18 @@ struct MailScreen: View {
 
     var body: some View {
         let q = model.query.lowercased()
-        let list = store.mails.filter { (project.isEmpty || $0.project == project) && (q.isEmpty || $0.subject.lowercased().contains(q) || $0.from.lowercased().contains(q) || $0.to.joined().lowercased().contains(q)) }
+        let project = only ?? project
+        let list = store.mails.filter { (project.isEmpty || $0.project.map { $0 == project || $0.hasPrefix(project + "/") } ?? false) && (only != nil || q.isEmpty || $0.subject.lowercased().contains(q) || $0.from.lowercased().contains(q) || $0.to.joined().lowercased().contains(q)) }
         VStack(alignment: .leading, spacing: Metrics.inner) {
-            header(list)
+            if only == nil { header(list) } else if !list.isEmpty { projectHeader(list) }
             if let p = store.problem { Label(p, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Color(nsColor: Tone.warning.color)) }
-            if store.mails.isEmpty {
+            if let only, list.isEmpty {
+                ProjectTabEmpty(symbol: "envelope", title: "No mail from \(ProjectName.short(only)) yet",
+                                text: store.running ? "Point its mail settings at Devtop and every email it sends shows up here instead of in real inboxes. Nothing leaves your Mac."
+                                    : "Devtop isn't catching mail right now. Turn it on in Settings › Mail, then point the project's mail settings at it.") {
+                    Button("Send Its Mail Here…") { connecting = true }.primaryAction()
+                }
+            } else if store.mails.isEmpty {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
                         HStack(alignment: .top, spacing: 12) {
@@ -133,6 +142,20 @@ struct MailScreen: View {
                     }
                     .padding(Metrics.cardPadding).frame(maxWidth: 760, alignment: .leading).card()
                     .frame(maxWidth: .infinity)
+                }
+            } else if only != nil {
+                // Beside the page's side column there is room for one column: the list, then the open email.
+                VStack(alignment: .leading, spacing: Metrics.gap) {
+                    ScrollView {
+                        LazyVStack(spacing: 0) {
+                            ForEach(list) { m in row(m); if m.id != list.last?.id { Divider() } }
+                        }
+                    }
+                    .padding(6).contentPanel(cornerRadius: Metrics.radius).frame(height: min(CGFloat(list.count) * 76 + 12, 250))
+                    .tableKeys(list.map(\.id), selection: Binding(get: { selected ?? list.first?.id }, set: { selected = $0 }),
+                               open: { id in list.first { $0.id == id }.map { NSWorkspace.shared.open(store.fileURL($0)) } },
+                               delete: { id in list.first { $0.id == id }.map { store.delete($0) }; selected = nil })
+                    reader(list.first { $0.id == selected } ?? list.first).frame(height: 560)
                 }
             } else {
                 HStack(alignment: .top, spacing: Metrics.gap) {
@@ -153,8 +176,8 @@ struct MailScreen: View {
                 .frame(maxHeight: .infinity)
             }
         }
-        .padding(Metrics.page)
-        .sheet(isPresented: $connecting) { ConnectMailSheet(model: model, note: $note) }
+        .padding(only == nil ? Metrics.page : 0)
+        .sheet(isPresented: $connecting) { ConnectMailSheet(model: model, note: $note, preset: only) }
         .onAppear { if Demo.on && UserDefaults.standard.bool(forKey: "demoMailConnect") { connecting = true } }
         .onReceive(NotificationCenter.default.publisher(for: Tour.open)) { n in
             if n.object as? String == "mailConnect" { connecting = true } else if n.object as? String == "close" { connecting = false }
@@ -181,6 +204,18 @@ struct MailScreen: View {
         HStack(spacing: 6) {
             SquareIconButton("envelope.open", "Open in Mail") { NSWorkspace.shared.open(store.fileURL(m)) }
             SquareIconButton("trash", "Delete this email") { store.delete(m); selected = nil }
+        }
+    }
+
+    /// The project tab's line above its mail: how many, and where they're caught.
+    private func projectHeader(_ list: [CaughtMail]) -> some View {
+        HStack(spacing: 10) {
+            Text(list.count == 1 ? "1 email" : "\(list.count) emails").font(.headline)
+            Label(store.running ? "Caught on 127.0.0.1:\(String(MailStore.port))" : "Not catching", systemImage: "circle.fill")
+                .font(.caption).foregroundStyle(store.running ? Color(nsColor: Tone.good.color) : .secondary).labelStyle(DotLabel())
+            if let note { Text(note).font(.caption).foregroundStyle(.secondary) }
+            Spacer()
+            ActionButton("All Mail", symbol: "tray.full") { model.show(.mail) }
         }
     }
 
@@ -377,6 +412,8 @@ struct MailHTML: NSViewRepresentable {
 struct ConnectMailSheet: View {
     let model: Model
     @Binding var note: String?
+    /// The project to set up, when opened from its page.
+    var preset: String? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var root: String?
     var body: some View {
@@ -410,6 +447,7 @@ struct ConnectMailSheet: View {
             }.keyboardShortcut(.defaultAction).primaryAction().disabled(root == nil)
         }
         .frame(width: 560)
+        .onAppear { if root == nil { root = preset } }
     }
 }
 

@@ -30,7 +30,7 @@ jobs:
         # Also warms the /usr/bin/git shim, whose first run on a fresh runner can exceed the tests' 4-second git timeout.
         run: swift --version && xcodebuild -version && git --version
       - name: Test
-        run: swift test
+        run: swift test --parallel
       - name: Import the Developer ID certificate
         if: env.SIGNED == 'true'
         env:

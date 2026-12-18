@@ -37,12 +37,12 @@ button { font: inherit; color: inherit; cursor: pointer; } [hidden] { display: n
 
 /* ---------- The app's own look ---------- */
 .ui { --u-bg: #f3f5f9; --u-card: #fff; --u-line: #0000001a; --u-ctl: #00000026; --c-text: #1d1f26; --u-dim: #6c7280; --u-blue: #2f7bf6; --u-green: #1b7f42; --u-gbg: #dcefe1; --u-gl: #7fb892; --u-or: #b1480d; --u-obg: #f8e5d9; --u-ol: #d8905f; --u-red: #c2332a; --u-rbg: #fbe0dc; --u-rl: #de938b; --u-sel: #00000012; --u-hi: #dfeaff; --sh: 0 1px 2px #0000000d; color: var(--c-text); font-size: 15px; line-height: 1.35; text-align: left; }
-.ui.dk, [data-theme=dark] .ui.lt { --u-bg: #12151e; --u-card: #171b25; --u-line: #ffffff1a; --u-ctl: #ffffff29; --c-text: #f0f2f7; --u-dim: #8f97a8; --u-blue: #3d86ff; --u-green: #57d98c; --u-gbg: #16392680; --u-gl: #3c8258; --u-or: #ffa45c; --u-obg: #4a2d1780; --u-ol: #9b6335; --u-red: #ff7a70; --u-rbg: #4b20207a; --u-rl: #98504a; --u-sel: #ffffff14; --u-hi: #24365c; --sh: none; }
+.ui.dk:not(.win), [data-theme=dark] .ui.dk, [data-theme=dark] .ui.lt { --u-bg: #12151e; --u-card: #171b25; --u-line: #ffffff1a; --u-ctl: #ffffff29; --c-text: #f0f2f7; --u-dim: #8f97a8; --u-blue: #3d86ff; --u-green: #57d98c; --u-gbg: #16392680; --u-gl: #3c8258; --u-or: #ffa45c; --u-obg: #4a2d1780; --u-ol: #9b6335; --u-red: #ff7a70; --u-rbg: #4b20207a; --u-rl: #98504a; --u-sel: #ffffff14; --u-hi: #24365c; --sh: none; }
 .ui svg.ic { width: 1.25em; height: 1.25em; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: none; } .ui svg.ic.f { fill: currentColor; stroke: none; }
 .ui em { font-style: normal; color: var(--u-dim); font-weight: 400; }
 .cd { background: var(--u-card); border-radius: 16px; box-shadow: 0 0 0 1px var(--u-line), var(--sh); }
 .tile { display: grid; place-items: center; width: 2.7em; height: 2.7em; border-radius: .62em; background: color-mix(in srgb, var(--c, var(--u-dim)) 17%, var(--u-card)); color: var(--c, var(--u-dim)); flex: none; font-style: normal; } .tile > svg:not(.ic) { width: 56%; fill: currentColor; }
-.ui.dk .tile, [data-theme=dark] .ui.lt .tile { color: color-mix(in srgb, var(--c, var(--u-dim)) 78%, #fff); }
+.ui.dk:not(.win) .tile, [data-theme=dark] .ui.dk .tile, [data-theme=dark] .ui.lt .tile { color: color-mix(in srgb, var(--c, var(--u-dim)) 78%, #fff); }
 .nm { min-width: 0; flex: 1; } .nm b { display: block; } .nm span { display: block; color: var(--u-dim); font-size: .92em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .st { display: inline-flex; align-items: center; gap: .42em; padding: .2em .68em; border-radius: 99px; font-size: .88em; font-weight: 600; color: var(--u-dim); background: var(--u-sel); box-shadow: inset 0 0 0 1px var(--u-ctl); white-space: nowrap; flex: none; transition: color .25s, background .25s; }
 .st i { width: .5em; height: .5em; border-radius: 50%; background: currentColor; } .st b { font-weight: inherit; } .st > b:empty::after { content: "Stopped"; }
@@ -269,3 +269,10 @@ footer .fl nav { display: flex; flex-wrap: wrap; gap: 6px 20px; }  .legal { grid
 html:not(.js) .bar .btn { background: #fff; color: #111; } html:not(.js) .bar { position: absolute; color: #fff; background: none; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } html { scroll-behavior: auto; } .dots { display: none; } .mq > div { width: auto; flex-wrap: wrap; gap: 12px 0; padding-inline: 20px; } }
 @media (min-width: 700px) and (max-width: 1000px) { footer { grid-template-columns: repeat(3, minmax(0, 1fr)); } footer > .fb { grid-column: 1 / -1; } }
+
+/* The opening in light mode: a dim room and a light window, switched off; Start floods it with light. Dark mode keeps the dark room. */
+:root:not([data-theme=dark]) .hero { background: #dde2ec; color: var(--fg); }
+:root:not([data-theme=dark]) .hero .btn { background: var(--fg); color: var(--bg); }
+:root:not([data-theme=dark]) .say > p { color: var(--fg2); }
+:root:not([data-theme=dark]) .acts span { color: var(--fg2); }
+:root:not([data-theme=dark]) .slab::after { opacity: 0; }

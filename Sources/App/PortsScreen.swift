@@ -184,12 +184,18 @@ struct ContainersBlock: View {
     let model: Model
     @ObservedObject var store: DockerStore
     @ObservedObject var domains: DomainStore
+    /// On a project's page: only the containers compose started from its folder, and nothing while Docker is off.
+    var only: String? = nil
     @State private var logs: Container?
+    /// Containers compose started from inside a project's folder.
+    static func of(_ root: String, _ all: [Container]) -> [Container] {
+        all.filter { c in c.folder.map { $0 == root || $0.hasPrefix(root + "/") } ?? false }
+    }
     var body: some View {
-        let q = model.query.lowercased()
-        let list = ordered(store.containers.filter { q.isEmpty || $0.name.lowercased().contains(q) || $0.image.lowercased().contains(q) || ($0.compose ?? "").lowercased().contains(q) || $0.ports.contains { String($0) == q || "port:\($0)" == q } })
+        let q = only == nil ? model.query.lowercased() : ""
+        let list = ordered((only.map { Self.of($0, store.containers) } ?? store.containers).filter { q.isEmpty || $0.name.lowercased().contains(q) || $0.image.lowercased().contains(q) || ($0.compose ?? "").lowercased().contains(q) || $0.ports.contains { String($0) == q || "port:\($0)" == q } })
         Group {
-            if store.available == false {
+            if store.available == false, only == nil {
                 SectionCard("Containers") {
                     HStack {
                         InfoRow(tone: .neutral, symbol: "shippingbox", title: "Docker isn't running")
@@ -240,7 +246,7 @@ struct ContainerRow: View {
                 ForEach(c.ports, id: \.self) { p in Link(destination: URL(string: "http://localhost:\(p)")!) { Text(verbatim: ":\(p)").font(.system(.callout, design: .monospaced)) } }
                 // Local names that reach it (from Caddy or Traefik labels, the hosts file…).
                 ForEach(names, id: \.self) { n in DomainLink(name: n, domains: domains) }
-            }
+            }.lineLimit(1).fixedSize() // never squeezed into a column of single characters
             Spacer(minLength: 8)
             if windowSize.width == 0 || windowSize.width >= 1100 {
                 Text(c.status).font(.caption).foregroundStyle(.secondary).lineLimit(1).frame(width: 140, alignment: .leading)

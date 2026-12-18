@@ -688,3 +688,50 @@ struct LoadedModelsBlock: View {
         }
     }
 }
+
+/// Booted simulators and the memory each uses, with Shut Down. Shown only while one runs (issue #5).
+struct SimulatorsBlock: View {
+    let model: Model
+    @State private var sims: [BootedSimulator]?
+    @State private var busy: Set<String> = []
+    @State private var problem: String?
+    var body: some View {
+        Group {
+            if let sims, !sims.isEmpty {
+                SectionCard("Simulators", detail: "\(sims.count)") {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(sims) { s in
+                            HoverRow(last: s.id == sims.last?.id) {
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(s.name).lineLimit(1)
+                                    Text(s.processes > 0 ? "\(s.runtime) · \(s.processes) processes" : s.runtime).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                }
+                                Spacer(minLength: 4)
+                                if let m = s.memory { Text(Format.memory(m)).monospacedDigit().foregroundStyle(.secondary) }
+                                SquareIconButton("power", "Shut down \(s.name) to free its memory") { shutDown(s) }.disabled(busy.contains(s.id))
+                            }
+                        }
+                        if let problem { Text(problem).font(.caption).foregroundStyle(Color(nsColor: Tone.critical.color)).padding(Metrics.cardPadding) }
+                    }
+                }
+            } else { Color.clear.frame(height: 0) } // something must be on screen for .task to run
+        }
+        .task { while !Task.isCancelled { await load(); try? await Task.sleep(for: .seconds(5)) } }
+    }
+    private func load() async {
+        let procs = model.live.snapshot?.procs ?? []
+        if let list = await Task.detached(operation: { Simulators.booted(procs: procs) }).value { sims = list }
+    }
+    private func shutDown(_ s: BootedSimulator) {
+        let a = NSAlert()
+        a.messageText = "Shut down \(s.name)?"
+        a.informativeText = "Apps running in it quit without saving, as when you shut a device down. Its data stays, and Simulator can start it again."
+        a.addButton(withTitle: "Shut Down"); a.addButton(withTitle: "Cancel")
+        guard model.ask(a) else { return }
+        busy.insert(s.id); problem = nil
+        Task {
+            problem = await Task.detached(operation: { Simulators.shutDown(s.udid) }).value
+            busy.remove(s.id); await load()
+        }
+    }
+}

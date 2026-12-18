@@ -5,10 +5,10 @@ Devtop's core (Overview, Projects, Servers, Processes, Diagnose, the command pal
 | Group | Modules |
 |---|---|
 | Work | Stacks, Coding agents, Git, Port registry |
-| Running | Local domains and HTTPS, Docker, Laravel Herd, Databases, Homebrew services, Local model servers, Mail inbox, SSH servers |
+| Running | Local domains and HTTPS, Docker, Laravel Herd, Databases, Homebrew services, Local model servers, Simulators, Mail inbox, SSH servers |
 | This Mac | Network per process, History, Storage and cleanup, Alerts |
 
-Many modules add to a screen rather than having their own: Stacks to Projects; the port registry, Docker and Laravel Herd to Servers; Databases and Homebrew services to Services; local model servers to Overview.
+Many modules add to a screen rather than having their own: Stacks to Projects; the port registry, Docker and Laravel Herd to Servers; Databases and Homebrew services to Services; local model servers and simulators to Overview.
 
 A module that is off:
 - has no sidebar entry or part of a screen, and no command-palette items,

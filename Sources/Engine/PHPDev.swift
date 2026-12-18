@@ -13,20 +13,22 @@ public enum PHPDev {
     static let herdXdebug = "/Applications/Herd.app/Contents/Resources/xdebug"
 
     /// Whether `dump()` calls go to Devtop. Read as each part starts.
-    public static var catchDumps: Bool { UserDefaults.standard.bool(forKey: "catchDumps") }
+    /// Where the settings below live: the app's own defaults, or a test's private set.
+    nonisolated(unsafe) public static var defaults = UserDefaults.standard
+    public static var catchDumps: Bool { defaults.bool(forKey: "catchDumps") }
     /// Parts to start with Xdebug, as "root|part".
-    public static var xdebugParts: Set<String> { Set(UserDefaults.standard.stringArray(forKey: "xdebugParts") ?? []) }
+    public static var xdebugParts: Set<String> { Set(defaults.stringArray(forKey: "xdebugParts") ?? []) }
     public static func key(_ root: String, _ part: String) -> String { root + "|" + part }
     public static func setXdebug(_ on: Bool, root: String, part: String) {
         var s = xdebugParts
         if on { s.insert(key(root, part)) } else { s.remove(key(root, part)) }
-        UserDefaults.standard.set(s.sorted(), forKey: "xdebugParts")
+        defaults.set(s.sorted(), forKey: "xdebugParts")
     }
     /// The xdebug.so to load for a part whose PHP isn't Herd's and doesn't load Xdebug itself, as "root|part".
-    public static var xdebugFiles: [String: String] { (UserDefaults.standard.dictionary(forKey: "xdebugFiles") as? [String: String]) ?? [:] }
+    public static var xdebugFiles: [String: String] { (defaults.dictionary(forKey: "xdebugFiles") as? [String: String]) ?? [:] }
     public static func setXdebugFile(_ so: String?, root: String, part: String) {
         var d = xdebugFiles; d[key(root, part)] = so
-        UserDefaults.standard.set(d, forKey: "xdebugFiles")
+        defaults.set(d, forKey: "xdebugFiles")
     }
 
     /// Whether the command runs PHP: `php …`, `artisan`, `composer run`, Symfony's server, FrankenPHP, Octane.

@@ -80,7 +80,13 @@ public enum RuntimeLabel {
         "npm-cli.js": "npm", "npx": "npx", "npx-cli.js": "npx", "pnpm": "pnpm", "yarn": "yarn", "composer": "Composer",
         "eslint": "ESLint", "esbuild": "esbuild", "celery": "Celery", "pytest": "pytest",
         "expose": "Expose", "lt": "localtunnel", "lt.js": "localtunnel",
+        "ipykernel_launcher": "Jupyter kernel", "ipykernel": "Jupyter kernel", "jupyter-lab": "JupyterLab",
+        "jupyter-notebook": "Jupyter Notebook", "jupyter-server": "Jupyter Server", "jupyter": "Jupyter",
     ]
+    /// `jupyter lab` and the rest, run through the one `jupyter` command.
+    private static let jupyter = ["lab": "JupyterLab", "notebook": "Jupyter Notebook", "server": "Jupyter Server", "console": "Jupyter console"]
+    /// What a Celery process does, which says more than the app's name.
+    private static let celeryJobs: Set<String> = ["worker", "beat", "flower", "events", "multi"]
     private static let verbs: Set<String> = ["dev", "start", "build", "serve", "run", "test", "watch", "runserver", "worker", "share"]
 
     public static func isRuntime(_ name: String) -> Bool {
@@ -127,10 +133,43 @@ public enum RuntimeLabel {
         guard let tool = tools[file] ?? tools[stem] else {
             return file.isEmpty ? name : "\(name) \(file)"
         }
+        if file == "jupyter", let sub = rest.dropFirst().first, let name = jupyter[sub] { return name }
+        if tool == "Celery", let job = rest.dropFirst().first(where: { celeryJobs.contains($0) }) { return "Celery \(job)" }
+        if tool == "Jupyter kernel" { return tool }
         if let next = rest.dropFirst().first(where: { !$0.hasPrefix("-") }) {
             if file == "artisan" || next.contains(":") && !next.contains("/") || verbs.contains(next) { return "\(tool) \(next)" }
         }
         return tool
+    }
+
+    /// The Python environment a process runs from: "~/dev/api/.venv", "conda: ml", "pyenv 3.12.4", "Poetry: api-x1y2"…
+    /// nil when it isn't Python or runs from the system's own. Reads only the command line, and one pyvenv.cfg.
+    public static func pythonEnvironment(path: String, command: String, home: String = NSHomeDirectory()) -> String? {
+        let words = command.split(separator: " ").prefix(2).map(String.init)
+        let interpreter = ([path] + words.prefix(1)).contains { ($0 as NSString).lastPathComponent.lowercased().hasPrefix("python") }
+        guard interpreter else { return nil }
+        let short = { (p: String) in p.hasPrefix(home + "/") ? "~" + p.dropFirst(home.count) : p }
+        for p in words + [path] {
+            func after(_ marker: String) -> String? {
+                guard let r = p.range(of: marker) else { return nil }
+                return p[r.upperBound...].split(separator: "/").first.map(String.init)
+            }
+            if p.range(of: "/.pyenv/versions/") != nil, let env = after("/envs/") { return "pyenv: \(env)" }
+            if let v = after("/.pyenv/versions/") { return "pyenv \(v)" }
+            if ["conda", "miniforge", "mambaforge", "anaconda", "miniconda"].contains(where: { p.lowercased().contains($0) }) {
+                if let env = after("/envs/") { return "conda: \(env)" }
+                if p.contains("/bin/") { return "conda: base" }
+            }
+            if let env = after("/pypoetry/virtualenvs/") { return "Poetry: \(env)" }
+            if let env = after("/pipx/venvs/") { return "pipx: \(env)" }
+            if let env = after("/uv/tools/") { return "uv tool: \(env)" }
+            // Any other virtual environment: the folder above bin/ holds a pyvenv.cfg.
+            if let bin = p.range(of: "/bin/", options: .backwards) {
+                let root = String(p[..<bin.lowerBound])
+                if !root.isEmpty, FileManager.default.fileExists(atPath: root + "/pyvenv.cfg") { return short(root) }
+            }
+        }
+        return nil
     }
 
     /// "com.apple.WebKit.WebContent" → "WebKit Web Content"; nil for names that aren't reverse-domain.

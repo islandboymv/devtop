@@ -274,6 +274,7 @@ struct ProcessFacts: View {
             if let t = store.detail?.threads { Fact("Threads", "\(t)") }
             if !p.listeners.isEmpty { Fact("Listening", p.listeners.map { "\($0.address):\($0.port)" }.joined(separator: "\n")) }
             if p.cwd.count > 1 { Fact("Folder", p.cwd) }
+            if let env = RuntimeLabel.pythonEnvironment(path: p.path, command: p.command) { Fact("Python environment", env) }
         }
         block("Command", p.command.isEmpty ? [] : [p.command], copy: p.command)
         if startedBy { block("Started by", store.ancestors.map { "\($0.label) (\($0.pid))" }) }

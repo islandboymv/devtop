@@ -120,5 +120,5 @@ Everything Devtop draws is solid: cards, fields, dropdowns and segments are one 
 
 ## Tests
 
-- `swift test`: engine unit tests, including real processes, git repositories and SQLite, and `DevtopUITests` for the screen analyses and framework names.
+- `swift test --parallel`: engine unit tests, including real processes, git repositories and SQLite, and `DevtopUITests` for the screen analyses and framework names.
 - `scripts/e2e.sh`: drives the real app window (debug build) with a stand-in Docker engine. It only touches processes it starts.

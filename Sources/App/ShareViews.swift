@@ -107,6 +107,8 @@ struct PublicLinks: View {
     let servers: [Server]
     @ObservedObject var shares: ShareStore
     @ObservedObject var live: Live
+    /// On a project's page: only the links to its ports, and no card at all while it has none.
+    var only: [UInt16]? = nil
     @State private var sharePort: UInt16?
     @State private var request = false
     @State private var removing: String?
@@ -126,13 +128,17 @@ struct PublicLinks: View {
     }
 
     var body: some View {
-        let links = Self.links(tunnels, shares)
+        let links = Self.links(tunnels, shares).filter { l in only.map { o in l.port.map(o.contains) ?? false } ?? true }
         let shareable = servers.filter { !DevServer.isService($0.proc) }
         let live = links.filter { !$0.off && ($0.url != nil || !$0.ours) }.count
+        if only == nil || !links.isEmpty { card(links, shareable: shareable, live: live) }
+    }
+
+    private func card(_ links: [Link], shareable: [Server], live: Int) -> some View {
         SectionCard(title: "Public links", detail: links.isEmpty ? nil : live == links.count ? "\(live) public" : "\(live) of \(links.count) public") {
             Menu {
                 ForEach(shareable) { s in
-                    Button("\(s.proc.project ?? s.proc.label) · :\(String(s.port))…") { sharePort = s.port; request = true }
+                    Button(only == nil ? "\(s.proc.project ?? s.proc.label) · :\(String(s.port))…" : "\(s.proc.label) · :\(String(s.port))…") { sharePort = s.port; request = true }
                 }
             } label: { Label("Share a Server", systemImage: "globe") }
                 .menuButton().disabled(shareable.isEmpty)

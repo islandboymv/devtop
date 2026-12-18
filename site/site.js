@@ -49,7 +49,7 @@ function tint() {
   const a = agents.getBoundingClientRect(), h = hero.getBoundingClientRect(), inHero = h.bottom > 40;
   // It steps aside while the light crosses it.
   bar.classList.toggle('away', !still && inHero && light > .02 && light < .92); bar.classList.toggle('bare', h.bottom > innerHeight);
-  bar.classList.toggle('dark', (a.top < 40 && a.bottom > 40) || (inHero && (still || light < .8)));
+  bar.classList.toggle('dark', (a.top < 40 && a.bottom > 40) || (inHero && root.dataset.theme === 'dark' && (still || light < .8)));
   let cur = -1; parts.forEach((s, i) => { if (s.getBoundingClientRect().top < innerHeight * .4) cur = i; });
   const g = $('#get').getBoundingClientRect(); if (g.top < innerHeight * .4 && g.bottom > innerHeight * .3) cur = -1;
   links.forEach((l, i) => i === cur ? l.setAttribute('aria-current', 'true') : l.removeAttribute('aria-current'));
@@ -61,7 +61,7 @@ menu.addEventListener('click', e => { e.stopPropagation(); fold(!lks.classList.c
 const isDark = () => root.dataset.theme === 'dark';
 theme.hidden = false; theme.setAttribute('aria-checked', isDark());
 theme.addEventListener('click', () => {
-  const flip = () => { const d = !isDark(); if (d) root.dataset.theme = 'dark'; else delete root.dataset.theme; theme.setAttribute('aria-checked', d); try { localStorage.theme = d ? 'dark' : 'light'; } catch {} };
+  const flip = () => { const d = !isDark(); if (d) root.dataset.theme = 'dark'; else delete root.dataset.theme; theme.setAttribute('aria-checked', d); try { localStorage.theme = d ? 'dark' : 'light'; } catch {} tint(); };
   if (still || !document.startViewTransition) return flip();
   const b = theme.getBoundingClientRect(), x = b.left + b.width / 2, y = b.top + b.height / 2, r = Math.hypot(Math.max(x, innerWidth - x), innerHeight - y);
   document.startViewTransition(flip).ready.then(() => root.animate({ clipPath: [`circle(0 at ${x}px ${y}px)`, `circle(${r}px at ${x}px ${y}px)`] }, { duration: 700, easing: 'cubic-bezier(.4,0,.2,1)', pseudoElement: '::view-transition-new(root)' })).catch(() => {});

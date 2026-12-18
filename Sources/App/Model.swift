@@ -567,7 +567,7 @@ struct Digest {
         if Module.domains.isOn, [.overview, .ports, .projects].contains(section) || domainTarget != nil, tickCount % 5 == 0 || !localDomains.loaded { localDomains.refresh() }
         if [.overview, .ports, .domains].contains(section) || domainTarget != nil { domains.refresh(s.procs, containers: Module.docker.isOn ? docker.containers : []) }
         guard Module.docker.isOn else { return }
-        if section == .ports { docker.refresh(every: 4) } else if section == .overview || section == .domains || menuOpen { docker.refresh(every: section == .domains ? 15 : 30) }
+        if section == .ports { docker.refresh(every: 4) } else if [.overview, .domains, .projects].contains(section) || menuOpen { docker.refresh(every: section == .overview || menuOpen ? 30 : 15) }
     }
 
     let migrations = MigrationGuard()

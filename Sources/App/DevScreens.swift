@@ -1037,6 +1037,7 @@ struct ProjectPage: View {
             case .snapshots: Module.databases.isOn
             case .traffic: Module.domains.isOn || Demo.on
             case .git: Module.git.isOn
+            case .mail: Module.mail.isOn
             default: true
             }
         }
@@ -1108,6 +1109,8 @@ struct ProjectPage: View {
                                 ProjectCard(root: root, usage: usage, model: model, git: git, stacks: stacks, stack: stack, suggested: suggested, procs: procs,
                                             servers: servers, agents: agents, insights: insights, cores: cores, ram: ram, onPage: true, edit: edit)
                             }
+                            PublicLinks(model: model, tunnels: model.digests.digest.tunnels, servers: servers, shares: model.shares, live: model.live, only: projectPorts)
+                            if Module.docker.isOn { ContainersBlock(model: model, store: model.docker, domains: model.domains, only: root) }
                             BranchPreviewsRow(model: model, stacks: stacks, root: root)
                         }
                     case .git: GitTab(project: root, model: model, stacks: stacks)
@@ -1119,6 +1122,7 @@ struct ProjectPage: View {
                             TasksCard(root: root, model: model)
                         }
                     case .dumps: DumpsCard(root: root, model: model, stacks: stacks)
+                    case .mail: MailScreen(model: model, store: model.mail, only: root)
                     case .traffic: traffic(routes: routes)
                     case .snapshots: snapshots
                     }
