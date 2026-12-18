@@ -2,6 +2,7 @@ import AppKit
 import Engine
 import Foundation
 import ScreenCaptureKit
+import UserNotifications
 
 /// Where process data comes from: the kernel, or sample data in demo mode. Used only from the model's serial sampling queue.
 protocol ProcessSource: AnyObject, Sendable {
@@ -102,6 +103,15 @@ enum Demo {
     static let shop = dev + "/shop-web", api = dev + "/shop-api", blog = dev + "/blog", billing = dev + "/billing"
     static let mobile = dev + "/mobile", admin = dev + "/admin", ml = dev + "/ml-api", edge = dev + "/edge"
 
+    /// Cards as they'd come while working, for screenshots (-demoToasts YES).
+    @MainActor static func toasts() {
+        func c(_ t: String, _ b: String, _ info: [String: Any], _ cat: String = "") -> UNMutableNotificationContent {
+            let n = UNMutableNotificationContent(); n.title = t; n.body = b; n.userInfo = info; n.categoryIdentifier = cat; return n
+        }
+        Toasts.shared.show(c("Mail to lee@example.com", "Your order #1042 has shipped", ["kind": "mail"]), id: "demo-mail")
+        Toasts.shared.show(c("shop-web: tests passed", "128 passed in 14s", ["kind": "tests", "root": shop]), id: "demo-tests")
+        Toasts.shared.show(c("billing · api stopped", "Exited with code 1\npanic: dial tcp 127.0.0.1:5432: connect: connection refused", ["root": billing, "part": "api"], "crash"), id: "demo-crash")
+    }
     /// ml-api's background work: its Celery worker runs as a part, beat has no part yet, and a switch is unset.
     static func pythonJobs(_ root: String) -> [PythonJobs.Report] {
         guard root == ml else { return [] }

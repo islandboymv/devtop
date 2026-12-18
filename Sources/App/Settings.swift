@@ -55,6 +55,8 @@ struct SettingsView: View {
         @AppStorage("backupBeforeMigrate") private var backupBeforeMigrate = true
         @AppStorage("snapshotOnBranchSwitch") private var snapshotOnBranchSwitch = true
         @AppStorage("notifyMail") private var notifyMail = true
+        @AppStorage("notifyLaunches") private var notifyLaunches = true
+        @AppStorage("notifyTests") private var notifyTests = true
         @AppStorage("notifyBuilds") private var notifyBuilds = true
         @AppStorage("ciOnPages") private var ciOnPages = true
         @AppStorage("cleanupReminder") private var cleanupReminder = true
@@ -91,11 +93,13 @@ struct SettingsView: View {
                         login = SMAppService.mainApp.status == .enabled
                     }))
                 }
-                Later { SwiftUI.Section("Notifications") {
+                Later { SwiftUI.Section {
                     Toggle("Port conflicts, runaway processes, leaks and leftovers", isOn: Binding(get: { notify }, set: { on in
                         if !on { notify = false } else { Notifier.enable { ok in notify = ok; problem = ok ? "" : "Allow notifications in System Settings first." } }
                     }))
                     Toggle("A project's server crashes", isOn: $notifyCrashes)
+                    Toggle("A project you started is ready, or didn't start", isOn: Binding(get: { notifyLaunches }, set: { on in notifyLaunches = on; if on { Notifier.enable { _ in } } }))
+                    Toggle("Tests finish", isOn: Binding(get: { notifyTests }, set: { on in notifyTests = on; if on { Notifier.enable { _ in } } }))
                     Toggle("A running server stops answering", isOn: $notifyHealth)
                     Toggle("A coding agent finishes its work", isOn: Binding(get: { notifyAgents }, set: { on in
                         notifyAgents = on; if on { Notifier.enable { _ in } }
@@ -111,6 +115,8 @@ struct SettingsView: View {
                             .help("Only a notification. Nothing is removed without asking.")
                     }
                     if !problem.isEmpty { Text(problem).font(.caption).foregroundStyle(Color(nsColor: Tone.critical.color)) }
+                } header: { Text("Notifications") } footer: {
+                    Text("While Devtop is in front, these show as cards in its window. When it isn't, as macOS notifications.").font(.caption).foregroundStyle(.secondary)
                 } }
                 Later {
                 SwiftUI.Section("New Project") {

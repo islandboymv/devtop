@@ -134,6 +134,37 @@ import SwiftUI
     }
     func isWatching(_ repo: String) -> Bool { watching[repo] != nil }
 
+    /// Keeps the menu panel and the Builds widget honest: every saved project's repositories are asked about now and
+    /// then, a few at a time and briefly, so a failed deploy shows without opening its page first. Off with Git, and
+    /// with "Show CI/CD on a project's Overview".
+    func keepUp(_ model: Model) {
+        guard !Demo.on, keeping == nil else { return }
+        keeping = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(45))
+            while !Task.isCancelled {
+                if Module.git.isOn, UserDefaults.standard.object(forKey: "ciOnPages") as? Bool ?? true { await self?.catchUp(model) }
+                try? await Task.sleep(for: .seconds(15 * 60))
+            }
+        }
+    }
+    private var keeping: Task<Void, Never>?
+    private func catchUp(_ model: Model) async {
+        var due: [GitState] = []
+        for st in model.stacks.stacks {
+            if GitWorkStore.shared.states[st.root] == nil { await GitWorkStore.shared.refresh(st.root) }
+            for g in GitWorkStore.shared.states[st.root] ?? [] where Self.repo(g) != nil && Self.branch(g) != nil {
+                if let r = reports[g.id], r.branch == Self.branch(g), -r.at.timeIntervalSinceNow < 14 * 60 { continue }
+                due.append(g)
+            }
+        }
+        await withTaskGroup(of: Void.self) { group in
+            var rest = due[...]
+            func next() { if let s = rest.popFirst() { group.addTask { await self.load(s, brief: true) } } }
+            for _ in 0..<3 { next() }
+            while await group.next() != nil { next() }
+        }
+    }
+
     /// Asks about the branch each repository is on, a few at a time.
     func check(_ list: [GitState]) {
         let l = list.filter { Self.repo($0) != nil && Self.branch($0) != nil }

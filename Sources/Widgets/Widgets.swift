@@ -130,6 +130,7 @@ private struct Go: View {
 /// The widget's title: its symbol, the name, a count, and when the figures are from.
 private struct Header: View {
     let symbol: String, color: Ink, title: String
+    private var name: some View { Text(title).font(.system(size: 14, weight: .semibold)).foregroundStyle(Ink.text).lineLimit(1).minimumScaleFactor(0.85) }
     var count: String? = nil
     var date: Date?
     var small = false
@@ -139,8 +140,11 @@ private struct Header: View {
         HStack(spacing: 7) {
             Image(systemName: symbol).font(.system(size: 11, weight: .semibold)).foregroundStyle(color).frame(width: 22, height: 22)
                 .background(ZStack { RoundedRectangle(cornerRadius: 6, style: .continuous).fill(color.soft(0.14)); RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(color.soft(0.45), lineWidth: 1) })
-            Text(title).font(.system(size: 14, weight: .semibold)).foregroundStyle(Ink.text).lineLimit(1).layoutPriority(1)
-            if let count { Text(count).font(.system(size: 13).monospacedDigit()).foregroundStyle(Ink.second).lineLimit(1) }
+            // The count goes when the title wouldn't fit with it ("Projects 2/…" helps no one).
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 7) { name; if let count { Text(count).font(.system(size: 13).monospacedDigit()).foregroundStyle(Ink.second).lineLimit(1).fixedSize() } }
+                name
+            }
             Spacer(minLength: 4)
             if badge > 0 { Chip(text: "\(badge)", color: .orange).fixedSize().accessibilityLabel("\(badge) worth a look") }
             else if !small { Text(date.map { "as of \($0.formatted(date: .omitted, time: .shortened))" } ?? "Open Devtop to start").font(.system(size: 10).monospacedDigit()).foregroundStyle(Ink.second) }
@@ -274,12 +278,15 @@ private let gap = { (f: WidgetFamily) -> CGFloat in f == .systemLarge || f == .s
 /// A title and its rows, or a word when there is nothing. Every size of every list widget.
 private struct ListWidget<Item, Row: View>: View {
     let header: Header, items: [Item], most: Int, family: WidgetFamily, empty: EmptyNote
+    /// More about the same thing, under the rows, when they leave room.
+    var extra: AnyView? = nil
     @ViewBuilder let row: (Item) -> Row
     var body: some View {
         VStack(alignment: .leading, spacing: family == .systemLarge ? 10 : 8) {
             header
             if items.isEmpty { empty } else {
                 Rows(items: Array(items.prefix(most)), gap: gap(family), row: row)
+                if let extra, items.count <= most - 3 { extra.padding(.top, 8) }
                 Spacer(minLength: 0)
             }
         }
@@ -460,11 +467,31 @@ struct AgentsView: View {
     var body: some View {
         let f = forced ?? envFamily, s0 = s ?? .sample, small = f == .systemSmall, busy = s0.agents.filter(\.working).count
         AnyView(ListWidget(header: Header(symbol: "sparkles", color: .green, title: "Agents", count: s0.agents.isEmpty ? nil : small ? "\(busy)/\(s0.agents.count)" : "\(busy) working", date: s?.date, small: small),
-                           items: s0.agents, most: rows(f), family: f, empty: EmptyNote(text: "No coding agents open", symbol: "sparkles")) { a in
-            Line(url: link("agents"), title: a.project, note: small ? a.tool : "\(a.tool) · for \(age(a.since))\(a.started > 0 ? " · started \(a.started)" : "")", dot: small ? (a.working ? .green : .second) : nil) { Mark(symbol: "sparkles", color: a.working ? .green : .second) } tail: {
+                           items: s0.agents, most: rows(f), family: f, empty: EmptyNote(text: "No coding agents open", symbol: "sparkles"),
+                           extra: f == .systemLarge ? AnyView(AgentChanges(s: s0)) : nil) { a in
+            Line(url: link("agents"), title: a.project, note: small ? a.tool : "\(a.tool) · for \(age(a.since))\(a.started > 0 ? " · \(a.started) \(a.started == 1 ? "process" : "processes")" : "")", dot: small ? (a.working ? .green : .second) : nil) { Mark(symbol: "sparkles", color: a.working ? .green : .second) } tail: {
                 if !small { figure(a.working ? "Working" : "Idle", a.working ? .green : .second, 11.5) }
             }
         })
+    }
+}
+
+/// Under the agents in the large size: what is uncommitted in the projects they work in.
+private struct AgentChanges: View {
+    let s: WidgetSnapshot
+    var body: some View {
+        let names = Set(s.agents.map(\.project)), mine = (s.unsaved ?? []).filter { names.contains($0.name) }
+        if !mine.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Uncommitted in their projects").font(.system(size: 11, weight: .semibold)).foregroundStyle(Ink.second)
+                Rows(items: Array(mine.prefix(4)), gap: 5) { g in
+                    Line(url: link("project", ["root": g.root, "tab": "Git"]), title: g.name, note: g.branch) { Mark(symbol: g.changed > 0 ? "pencil" : "arrow.up", color: g.changed > 0 ? .orange : .blue) } tail: {
+                        if g.changed > 0 { figure("\(g.changed) changed", .orange, 11.5) }
+                        if g.ahead > 0 { figure("↑\(g.ahead)", .blue, 11.5) }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -489,7 +516,7 @@ struct AlertsView: View {
     var body: some View {
         let f = forced ?? envFamily, s0 = s ?? .sample, small = f == .systemSmall
         AnyView(ListWidget(header: Header(symbol: "exclamationmark.triangle.fill", color: .orange, title: "Worth a Look", count: s0.alerts.isEmpty || small ? nil : "\(s0.alerts.count)", date: s?.date, small: small),
-                           items: s0.alerts, most: small ? 2 : 4, family: f, empty: EmptyNote(text: "Nothing needs you", symbol: "checkmark.circle", color: .green)) { AlertRow(text: $0, lines: small ? 3 : 1) })
+                           items: s0.alerts, most: small ? 2 : 4, family: f, empty: EmptyNote(text: "Nothing needs you", symbol: "checkmark.circle", color: .green)) { AlertRow(text: $0, lines: small ? 3 : f == .systemMedium ? 2 : 3) })
     }
 }
 
@@ -654,6 +681,7 @@ struct GlanceWidget: Widget {
             GlanceView(s: e.snapshot).devtopLook(e.snapshot).widgetURL(link("overview"))
         }
         .contentMarginsDisabled()
+        .containerBackgroundRemovable(false) // macOS otherwise draws the background see-through on the desktop, and the colours go pale
         .configurationDisplayName("Devtop")
         .description("Your Mac and your work at a glance: CPU, memory, disk and network, your projects, and what needs you.")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
@@ -666,6 +694,7 @@ struct ProjectsWidget: Widget {
             ProjectsView(s: e.snapshot).devtopLook(e.snapshot).widgetURL(link("projects"))
         }
         .contentMarginsDisabled()
+        .containerBackgroundRemovable(false) // macOS otherwise draws the background see-through on the desktop, and the colours go pale
         .configurationDisplayName("Projects")
         .description("Your projects with their addresses. Start, stop or open one right from the desktop.")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
@@ -678,6 +707,7 @@ struct ServersWidget: Widget {
             ServersView(s: e.snapshot).devtopLook(e.snapshot).widgetURL(link("servers"))
         }
         .contentMarginsDisabled()
+        .containerBackgroundRemovable(false) // macOS otherwise draws the background see-through on the desktop, and the colours go pale
         .configurationDisplayName("Servers")
         .description("Running servers: local address, port, uptime, and whether your network can reach them. The larger sizes add databases.")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .systemExtraLarge])
@@ -690,6 +720,7 @@ struct AlertsWidget: Widget {
             AlertsView(s: e.snapshot).devtopLook(e.snapshot).widgetURL(link("overview"))
         }
         .contentMarginsDisabled()
+        .containerBackgroundRemovable(false) // macOS otherwise draws the background see-through on the desktop, and the colours go pale
         .configurationDisplayName("Worth a Look")
         .description("A public port, a server left running, a runaway process: what needs you.")
         .supportedFamilies([.systemSmall, .systemMedium])
@@ -702,6 +733,7 @@ struct MailWidget: Widget {
             MailView(s: e.snapshot).devtopLook(e.snapshot).widgetURL(link("mail"))
         }
         .contentMarginsDisabled()
+        .containerBackgroundRemovable(false) // macOS otherwise draws the background see-through on the desktop, and the colours go pale
         .configurationDisplayName("Mail")
         .description("The newest mail your projects sent, caught by Devtop instead of reaching anyone.")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
@@ -714,6 +746,7 @@ struct BuildsWidget: Widget {
             BuildsView(s: e.snapshot).devtopLook(e.snapshot).widgetURL(link("git"))
         }
         .contentMarginsDisabled()
+        .containerBackgroundRemovable(false) // macOS otherwise draws the background see-through on the desktop, and the colours go pale
         .configurationDisplayName("Builds")
         .description("GitHub Actions for the branch you're on in each project: failed, running or passed.")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
@@ -726,6 +759,7 @@ struct GitWidget: Widget {
             GitView(s: e.snapshot).devtopLook(e.snapshot).widgetURL(link("git"))
         }
         .contentMarginsDisabled()
+        .containerBackgroundRemovable(false) // macOS otherwise draws the background see-through on the desktop, and the colours go pale
         .configurationDisplayName("Uncommitted Work")
         .description("Projects with changes to commit or commits to push, so nothing stays only on this Mac.")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
@@ -738,6 +772,7 @@ struct LinksWidget: Widget {
             LinksView(s: e.snapshot).devtopLook(e.snapshot).widgetURL(link("servers"))
         }
         .contentMarginsDisabled()
+        .containerBackgroundRemovable(false) // macOS otherwise draws the background see-through on the desktop, and the colours go pale
         .configurationDisplayName("Public Links")
         .description("The addresses that let anyone on the internet open a project on this Mac.")
         .supportedFamilies([.systemSmall, .systemMedium])
@@ -750,6 +785,7 @@ struct AgentsWidget: Widget {
             AgentsView(s: e.snapshot).devtopLook(e.snapshot).widgetURL(link("agents"))
         }
         .contentMarginsDisabled()
+        .containerBackgroundRemovable(false) // macOS otherwise draws the background see-through on the desktop, and the colours go pale
         .configurationDisplayName("Agents")
         .description("Coding agents open now: working or idle, in which project, and what they started.")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])

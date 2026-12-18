@@ -68,6 +68,12 @@ import SwiftUI
         let keep = r.merged(after: results[key]?.report)
         results[key] = keep
         Task.detached { TestFile.save(keep) }
+        // A quick run watched on screen needs no card; a longer one, or one while you're elsewhere, says how it went.
+        if keep.seconds >= 5 || !Notifier.inView {
+            let name = (keep.root as NSString).lastPathComponent + (keep.folder.isEmpty ? "" : " · " + (keep.folder as NSString).lastPathComponent)
+            let failed = keep.report?.failed ?? (keep.ok ? 0 : 1)
+            Notifier.tests(project: name, root: keep.root, passed: keep.report?.passed ?? 0, failed: failed, took: keep.seconds)
+        }
     }
     func cancel(_ root: String, _ plan: TestPlan) { running[TestFile.key(root, plan.folder)]?.cancel() }
 

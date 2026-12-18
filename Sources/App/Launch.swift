@@ -23,8 +23,12 @@ import SwiftUI
     /// The part that stands for the project: the one with a local address, else a website before an API, else the first with a port.
     static func front(_ stack: Stack, routes: [DomainRoute]) -> StackPart? {
         let ports = stack.parts.filter { $0.port != nil }
-        if let r = routes.first(where: { $0.enabled && $0.project == stack.root && $0.localPort != nil }), let p = ports.first(where: { $0.port == r.localPort }) { return p }
-        return ports.first { ["web", "site", "frontend", "app"].contains($0.name.lowercased()) } ?? ports.first
+        let site = { (p: StackPart) in ["web", "site", "frontend", "app", "www"].contains(p.name.lowercased()) ? 0 : 1 }
+        // With addresses: the website's, else the shortest (shop.test before admin.shop.test).
+        let mine = routes.filter { $0.enabled && $0.project == stack.root && $0.localPort != nil }
+        let addressed = ports.compactMap { p in mine.filter { $0.localPort == p.port }.map { $0.sampleHost.split(separator: ".").count }.min().map { (p, $0) } }
+        if let best = addressed.min(by: { (site($0.0), $0.1) < (site($1.0), $1.1) }) { return best.0 }
+        return ports.min { site($0) < site($1) }
     }
     /// Where the project opens: its local address over HTTPS when it has one, else localhost.
     static func url(_ stack: Stack, model: Model) -> URL? {
@@ -86,6 +90,11 @@ import SwiftUI
     private func finish(_ l: Launch, _ s: Stage) {
         guard let i = launches.firstIndex(where: { $0.id == l.id }) else { return }
         withAnimation(Motion.content) { launches[i].stage = s }
+        switch s {
+        case .ready(let took): Notifier.launch(l.name, root: l.root, ready: took, why: nil, url: l.url)
+        case .failed(let why): Notifier.launch(l.name, root: l.root, ready: nil, why: why, url: l.url)
+        case .starting: break
+        }
         guard case .ready = s else { return } // a failure stays until it's closed
         Task { try? await Task.sleep(for: .seconds(6)); dismiss(l) }
     }
@@ -109,9 +118,14 @@ import SwiftUI
 struct LaunchCards: View {
     let model: Model
     @ObservedObject private var store = LaunchStore.shared
+    @ObservedObject private var toasts = Toasts.shared
     var body: some View {
-        VStack(alignment: .trailing, spacing: 10) { ForEach(store.launches.suffix(4)) { card($0) } }
-            .padding(Metrics.page)
+        VStack(alignment: .trailing, spacing: 10) {
+            ForEach(toasts.list) { ToastCard(toast: $0) }
+            ForEach(store.launches.suffix(4)) { card($0) }
+        }
+        .padding(Metrics.page)
+        .task { if Demo.on, UserDefaults.standard.bool(forKey: "demoToasts") { try? await Task.sleep(for: .seconds(2)); Demo.toasts() } }
     }
     private func card(_ l: LaunchStore.Launch) -> some View {
         VStack(alignment: .leading, spacing: 10) {

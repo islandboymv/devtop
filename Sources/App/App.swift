@@ -97,6 +97,7 @@ struct AMPApp: App {
                 try? await Task.sleep(for: .seconds(3)); status.toggle()
             }
         }
+        CIStore.shared.keepUp(model)
         Walkthrough.run(model)
         if check, let p = UserDefaults.standard.string(forKey: "demoProject") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [model] in model.openProject(p.hasPrefix("/") ? p : Demo.dev + "/" + p) }

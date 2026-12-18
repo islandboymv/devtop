@@ -245,6 +245,7 @@ struct ServerEvent: Identifiable {
         UNUserNotificationCenter.current().setNotificationCategories([
             UNNotificationCategory(identifier: "crash", actions: [restart, logs], intentIdentifiers: []),
             UNNotificationCategory(identifier: "branch", actions: [restore], intentIdentifiers: []),
+            UNNotificationCategory(identifier: "launch", actions: [UNNotificationAction(identifier: "open", title: "Open")], intentIdentifiers: []),
         ])
         UNUserNotificationCenter.current().delegate = Responder.shared
     }
@@ -254,6 +255,34 @@ struct ServerEvent: Identifiable {
         UserDefaults.standard.set(true, forKey: "askedNotify")
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
     }
+    /// Devtop's window is in front and visible: what happens shows as a card in its corner. Otherwise as a macOS notification.
+    static var inView: Bool {
+        NSApp.isActive && NSApp.windows.contains { $0.identifier?.rawValue.hasPrefix("main") == true && $0.isVisible && !$0.isMiniaturized && $0.occlusionState.contains(.visible) }
+    }
+    static func deliver(_ c: UNMutableNotificationContent, id: String) {
+        if inView { Toasts.shared.show(c, id: id); return }
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: c, trigger: nil))
+    }
+    /// A project that started, or didn't, while Devtop wasn't in view. In view, its own card says so.
+    static func launch(_ name: String, root: String, ready: Double?, why: String?, url: URL?) {
+        guard available, !inView, UserDefaults.standard.object(forKey: "notifyLaunches") as? Bool ?? true else { return }
+        let c = UNMutableNotificationContent()
+        if let s = ready { c.title = "\(name) is ready"; c.body = "In \(LaunchCards.span(s))" + (url?.host.map { " · \($0)" } ?? "") }
+        else { c.title = "\(name) didn't start"; c.body = why ?? ""; c.sound = .default }
+        c.userInfo = ["kind": "launch", "root": root, "url": url?.absoluteString ?? ""]
+        if ready != nil, url != nil { c.categoryIdentifier = "launch" }
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "launch|\(root)", content: c, trigger: nil))
+    }
+    /// A test run that ended: passed, or what failed.
+    static func tests(project: String, root: String, passed: Int, failed: Int, took: Double) {
+        guard available || inView, UserDefaults.standard.object(forKey: "notifyTests") as? Bool ?? true else { return }
+        let c = UNMutableNotificationContent()
+        c.title = failed > 0 ? "\(project): \(failed) \(failed == 1 ? "test" : "tests") failed" : "\(project): tests passed"
+        c.body = "\(passed) passed" + (failed > 0 ? ", \(failed) failed" : "") + " in \(LaunchCards.span(took))"
+        if failed > 0 { c.sound = .default }
+        c.userInfo = ["kind": "tests", "root": root, "failed": failed > 0]
+        deliver(c, id: "tests|\(root)")
+    }
     static var crashAlerts: Bool { UserDefaults.standard.object(forKey: "notifyCrashes") as? Bool ?? true }
     /// Once a month at most: how much is safe to clean. Only a reminder; nothing is removed.
     static func cleanupReminder(bytes: UInt64, items: Int) {
@@ -262,14 +291,14 @@ struct ServerEvent: Identifiable {
         c.title = "\(Format.bytes(bytes)) is safe to clean"
         c.body = "\(items) build folders and caches in projects you haven't touched for a while. Review them in Storage; nothing is removed without asking."
         c.userInfo = ["kind": "storage"]
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "cleanup|\(Int(Date().timeIntervalSince1970))", content: c, trigger: nil))
+        deliver(c, id: "cleanup|\(Int(Date().timeIntervalSince1970))")
     }
     /// Something that finished in the background; clicking it opens the screen named by `kind`.
     static func post(title: String, body: String, kind: String) {
         guard available else { return }
         let c = UNMutableNotificationContent()
         c.title = title; c.body = body; c.userInfo = ["kind": kind]
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "\(kind)|\(UUID().uuidString)", content: c, trigger: nil))
+        deliver(c, id: "\(kind)|\(UUID().uuidString)")
     }
     static var buildAlerts: Bool { UserDefaults.standard.object(forKey: "notifyBuilds") as? Bool ?? true }
     /// Asks the first time a push is followed, so its result can be shown.
@@ -284,7 +313,7 @@ struct ServerEvent: Identifiable {
         let c = UNMutableNotificationContent()
         c.title = title; c.body = body; c.sound = .default
         c.userInfo = ["kind": "build", "root": project, "repo": repo]
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "build|\(repo)", content: c, trigger: nil))
+        deliver(c, id: "build|\(repo)")
     }
     static func mailCaught(_ m: CaughtMail) {
         guard available, UserDefaults.standard.object(forKey: "notifyMail") as? Bool ?? true else { return }
@@ -292,7 +321,7 @@ struct ServerEvent: Identifiable {
         c.title = "Mail to \(m.to.first ?? "someone")"
         c.body = m.subject
         c.userInfo = ["kind": "mail"]
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "mail|\(m.id)", content: c, trigger: nil))
+        deliver(c, id: "mail|\(m.id)")
     }
     static func crash(project: String, part: String, root: String, what: String, last: String?) {
         guard available, crashAlerts else { return }
@@ -302,7 +331,7 @@ struct ServerEvent: Identifiable {
         c.sound = .default
         c.categoryIdentifier = "crash"
         c.userInfo = ["root": root, "part": part]
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "crash|\(root)|\(part)", content: c, trigger: nil))
+        deliver(c, id: "crash|\(root)|\(part)")
     }
 
     static func unhealthy(project: String, part: String, root: String, port: UInt16, what: String) {
@@ -313,7 +342,7 @@ struct ServerEvent: Identifiable {
         c.sound = .default
         c.categoryIdentifier = "crash"
         c.userInfo = ["root": root, "part": part]
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "health|\(root)|\(part)", content: c, trigger: nil))
+        deliver(c, id: "health|\(root)|\(part)")
     }
 
     /// The first new error in a part's output, once until it is looked at. Off with crash alerts.
@@ -326,7 +355,7 @@ struct ServerEvent: Identifiable {
         c.body = String(line.prefix(200))
         c.categoryIdentifier = "crash"
         c.userInfo = ["root": bits[0], "part": bits[1]]
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "error|\(key)", content: c, trigger: nil))
+        deliver(c, id: "error|\(key)")
     }
     /// After a migration was paused for a backup: which databases were saved, and where to restore them.
     static func migrationBackup(project: String, kind: String, done: [String], failed: [String]) {
@@ -336,7 +365,7 @@ struct ServerEvent: Identifiable {
         c.body = (done.isEmpty ? "" : "Saved \(done.joined(separator: ", ")). Restore it in Services if the migration goes wrong.")
             + (failed.isEmpty ? "" : (done.isEmpty ? "" : " ") + "Couldn't back up \(failed.joined(separator: ", ")); the migration carried on.")
         c.userInfo = ["kind": "databases"]
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "migrate|\(project)|\(Int(Date().timeIntervalSince1970))", content: c, trigger: nil))
+        deliver(c, id: "migrate|\(project)|\(Int(Date().timeIntervalSince1970))")
     }
     /// "shop: saved the database as it was on feature/cart", with Restore when the branch you're on has a snapshot.
     static func branchSnapshot(project: String, root: String, left: String, now: String, saved: [String], restore: [[String: String]]) {
@@ -347,7 +376,7 @@ struct ServerEvent: Identifiable {
             + (restore.isEmpty ? "" : "There's a snapshot from when you left \(now); press Restore to go back to it.")
         c.userInfo = ["kind": "branch", "root": root, "restore": restore]
         if !restore.isEmpty { c.categoryIdentifier = "branch" }
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "branch|\(root)|\(Int(Date().timeIntervalSince1970))", content: c, trigger: nil))
+        deliver(c, id: "branch|\(root)|\(Int(Date().timeIntervalSince1970))")
     }
     static var agentAlerts: Bool { UserDefaults.standard.object(forKey: "notifyAgents") as? Bool ?? true }
     /// "shop-web: Codex finished" with how long it worked and what it left uncommitted.
@@ -363,7 +392,7 @@ struct ServerEvent: Identifiable {
         c.body = body.joined(separator: " · ")
         c.sound = .default
         c.userInfo = ["kind": "agent", "root": root ?? ""]
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "agent|\(s.proc.pid)|\(Int(Date().timeIntervalSince1970))", content: c, trigger: nil))
+        deliver(c, id: "agent|\(s.proc.pid)|\(Int(Date().timeIntervalSince1970))")
     }
 
     final class Responder: NSObject, UNUserNotificationCenterDelegate, @unchecked Sendable {
@@ -371,14 +400,28 @@ struct ServerEvent: Identifiable {
         // Shown even while Devtop is the frontmost app.
         func userNotificationCenter(_ c: UNUserNotificationCenter, willPresent n: UNNotification) async -> UNNotificationPresentationOptions { [.banner, .sound] }
         func userNotificationCenter(_ c: UNUserNotificationCenter, didReceive r: UNNotificationResponse) async {
-            let info = r.notification.request.content.userInfo
+            await Self.handle(r.notification.request.content.userInfo, action: r.actionIdentifier)
+        }
+        /// What clicking a notification, a card or one of their buttons does.
+        static func handle(_ info: [AnyHashable: Any], action: String) async {
+            if info["kind"] as? String == "launch", let root = info["root"] as? String {
+                await MainActor.run {
+                    if action == "open", let u = (info["url"] as? String).flatMap(URL.init(string:)) { NSWorkspace.shared.open(u) }
+                    else { Delegate.current?.model.openProject(root); NSApp.activate() }
+                }
+                return
+            }
+            if info["kind"] as? String == "tests", let root = info["root"] as? String {
+                await MainActor.run { Delegate.current?.model.openProject(root, tab: .tests); NSApp.activate() }
+                return
+            }
             if info["kind"] as? String == "databases" {
                 await MainActor.run { Delegate.current?.model.show(.databases); NSApp.activate() }
                 return
             }
             if info["kind"] as? String == "branch" {
                 let list = info["restore"] as? [[String: String]] ?? [], root = info["root"] as? String ?? ""
-                if r.actionIdentifier == "restore" {
+                if action == "restore" {
                     // A copy of what's there now is taken first, so this can be undone from the database's Restore menu.
                     let procs = await MainActor.run { Delegate.current?.model.live.snapshot?.procs ?? [] }
                     await Task.detached {
@@ -417,7 +460,7 @@ struct ServerEvent: Identifiable {
                 return
             }
             guard let root = info["root"] as? String, let part = info["part"] as? String else { return }
-            let action = r.actionIdentifier, running = info["running"] as? Bool ?? false
+            let running = info["running"] as? Bool ?? false
             await MainActor.run {
                 guard let model = Delegate.current?.model else { return }
                 let name = (root as NSString).lastPathComponent
@@ -444,7 +487,7 @@ struct ServerEvent: Identifiable {
                 c.categoryIdentifier = "crash" // Restart and Show Logs
                 c.userInfo = ["root": st.root, "part": p.name, "running": true]
             }
-            UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: i.id, content: c, trigger: nil))
+            deliver(c, id: i.id)
         }
     }
 }
