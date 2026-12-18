@@ -58,6 +58,8 @@ public struct TestPlan: Sendable, Equatable, Identifiable, Codable {
     /// The runner is called at the end of the command, so flags for a report or a filter can go after it. False for
     /// "a && b" and for package scripts that run more than one thing.
     public var structured: Bool
+    /// Something to know before running it: "It starts its own servers on 4000 and 8100, which the project's parts use."
+    public var note: String?
     public var id: String { folder }
     public init(folder: String = "", command: String, tool: TestTool? = nil, custom: Bool = false, structured: Bool? = nil) {
         self.folder = folder; self.command = command; self.tool = tool ?? TestTool.guess(command); self.custom = custom
@@ -286,11 +288,55 @@ public struct TestResult: Codable, Sendable, Equatable {
 public enum TestDetect {
     /// The test command of each of the project's apps (a monorepo's backend and frontend each have their own), with
     /// the person's own commands in place of the detected ones.
-    public static func plans(_ root: String, overrides: [String: String]? = nil) -> [TestPlan] {
+    public static func plans(_ root: String, overrides: [String: String]? = nil, ports: Set<UInt16> = []) -> [TestPlan] {
         let own = overrides ?? TestFile.commands()[root] ?? [:]
         var folders = ProjectPart.read(root).map(\.folder)
         for f in own.keys where !folders.contains(f) { folders.append(f) }
-        return folders.compactMap { f in
+        let apps = appPlans(root, folders: folders, own: own)
+        let taken = Set(apps.map(\.folder))
+        return (apps + suites(root).filter { !taken.contains($0.folder) }).map { p in
+            var p = p
+            if p.note == nil, !ports.isEmpty { p.note = clash(root, p, ports: ports) }
+            return p
+        }
+    }
+
+    /// Suites that aren't an app's own tests: Playwright and Cypress projects, and e2e folders with a runner script,
+    /// anywhere in the project (scripts/e2e, tests/e2e, e2e/).
+    static func suites(_ root: String) -> [TestPlan] {
+        let fm = FileManager.default
+        let skip: Set<String> = ["node_modules", ".git", ".venv", "venv", "vendor", "dist", "build", ".next", "Pods", "ios", "android", "__pycache__", "target", ".turbo"]
+        guard let e = fm.enumerator(atPath: root) else { return [] }
+        var out: [TestPlan] = []
+        while let f = e.nextObject() as? String {
+            let name = (f as NSString).lastPathComponent
+            if e.level > 4 || skip.contains(name) || name.hasPrefix(".") { e.skipDescendants(); continue }
+            let dir = (f as NSString).deletingLastPathComponent
+            if name.hasPrefix("playwright.config.") { out.append(TestPlan(folder: dir, command: "npx playwright test", tool: .other)) }
+            else if name.hasPrefix("cypress.config.") { out.append(TestPlan(folder: dir, command: "npx cypress run", tool: .other)) }
+            else if ["run.sh", "run"].contains(name), ["e2e", "integration-tests", "acceptance"].contains((dir as NSString).lastPathComponent),
+                    fm.isExecutableFile(atPath: root + "/" + f) || name == "run.sh" {
+                out.append(TestPlan(folder: dir, command: (fm.isExecutableFile(atPath: root + "/" + f) ? "./" : "bash ") + name, tool: .other))
+            }
+        }
+        var seen = Set<String>()
+        return out.filter { seen.insert($0.folder).inserted }.sorted { $0.folder < $1.folder }
+    }
+
+    /// A suite whose script starts servers on ports the project's parts use can't run beside them.
+    static func clash(_ root: String, _ p: TestPlan, ports: Set<UInt16>) -> String? {
+        let dir = p.folder.isEmpty ? root : root + "/" + p.folder
+        let script = p.command.split(separator: " ").last.map(String.init) ?? ""
+        guard script.hasPrefix("./") || p.command.hasPrefix("bash "),
+              let text = try? String(contentsOfFile: dir + "/" + script.replacingOccurrences(of: "./", with: ""), encoding: .utf8) else { return nil }
+        let named = Set(text.split(whereSeparator: { !$0.isNumber }).filter { $0.count == 4 || $0.count == 5 }.compactMap { UInt16($0) }).intersection(ports).sorted()
+        guard !named.isEmpty else { return nil }
+        let list = named.map(String.init).joined(separator: ", ")
+        return "It starts its own servers on \(list), which the project's parts use. Stop them before running it."
+    }
+
+    static func appPlans(_ root: String, folders: [String], own: [String: String]) -> [TestPlan] {
+        folders.compactMap { f in
             if let c = own[f], !c.trimmingCharacters(in: .whitespaces).isEmpty {
                 var p = TestPlan(folder: f, command: c, custom: true)
                 // "npm test" runs the package's script: its runner decides the report.

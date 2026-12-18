@@ -121,6 +121,19 @@ public enum Kernel {
         return out.sorted { ($0.port, $0.address) < ($1.port, $1.address) }
     }
 
+    /// The ports on this Mac a process has open TCP connections to (127.0.0.1, ::1 or this Mac's own address).
+    public static func connectedPorts(_ pid: Int32) -> Set<UInt16> {
+        var buf = Array(repeating: proc_fdinfo(), count: 256), out = Set<UInt16>()
+        for i in 0..<fds(pid, buffer: &buf) where buf[i].proc_fdtype == UInt32(PROX_FDTYPE_SOCKET) {
+            guard let s = socket(pid, buf[i].proc_fd), s.soi_kind == Int32(SOCKINFO_TCP) else { continue }
+            let t = s.soi_proto.pri_tcp
+            guard t.tcpsi_state == 4 else { continue } // TSI_S_ESTABLISHED
+            let remote = address(t.tcpsi_ini, local: false), local = address(t.tcpsi_ini, local: true)
+            if remote == "127.0.0.1" || remote == "::1" || remote == "::ffff:127.0.0.1" || remote == local { out.insert(port(t.tcpsi_ini.insi_fport)) }
+        }
+        return out
+    }
+
     static func openFiles(_ pid: Int32) -> (files: [String], sockets: [String]) {
         var buf = Array(repeating: proc_fdinfo(), count: 1024)
         var files: [String] = [], socks: [String] = []

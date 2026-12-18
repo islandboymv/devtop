@@ -658,16 +658,31 @@ extension DevtopTools {
         return r
     }
 
+    /// Settings the project's saved parts in a folder give their commands; Devtop passes them when it starts them.
+    static func partSettings(_ st: Stack, _ folder: String) -> Set<String> {
+        Set(st.parts.filter { $0.folder == folder }.flatMap { $0.env?.keys.map { $0 } ?? [] })
+    }
+    /// The parts set every key the example names, so no .env is needed.
+    static func coversExample(_ dir: String, _ ex: String, _ given: Set<String>) -> Bool {
+        guard !given.isEmpty, let t = try? String(contentsOfFile: dir + "/" + ex, encoding: .utf8) else { return false }
+        let keys = EnvCheck.keys(t)
+        return !keys.isEmpty && keys.allSatisfy(given.contains)
+    }
+
     static func checkEnv(_ a: [String: Any], _ env: Env, installed: ((String, String) -> String?)? = nil) throws -> String {
         let st = try stack(a, env)
         let ask = installed ?? { tool, dir in EnvCheck.installed(tool, in: dir) }
         var out: [String] = []
         for f in try partFolders(st, a) {
             let d = dir(st, f)
-            let r = envReport(d, folder: f, installed: { ask($0, d) })
+            var r = envReport(d, folder: f, installed: { ask($0, d) })
             var lines = ["\(label(st, f)):"]
+            let given = partSettings(st, f)
+            r.missing.removeAll(where: given.contains)
             if r.example == nil { lines.append("  No .env.example to compare with.") }
-            if !r.hasEnv {
+            if !r.hasEnv, let ex = r.example, coversExample(d, ex, given) {
+                lines.append("  No .env needed: its part in Devtop sets everything \(ex) names.")
+            } else if !r.hasEnv {
                 lines.append(r.example.map { "  No .env yet. fill_env_from_example creates it from \($0)." } ?? "  No .env.")
             }
             if !r.missing.isEmpty { lines.append("  Missing from .env (\(r.example ?? "example") has them): " + r.missing.joined(separator: ", ")) }
@@ -687,9 +702,13 @@ extension DevtopTools {
         var out: [String] = []
         for f in try partFolders(st, a) {
             let d = dir(st, f), name = label(st, f)
-            let c = EnvCheck.check(d)
+            var c = EnvCheck.check(d)
             guard let ex = c.example else { out.append("\(name): no .env.example, so nothing to fill from."); continue }
-            if !c.hasEnv {
+            let given = partSettings(st, f)
+            c.missing.removeAll(where: given.contains)
+            if !c.hasEnv, coversExample(d, ex, given) {
+                out.append("\(name): no .env needed, since its part in Devtop sets everything \(ex) names; nothing was created.")
+            } else if !c.hasEnv {
                 do { try EnvSecrets.createEnv(d, from: ex, root: st.root) } catch { throw ToolFailure("Couldn't create \(name)'s .env: \(error.localizedDescription)") }
                 out.append("\(name): created .env from \(ex) with \(EnvCheck.keys((try? String(contentsOfFile: d + "/.env", encoding: .utf8)) ?? "").count) settings.")
             } else if c.missing.isEmpty {

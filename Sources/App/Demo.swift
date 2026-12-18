@@ -101,6 +101,20 @@ enum Demo {
     static func start(_ minutes: Double) -> UInt64 { UInt64((now.timeIntervalSince1970 - minutes * 60) * 1e6) }
     static let shop = dev + "/shop-web", api = dev + "/shop-api", blog = dev + "/blog", billing = dev + "/billing"
     static let mobile = dev + "/mobile", admin = dev + "/admin", ml = dev + "/ml-api", edge = dev + "/edge"
+
+    /// ml-api's background work: its Celery worker runs as a part, beat has no part yet, and a switch is unset.
+    static func pythonJobs(_ root: String) -> [PythonJobs.Report] {
+        guard root == ml else { return [] }
+        var r = PythonJobs.Report(folder: "")
+        r.runners = [.init(title: "Celery worker", command: ".venv/bin/celery -A app.worker worker -l info", words: ["celery", "worker"], why: "queued tasks wait and never run"),
+                     .init(title: "Celery beat", command: ".venv/bin/celery -A app.worker beat -l info", words: ["celery", "beat"], why: "the timed tasks below never start")]
+        r.scheduler = "Celery beat"
+        r.jobs = [.init(name: "reindex_embeddings", when: "every hour", file: "app/worker.py"),
+                  .init(name: "expire_sessions", when: "every 15 minutes", file: "app/worker.py"),
+                  .init(name: "nightly_report", when: "cron hour=3 minute=0", file: "app/worker.py")]
+        r.unset = ["REPORTS_ENABLED"]
+        return [r]
+    }
     /// The sample processes in the scene asked for.
     static let procs: [P] = {
         guard let scene else { return everyProc }

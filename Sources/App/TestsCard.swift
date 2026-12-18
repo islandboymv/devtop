@@ -19,7 +19,8 @@ import SwiftUI
     /// The project's apps with tests, found again each time the tab opens (an override or a new app shows up).
     func load(_ root: String) async {
         if Demo.on { plans[root] = root == Demo.api ? [TestPlan(command: "php artisan test", tool: .artisan)] : []; return }
-        plans[root] = await Task.detached { TestDetect.plans(root) }.value
+        let ports = Set(StackFile.load().first { $0.root == root }?.parts.flatMap(\.ports) ?? [])
+        plans[root] = await Task.detached { TestDetect.plans(root, ports: ports) }.value
     }
 
     func result(_ root: String, _ plan: TestPlan) -> TestResult? { results[TestFile.key(root, plan.folder)] }
@@ -179,6 +180,10 @@ struct TestsCard: View {
         } content: {
             VStack(alignment: .leading, spacing: 0) {
                 summary(p, job: job, last: last)
+                if let n = p.note, job == nil {
+                    Notice(symbol: "exclamationmark.triangle", tone: .warning, title: "Uses the project's ports", text: n)
+                        .padding(.horizontal, Metrics.cardPadding).padding(.bottom, 10)
+                }
                 if job != nil, let l = store.live[key]?.run { TestProgress(run: l, expected: expected(l, job: job, last: last)) }
                 if let note = last?.note, job == nil {
                     Text(note).font(.caption).foregroundStyle(.secondary)

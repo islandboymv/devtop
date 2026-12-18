@@ -44,6 +44,29 @@ public enum Simulators {
         return (memory, count)
     }
 
+    /// An app running in a simulator, and the port on this Mac it's connected to (Metro, a dev server, an API).
+    public struct App: Sendable, Equatable, Identifiable {
+        public let udid: String, name: String, pid: Int32
+        public let ports: [UInt16]
+        public var id: String { "\(udid)|\(pid)" }
+    }
+
+    /// Apps installed in a simulator (not the simulator's own system apps) that talk to one of the given ports.
+    /// Shows which booted simulator runs a project's app: an Expo or React Native app keeps a connection to Metro.
+    public static func apps(_ procs: [Proc], ports: Set<UInt16>, connected: (Int32) -> Set<UInt16> = Kernel.connectedPorts) -> [App] {
+        guard !ports.isEmpty else { return [] }
+        let roots = roots(procs)
+        guard !roots.isEmpty else { return [] }
+        return procs.compactMap { p -> App? in
+            guard let r = p.path.range(of: "/CoreSimulator/Devices/"), p.path.contains("/data/Containers/Bundle/Application/") else { return nil }
+            let udid = String(p.path[r.upperBound...].prefix { $0 != "/" })
+            guard roots[udid] != nil else { return nil }
+            let hit = connected(p.pid).intersection(ports)
+            guard !hit.isEmpty else { return nil }
+            return App(udid: udid, name: (p.path as NSString).lastPathComponent, pid: p.pid, ports: hit.sorted())
+        }
+    }
+
     /// The answer of `xcrun simctl list devices booted -j`, as booted simulators without their memory.
     public static func parse(_ data: Data) -> [BootedSimulator]? {
         guard let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let all = j["devices"] as? [String: [[String: Any]]] else { return nil }

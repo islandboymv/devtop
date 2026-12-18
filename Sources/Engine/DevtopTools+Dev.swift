@@ -7,7 +7,7 @@ extension DevtopTools {
         let folder: [String: any Sendable] = ["type": "string", "description": "The folder you are working in; Devtop picks the project it belongs to."]
         let app: [String: any Sendable] = ["type": "string", "description": "In a monorepo, one app: a part's name (api) or its folder (backend). Leave out for all of them."]
         return [
-            MCPTool("run_tests", "Run a project's tests the way the developer set them up (each app's, in a monorepo), and say what passed and what failed: each failure with its test, file:line and message. Use failed_only to run only the tests that failed last time, after a fix.",
+            MCPTool("run_tests", "Run a project's tests the way the developer set them up (each app's, in a monorepo, plus Playwright, Cypress and e2e suites anywhere in it; a suite that starts its own servers on the parts' ports runs only when named as part), and say what passed and what failed: each failure with its test, file:line and message. Use failed_only to run only the tests that failed last time, after a fix.",
                     concurrent: 1, properties: ["project": project, "folder": folder, "part": app,
                                                 "failed_only": ["type": "boolean", "description": "Run only the tests that failed in the last run."],
                                                 "filter": ["type": "string", "description": "Run only tests whose name contains this (for pytest and RSpec: a test file or node id)."],
@@ -28,7 +28,7 @@ extension DevtopTools {
                                  "audit": ["type": "boolean", "description": "Also audit the packages for known security problems (slower; uses the network)."]]) { a in
                 try projectHealth(a, env)
             },
-            MCPTool("list_jobs", "A Laravel project's background work: whether a queue worker and the scheduler run, failed jobs, and what the scheduler runs next. Also the tasks Devtop runs on a timer for the project.",
+            MCPTool("list_jobs", "A project's background work. Laravel: whether a queue worker and the scheduler run, failed jobs, and what the scheduler runs next. Python: the workers its code needs (Celery, RQ, Dramatiq, arq, Huey) and whether a part runs each, its timed jobs (APScheduler, Celery beat, schedule) with how often, and settings they read that .env doesn't set. Also the tasks Devtop runs on a timer for the project.",
                     properties: ["project": project, "folder": folder, "part": app]) { a in
                 try listJobs(a, env)
             },
@@ -111,7 +111,7 @@ extension DevtopTools {
 
     static func runTests(_ a: [String: Any], _ env: Env, _ call: MCPCall) throws -> String {
         let root = try projectRoot(a, env)
-        let all = TestDetect.plans(root)
+        let all = TestDetect.plans(root, ports: Set(env.stacks().first { $0.root == root }?.parts.flatMap(\.ports) ?? []))
         if all.isEmpty { throw ToolFailure("No tests found in \(root). The developer can set the command on the project's Tests tab in Devtop.") }
         let folders = try pickFolders(all.map(\.folder), root: root, a, env)
         let plans = all.filter { folders.contains($0.folder) }
@@ -123,6 +123,11 @@ extension DevtopTools {
         for plan in plans {
             if call.isCancelled { throw ToolFailure("Cancelled.") }
             let label = name(root, plan.folder), key = TestFile.key(root, plan.folder)
+            // A suite that starts its own servers on the parts' ports runs only when asked for by name.
+            if let note = plan.note, plans.count > 1 || a.string("part") == nil {
+                out.append("\(label) (\(plan.command)): skipped. \(note) To run it anyway, give part \"\(plan.folder)\".")
+                continue
+            }
             var only: [TestFailure] = []
             if failedOnly {
                 only = last[key]?.report?.failures ?? []
@@ -435,6 +440,7 @@ extension DevtopTools {
                 out += tasks.map { "  \($0.cron)  \($0.command) · next \($0.next)" }
             }
         }
+        out += pythonJobs(root, stack: st, running: running, open: open, procs: env.procs())
         // Tasks Devtop itself runs on a timer for this project.
         let own = TaskFile.load().filter { $0.root == root }
         if !own.isEmpty {
@@ -450,8 +456,37 @@ extension DevtopTools {
                 out.append(line)
             }
         }
-        if out.isEmpty { return "\((root as NSString).lastPathComponent) has no background jobs Devtop knows about: it isn't a Laravel app and has no scheduled tasks in Devtop." }
+        if out.isEmpty { return "\((root as NSString).lastPathComponent) has no background jobs Devtop knows about: no Laravel queue or scheduler, no Python workers or timed jobs (Celery, RQ, Dramatiq, arq, Huey, APScheduler, schedule), and no scheduled tasks in Devtop." }
         return out.joined(separator: "\n")
+    }
+
+    /// The Python apps' workers and timed jobs, for list_jobs.
+    static func pythonJobs(_ root: String, stack st: Stack?, running: [StackRunner.Started], open: Set<UInt16>, procs: [Proc] = []) -> [String] {
+        var out: [String] = []
+        for r in PythonJobs.reports(root, parts: st?.parts ?? []) {
+            out.append("── \(name(root, r.folder)) (Python)")
+            func up(_ p: StackPart) -> Bool { running.contains { $0.root == root && $0.part == p.name } || (p.port.map(open.contains) ?? false) || PythonJobs.running(p, folder: r.folder, root: root, procs: procs) }
+            for runner in r.runners {
+                if let p = PythonJobs.part(runner, folder: r.folder, in: st) {
+                    out.append("\(runner.title): part \(p.name), \(up(p) ? "running" : "not running (start it with start_project, part \(p.name))")")
+                } else {
+                    out.append("\(runner.title): no part runs it, so \(runner.why). Add a part with update_project: `\(runner.command)` in \(r.folder.isEmpty ? "the project folder" : r.folder).")
+                }
+            }
+            if let s = r.scheduler {
+                var head = "Timed jobs (\(s))"
+                if r.inProcess {
+                    if let p = PythonJobs.appPart(folder: r.folder, in: st) { head += ": they run inside part \(p.name), which is \(up(p) ? "running" : "not running")" }
+                    else { head += ": they run inside the app, while it runs" }
+                }
+                out.append(head + (r.jobs.isEmpty ? "." : ":"))
+                out += r.jobs.map { "  \($0.name) · \($0.when) · \($0.file)" }
+            }
+            if !r.unset.isEmpty {
+                out.append("Settings the job code reads that .env doesn't set, so the code's defaults apply (a switch left off keeps the jobs from running): " + r.unset.joined(separator: ", "))
+            }
+        }
+        return out
     }
 
     static func retryFailedJobs(_ a: [String: Any], _ env: Env) throws -> String {

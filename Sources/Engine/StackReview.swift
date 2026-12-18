@@ -17,6 +17,24 @@ public enum StackReview {
     /// Background parts (a scheduler, a queue worker, a websocket server) the code needs and the saved project lacks.
     /// Not what you said isn't needed, and not what another part or one of Devtop's timed tasks already does.
     public static func missing(_ s: Stack, registry: PortRegistry? = nil, taken: Set<UInt16> = [], tasks: [ScheduledTask] = TaskFile.load()) -> [Missing] {
+        laravel(s, registry: registry, taken: taken, tasks: tasks) + python(s)
+    }
+    /// Python workers the code needs (Celery, RQ, Dramatiq, arq, Huey) in an app the project runs, with no part running them.
+    static func python(_ s: Stack) -> [Missing] {
+        Set(s.parts.map(\.folder)).sorted().flatMap { f -> [Missing] in
+            let dir = f.isEmpty ? s.root : s.root + "/" + f
+            guard PythonJobs.isApp(dir) else { return [] }
+            return PythonJobs.read(dir, folder: f).runners.compactMap { r in
+                guard PythonJobs.part(r, folder: f, in: s) == nil else { return nil }
+                let slug = r.title.lowercased().replacingOccurrences(of: " ", with: "-")
+                var name = f.isEmpty ? slug : (f as NSString).lastPathComponent + "-" + slug
+                if s.parts.contains(where: { $0.name == name }) { name += "-2" }
+                let m = Missing(part: StackPart(name: name, folder: f, command: r.command), why: "\(f.isEmpty ? s.name : f): \(r.why)")
+                return s.notNeeded?.contains(m.key) == true ? nil : m
+            }
+        }
+    }
+    static func laravel(_ s: Stack, registry: PortRegistry?, taken: Set<UInt16>, tasks: [ScheduledTask]) -> [Missing] {
         let mine = tasks.filter { $0.root == s.root && $0.enabled }
         return StackSuggest.parts(root: s.root, registry: registry, taken: taken.union(s.parts.flatMap(\.ports))).compactMap { p in
             guard let words = kinds.first(where: { k in k.contains { p.command.contains($0) } }),

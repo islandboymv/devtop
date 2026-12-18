@@ -47,7 +47,7 @@ The server speaks MCP over stdio. When Devtop is updated, connected agents move 
 
 | Tool | What it does | Changes something |
 |---|---|---|
-| `list_projects` | Saved projects and their parts: command, port, whether each is running, and its local address |  |
+| `list_projects` | Saved projects and their parts: command, port, whether each is running, its local address, parts the code needs that aren't set up, and the app a booted simulator runs from it |  |
 | `start_project` | Start a project, or one part, the way it was set up | Yes |
 | `stop_project` | Stop a project, or one part | Yes |
 | `restart_project` | Stop and start again, for example after changing `.env` | Yes |
@@ -103,7 +103,7 @@ The server speaks MCP over stdio. When Devtop is updated, connected agents move 
 
 | Tool | What it does | Changes something |
 |---|---|---|
-| `run_tests` | Run a project's tests; each failure comes with its file, line and message |  |
+| `run_tests` | Run a project's tests (each app's, plus Playwright, Cypress and e2e suites anywhere in it); each failure comes with its file, line and message. A suite that starts its own servers on the project's ports runs only when asked for by name |  |
 | `last_test_results` | The last results, without running anything |  |
 | `set_smoke` | Save addresses a project should answer, and how | Yes |
 | `smoke_project` | Ask each of those addresses once |  |
@@ -116,7 +116,7 @@ The server speaks MCP over stdio. When Devtop is updated, connected agents move 
 | `fill_env_from_example` | Create `.env`, or add what it lacks; nothing existing is changed | Yes |
 | `list_databases` | The databases a project uses, and whether they are running; never passwords |  |
 | `query_database` | Run one read-only query on PostgreSQL or MySQL |  |
-| `list_jobs` | Queue workers, schedules and failed jobs |  |
+| `list_jobs` | Background work: Laravel queue workers, schedules and failed jobs; Python workers (Celery, RQ, Dramatiq, arq, Huey) and timed jobs (APScheduler, Celery beat, schedule), with the settings they read that .env doesn't set |  |
 | `retry_failed_jobs` | Send failed Laravel jobs back to the queue | Yes |
 
 ### Git and CI/CD
@@ -125,7 +125,7 @@ The server speaks MCP over stdio. When Devtop is updated, connected agents move 
 |---|---|---|
 | `git_status` | Branch, changed files, and what is to push or pull |  |
 | `save_checkpoint` | Save uncommitted work without touching the branch or staged files | Yes |
-| `ci_status` | GitHub Actions: what is running, and how the last runs ended |  |
+| `ci_status` | GitHub Actions: what is running, and how the last runs ended; then where the project goes live (a server over SSH, Vercel, Railway, Fly, Firebase, Expo EAS, GitHub Pages…) and the addresses it serves |  |
 | `read_ci_log` | The lines around what went wrong in a run |  |
 
 ## Fix with Agent

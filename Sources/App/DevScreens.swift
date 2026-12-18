@@ -1023,6 +1023,8 @@ struct ProjectPage: View {
     private var name: String { (root as NSString).lastPathComponent }
     /// The project's Laravel apps, as folders in it ("" is the project itself), read when the page opens.
     @State private var laravelApps: [String] = []
+    /// Its Python apps' workers and timed jobs.
+    @State private var pythonJobs: [PythonJobs.Report] = []
     private var laravel: Bool { !laravelApps.isEmpty }
     /// PHP in the project or in one of its parts' folders.
     private var php: Bool {
@@ -1111,7 +1113,11 @@ struct ProjectPage: View {
                             }
                             PublicLinks(model: model, tunnels: model.digests.digest.tunnels, servers: servers, shares: model.shares, live: model.live, only: projectPorts)
                             if Module.docker.isOn { ContainersBlock(model: model, store: model.docker, domains: model.domains, only: root) }
+                            if Module.simulators.isOn, let procs = model.live.snapshot?.procs, !Simulators.roots(procs).isEmpty, let st = stack {
+                                SimulatorsBlock(model: model, parts: Dictionary(st.parts.compactMap { p in p.port.map { ($0, p.name) } }, uniquingKeysWith: { a, _ in a }))
+                            }
                             BranchPreviewsRow(model: model, stacks: stacks, root: root)
+                            DeployTargetsCard(root: root)
                         }
                     case .git: GitTab(project: root, model: model, stacks: stacks)
                     case .health: HealthCard(root: root, model: model, stacks: stacks)
@@ -1119,6 +1125,7 @@ struct ProjectPage: View {
                     case .jobs:
                         VStack(alignment: .leading, spacing: Metrics.section) {
                             ForEach(laravelApps, id: \.self) { JobsCard(root: root, folder: $0, model: model, stacks: stacks) }
+                            ForEach(pythonJobs, id: \.folder) { PythonJobsCard(root: root, report: $0, model: model, stacks: stacks) }
                             TasksCard(root: root, model: model)
                         }
                     case .dumps: DumpsCard(root: root, model: model, stacks: stacks)
@@ -1132,7 +1139,7 @@ struct ProjectPage: View {
                 .frame(maxWidth: .infinity, alignment: .topLeading)
                 VStack(spacing: Metrics.gap) { Later {
                     ProjectGlance(root: root, model: model, tabs: tabs, health: model.healthSummary, traffic: model.traffic, jobs: jobs, routes: routes,
-                                  databases: databases, agents: agents, git: git, processes: usage?.procs.count ?? 0, ports: projectPorts) { select($0) }
+                                  databases: databases, agents: agents, git: git, processes: usage?.procs.count ?? 0, ports: projectPorts, python: pythonJobs) { select($0) }
                     if Module.databases.isOn { ProjectDatabases(root: root, usage: databases, model: model) }
                 } }
             }
@@ -1150,6 +1157,9 @@ struct ProjectPage: View {
         .task(id: "\(root)|\(current == .overview)") {
             let apps = Demo.on ? (root == Demo.api ? [""] : []) : await Task.detached { [root] in LaravelJobs.folders(root) }.value
             if apps != laravelApps { laravelApps = apps }
+            let parts = stack?.parts ?? []
+            let py = Demo.on ? Demo.pythonJobs(root) : await Task.detached { [root] in PythonJobs.reports(root, parts: parts) }.value
+            if py != pythonJobs { pythonJobs = py }
             if apps.isEmpty { jobs = nil } else { jobs = await JobsSummary.load(root, stack: stack, stacks: stacks, procs: procs) } }
         .sheet(isPresented: $previewing) { BranchPreviewSheet(model: model, stacks: stacks, root: root, stack: stack) }
         .sheet(isPresented: $addingService) { AddServiceSheet(model: model, root: root) }

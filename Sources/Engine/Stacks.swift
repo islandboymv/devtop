@@ -214,6 +214,16 @@ public enum StackSuggest {
             } else if fm.fileExists(atPath: dir + "/manage.py") {
                 let p = take(words + ["backend", "api", "django", "app"], api: true)
                 parts.append(.init(name: folder.isEmpty ? "app" : name, folder: folder, command: "python manage.py runserver" + (p.map { " \($0)" } ?? ""), port: p))
+            } else if PythonJobs.isApp(dir), PythonJobs.webCommand(dir, port: nil) != nil {
+                let p = take(words + ["backend", "api", "fastapi", "flask", "python", "app"], api: true)
+                if let c = PythonJobs.webCommand(dir, port: p) { parts.append(.init(name: folder.isEmpty ? "app" : name, folder: folder, command: c, port: p)) }
+            }
+            // A Python app's workers (Celery, RQ, Dramatiq, arq, Huey) each run as a part of their own.
+            if PythonJobs.isApp(dir), !fm.fileExists(atPath: dir + "/artisan") {
+                for r in PythonJobs.read(dir, folder: folder).runners {
+                    let slug = r.title.lowercased().replacingOccurrences(of: " ", with: "-")
+                    parts.append(.init(name: folder.isEmpty ? slug : name + "-" + slug, folder: folder, command: r.command))
+                }
             }
             return parts
         }
@@ -260,9 +270,21 @@ public enum StackSuggest {
             }.map { rel.isEmpty ? $0 : rel + "/" + $0 }
         }
         let top = dirs("")
-        let grouped = ["apps", "packages", "services"].filter(top.contains)
+        // apps/, packages/ and services/ hold apps; so does any folder that isn't one itself but has apps in it (mobile/ios-app).
+        // Not a store of copies, though (logto/logto-1.40.1, logto-1.41.0…), and not a folder of many unrelated apps.
+        func holdsApps(_ f: String) -> Bool {
+            guard !isApp(root + "/" + f) else { return false }
+            let kids = dirs(f), apps = kids.filter { isApp(root + "/" + $0) }
+            let copies = kids.contains { ($0 as NSString).lastPathComponent.firstMatch(of: #/\d+\.\d+/#) != nil }
+            return (1...4).contains(apps.count) && !copies
+        }
+        let grouped = top.filter { f in ["apps", "packages", "services"].contains(f) || holdsApps(f) }
         return top.filter { !grouped.contains($0) } + grouped.flatMap(dirs)
     }
+    /// The files that make a folder an app of its own.
+    public static let manifests = ["package.json", "composer.json", "artisan", "manage.py", "pyproject.toml", "requirements.txt", "Pipfile", "setup.py",
+                                   "go.mod", "Cargo.toml", "Gemfile", "Package.swift", "pubspec.yaml"]
+    public static func isApp(_ dir: String) -> Bool { manifests.contains { FileManager.default.fileExists(atPath: dir + "/" + $0) } }
     static func script(_ dir: String, _ name: String) -> String? {
         guard let d = FileManager.default.contents(atPath: dir + "/package.json"),
               let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any], let s = j["scripts"] as? [String: Any] else { return nil }

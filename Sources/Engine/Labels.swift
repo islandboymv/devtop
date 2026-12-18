@@ -117,6 +117,12 @@ public enum RuntimeLabel {
         // Next.js and others rewrite argv[0], for example "next-server (v16)".
         if first.hasPrefix("next-server") { return "Next server" }
         var rest = Array(args.dropFirst())
+        // `python -c <code>`: the code is no name. multiprocessing starts its workers this way (uvicorn --reload, Celery…).
+        if base.hasPrefix("python"), let c = rest.firstIndex(of: "-c") {
+            let code = rest.index(after: c) < rest.endIndex ? rest[rest.index(after: c)] : ""
+            if code.contains("multiprocessing.resource_tracker") { return "Python resource tracker" }
+            return code.contains("multiprocessing") ? "Python worker" : "Python script"
+        }
         if base.hasPrefix("python"), rest.first == "-m" { rest.removeFirst() }
         while let f = rest.first, f.hasPrefix("-") { rest.removeFirst() }
         guard let script = rest.first else { return name }
@@ -144,7 +150,7 @@ public enum RuntimeLabel {
 
     /// The Python environment a process runs from: "~/dev/api/.venv", "conda: ml", "pyenv 3.12.4", "Poetry: api-x1y2"…
     /// nil when it isn't Python or runs from the system's own. Reads only the command line, and one pyvenv.cfg.
-    public static func pythonEnvironment(path: String, command: String, home: String = NSHomeDirectory()) -> String? {
+    public static func pythonEnvironment(path: String, command: String, cwd: String = "", home: String = NSHomeDirectory()) -> String? {
         let words = command.split(separator: " ").prefix(2).map(String.init)
         let interpreter = ([path] + words.prefix(1)).contains { ($0 as NSString).lastPathComponent.lowercased().hasPrefix("python") }
         guard interpreter else { return nil }
@@ -169,7 +175,30 @@ public enum RuntimeLabel {
                 if !root.isEmpty, FileManager.default.fileExists(atPath: root + "/pyvenv.cfg") { return short(root) }
             }
         }
+        // macOS's framework Python (Homebrew's, python.org's) starts again as Python.app, so a venv's
+        // `.venv/bin/python` no longer shows in the command. A venv in the folder it runs in, made for the same
+        // Python version, is the one. (Its environment would say for sure, but Devtop never reads that.)
+        guard cwd.count > 1, let running = version(in: words.first ?? path) ?? version(in: path) else { return nil }
+        for name in [".venv", "venv", "env", ".env"] {
+            let root = cwd + "/" + name
+            guard let cfg = try? String(contentsOfFile: root + "/pyvenv.cfg", encoding: .utf8) else { continue }
+            let made = cfg.split(separator: "\n").first { $0.hasPrefix("version") }.flatMap { l in l.split(separator: "=").last }
+                .map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
+            if made == running || made.hasPrefix(running + ".") { return short(root) }
+        }
         return nil
+    }
+
+    /// "3.12" from a Python's path: …/Versions/3.12/…, or a name such as python3.12.
+    static func version(in path: String) -> String? {
+        if let r = path.range(of: "/Versions/") {
+            let v = path[r.upperBound...].prefix { $0.isNumber || $0 == "." }
+            if v.contains(".") { return String(v) }
+        }
+        let name = (path as NSString).lastPathComponent.lowercased()
+        guard name.hasPrefix("python") else { return nil }
+        let v = name.dropFirst(6).prefix { $0.isNumber || $0 == "." }
+        return v.contains(".") ? String(v) : nil
     }
 
     /// "com.apple.WebKit.WebContent" → "WebKit Web Content"; nil for names that aren't reverse-domain.

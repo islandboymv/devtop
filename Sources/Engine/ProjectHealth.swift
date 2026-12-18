@@ -85,9 +85,21 @@ public enum ProjectHealth {
     public static func all(_ root: String, parts: [StackPart]) -> [(check: Check, folder: String)] {
         folders(root, parts: parts).flatMap { f -> [(check: Check, folder: String)] in
             let dir = f.isEmpty ? root : root + "/" + f
-            var checks = files(dir, env: EnvCheck.check(dir) { EnvCheck.installed($0, in: dir) }, project: root)
-            // Run in containers, an app uses the packages and versions inside them, not this Mac's.
             let here = parts.filter { $0.folder == f }
+            // Settings a saved part gives its command count as set: Devtop passes them when it starts the part.
+            var env = EnvCheck.check(dir) { EnvCheck.installed($0, in: dir) }
+            let given = Set(here.flatMap { $0.env?.keys.map { $0 } ?? [] })
+            var covered: String?
+            if !given.isEmpty, let ex = env.example {
+                env.missing.removeAll(where: given.contains)
+                let wanted = (try? String(contentsOfFile: dir + "/" + ex, encoding: .utf8)).map(EnvCheck.keys) ?? []
+                if !env.hasEnv, !wanted.isEmpty, wanted.allSatisfy(given.contains) { covered = ex; env.example = nil }
+            }
+            var checks = files(dir, env: env, project: root)
+            if let ex = covered {
+                checks.insert(Check(id: "env", title: ".env", detail: "None needed: its part in Devtop sets everything \(ex) names", ok: true), at: 0)
+            }
+            // Run in containers, an app uses the packages and versions inside them, not this Mac's.
             if !here.isEmpty, here.allSatisfy({ $0.command.hasPrefix("docker ") || $0.command.hasPrefix("docker-compose ") }) {
                 checks.removeAll { ["node", "composer", "python", "ruby"].contains($0.id) || $0.id.hasPrefix("version-") }
             }

@@ -212,6 +212,9 @@ public enum DevtopTools {
         let open = Set(procs.flatMap { $0.listeners.map(\.port) })
         var out: [String] = []
         let stacks = env.stacks().sorted { $0.name.lowercased() < $1.name.lowercased() }
+        // Apps in booted simulators talking to a part (an Expo or React Native app to Metro), and the simulators' names.
+        let simApps = Simulators.apps(procs, ports: open)
+        let sims = simApps.isEmpty ? [:] : Dictionary((Simulators.booted(procs: procs) ?? []).map { ($0.udid, "\($0.name) (\($0.runtime))") }, uniquingKeysWith: { a, _ in a })
         for st in stacks {
             let needed = StartOrder.dependents(of: st.root, stacks: stacks)
             let up = st.parts.contains { $0.port.map(open.contains) ?? false } || env.running().contains { $0.root == st.root }
@@ -225,6 +228,9 @@ public enum DevtopTools {
                 else { line += started.contains(p.name) ? " running" : " not running" } // a worker: Devtop started it, or not
                 if let r = routes.first(where: { $0.enabled && $0.localPort == p.port && p.port != nil }) { line += " · \(r.secure ? "https" : "http")://\(r.sampleHost)" }
                 line += " · \(p.folder.isEmpty ? "" : p.folder + ": ")\(p.command)" + order(p)
+                for a in simApps where p.ports.contains(where: a.ports.contains) {
+                    line += " · app \(a.name) is open on the \(sims[a.udid] ?? "booted") simulator, connected to it"
+                }
                 let users = needed.filter { $0.on.part.name == p.name }.map(\.node.label)
                 if !users.isEmpty { line += " · " + users.joined(separator: ", ") + " \(users.count == 1 ? "starts" : "start") after it" }
                 out.append(line)

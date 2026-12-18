@@ -150,3 +150,39 @@ struct CIGlance: View {
         }
     }
 }
+
+/// Where the project goes live, read from its workflows, platform files and web server config. Shown under CI/CD.
+struct DeployTargetsCard: View {
+    let root: String
+    @State private var targets: [DeployTargets.Target] = []
+    var body: some View {
+        Group {
+            if !targets.isEmpty {
+                SectionCard("Goes live on", detail: "\(targets.count)") {
+                    VStack(spacing: 0) {
+                        ForEach(targets) { t in
+                            HoverRow(last: t.id == targets.last?.id) {
+                                Image(systemName: t.name.hasPrefix("A server") ? "server.rack" : t.name.contains("Expo") ? "iphone" : "cloud")
+                                    .foregroundStyle(.secondary).frame(width: Metrics.icon)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(t.name).lineLimit(1)
+                                    Text(t.via).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                    if !t.addresses.isEmpty {
+                                        HStack(spacing: 8) {
+                                            ForEach(t.addresses.prefix(4), id: \.self) { a in
+                                                if let u = URL(string: "https://" + a) { Link(a, destination: u).font(.caption) }
+                                            }
+                                            if t.addresses.count > 4 { Text("+\(t.addresses.count - 4)").font(.caption).foregroundStyle(.secondary) }
+                                        }.lineLimit(1)
+                                    }
+                                }
+                                Spacer()
+                            }
+                        }
+                    }
+                }
+            } else { Color.clear.frame(height: 0) }
+        }
+        .task(id: root) { targets = Demo.on ? [] : await Task.detached { [root] in DeployTargets.find(root) }.value }
+    }
+}

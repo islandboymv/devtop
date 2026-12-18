@@ -280,6 +280,21 @@ final class DevToolsTests: XCTestCase {
         XCTAssertEqual(DBTools.backups(s, db).count, 2) // the backup, and the copy taken before restoring
     }
 
+    /// A part that sets what .env.example names needs no .env; keys it sets aren't missing (seen on a real Expo app).
+    func testPartSettingsCountAsSet() throws {
+        let root = tmp() + "/partenv-\(UUID().uuidString)", app = root + "/mobile"
+        try FileManager.default.createDirectory(atPath: app, withIntermediateDirectories: true)
+        try "EXPO_PUBLIC_API_URL=https://api.example.com\n".write(toFile: app + "/.env.example", atomically: true, encoding: .utf8)
+        func env(_ parts: [StackPart]) -> ProjectHealth.Check? { ProjectHealth.all(root, parts: parts).first { $0.folder == "mobile" && $0.check.id == "env" }?.check }
+        XCTAssertEqual(env([StackPart(name: "mobile", folder: "mobile", command: "npm start")])?.ok, false, "nothing sets it")
+        let set = env([StackPart(name: "mobile", folder: "mobile", command: "npm start", env: ["EXPO_PUBLIC_API_URL": "http://localhost:8100"])])
+        XCTAssertEqual(set?.ok, true); XCTAssertEqual(set?.fix, nil, "never offers to copy the example, which may point at production")
+        try "EXPO_PUBLIC_API_URL=https://api.example.com\nSENTRY_DSN=\n".write(toFile: app + "/.env.example", atomically: true, encoding: .utf8)
+        try "OTHER=1\n".write(toFile: app + "/.env", atomically: true, encoding: .utf8)
+        let some = env([StackPart(name: "mobile", folder: "mobile", command: "npm start", env: ["EXPO_PUBLIC_API_URL": "x"])])
+        XCTAssertEqual(some?.ok, false); XCTAssertTrue(some?.detail.contains("SENTRY_DSN") ?? false); XCTAssertFalse(some?.detail.contains("EXPO_PUBLIC") ?? true)
+    }
+
     func testEnvCheck() throws {
         XCTAssertTrue(EnvCheck.satisfies("20.11.0", "20")); XCTAssertFalse(EnvCheck.satisfies("22.3.0", "20"))
         XCTAssertTrue(EnvCheck.satisfies("8.3.4", "^8.2")); XCTAssertFalse(EnvCheck.satisfies("8.1.0", "^8.2")); XCTAssertFalse(EnvCheck.satisfies("9.0.0", "^8.2"))

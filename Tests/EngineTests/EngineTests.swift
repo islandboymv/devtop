@@ -41,6 +41,11 @@ final class EngineTests: XCTestCase {
         XCTAssertEqual(l("python3.12", "/w/nb/.venv/bin/jupyter", "lab", "--no-browser"), "JupyterLab")
         XCTAssertEqual(l("python3.12", "/w/nb/.venv/bin/jupyter-notebook"), "Jupyter Notebook")
         XCTAssertEqual(l("python3.12", "/w/nb/.venv/bin/jupyter", "notebook"), "Jupyter Notebook")
+        // uvicorn --reload's worker, as macOS shows it.
+        XCTAssertEqual(l("Python", "/opt/homebrew/Cellar/python@3.12/3.12.16/Frameworks/Python.framework/Versions/3.12/Resources/Python.app/Contents/MacOS/Python",
+                         "-c", "from multiprocessing.spawn import spawn_main; spawn_main(tracker_fd=5, pipe_handle=7)", "--multiprocessing-fork"), "Python worker")
+        XCTAssertEqual(l("python3", "-c", "from multiprocessing.resource_tracker import main;main(4)"), "Python resource tracker")
+        XCTAssertEqual(l("python3", "-c", "print(1)"), "Python script")
     }
 
     /// The details panel says which environment a Python process runs from (issue #6).
@@ -63,6 +68,12 @@ final class EngineTests: XCTestCase {
         XCTAssertEqual(env("/Users/x/.local/pipx/venvs/jupyterlab/bin/python /Users/x/.local/bin/jupyter-lab"), "pipx: jupyterlab")
         XCTAssertEqual(env("/Users/x/.local/share/uv/tools/ruff/bin/python -m ruff"), "uv tool: ruff")
         XCTAssertNil(env("/usr/bin/python3 script.py"), "the system's own Python has no environment to name")
+        // A venv's python restarted as Homebrew's Python.app: the venv in its folder, made for that version.
+        let app = "/opt/homebrew/Cellar/python@3.12/3.12.16/Frameworks/Python.framework/Versions/3.12/Resources/Python.app/Contents/MacOS/Python"
+        try "version = 3.12.13\n".write(toFile: dir + "/.venv/pyvenv.cfg", atomically: true, encoding: .utf8)
+        XCTAssertEqual(RuntimeLabel.pythonEnvironment(path: app, command: app + " -m uvicorn main:app", cwd: dir, home: home), dir + "/.venv")
+        try "version = 3.11.9\n".write(toFile: dir + "/.venv/pyvenv.cfg", atomically: true, encoding: .utf8)
+        XCTAssertNil(RuntimeLabel.pythonEnvironment(path: app, command: app + " -m uvicorn main:app", cwd: dir, home: home), "a venv for another Python isn't this one's")
         XCTAssertNil(RuntimeLabel.pythonEnvironment(path: "/usr/local/bin/node", command: "node /Users/x/miniconda3/bin/server.js", home: home), "not Python")
     }
 

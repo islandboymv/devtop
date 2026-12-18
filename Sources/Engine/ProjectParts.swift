@@ -48,8 +48,7 @@ public struct ProjectPart: Sendable, Equatable, Identifiable {
     /// Folders with a manifest of their own, up to two levels down; the root alone when there are none.
     public static func read(_ root: String) -> [ProjectPart] {
         let fm = FileManager.default
-        let manifests = ["package.json", "composer.json", "artisan", "manage.py", "pyproject.toml", "go.mod", "Cargo.toml", "Gemfile", "Package.swift", "pubspec.yaml"]
-        func isApp(_ dir: String) -> Bool { manifests.contains { fm.fileExists(atPath: dir + "/" + $0) } }
+        func isApp(_ dir: String) -> Bool { StackSuggest.isApp(dir) }
         var folders = StackSuggest.subfolders(root).filter { isApp(root + "/" + $0) }
         // A package.json at the root that only holds the workspace tooling isn't a part of its own.
         if folders.isEmpty || (isApp(root) && !fm.fileExists(atPath: root + "/package.json")) || hasOwnApp(root) { folders.insert("", at: 0) }

@@ -15,7 +15,7 @@ extension DevtopTools {
                                                 "not_needed": ["type": "boolean", "description": "Don't add it; stop mentioning it."]]) { a in try addMissing(a, env) },
             MCPTool("git_status", "Each repository of a project: its branch, what is to push or pull, changed files, and the latest commit. In a monorepo, also which apps changed. Reads only what is on this Mac; nothing is fetched.",
                     properties: ["project": project, "folder": folder]) { a in try gitStatus(a, env) },
-            MCPTool("ci_status", "A project's CI/CD on GitHub: what runs now and the step it is on, how each workflow's latest run ended and where a failed one stopped, what other services (Vercel) said, and the branch's pull request. Use it after a push. Asks GitHub through the developer's gh.",
+            MCPTool("ci_status", "A project's CI/CD on GitHub: what runs now and the step it is on, how each workflow's latest run ended and where a failed one stopped, what other services (Vercel) said, and the branch's pull request; then where the project goes live (servers over SSH, Vercel, Railway, Fly, Firebase, Expo EAS…) and the public addresses its web server config serves. Use it after a push. Asks GitHub through the developer's gh.",
                     properties: ["project": project, "folder": folder, "repository": repo]) { a in try ciStatus(a, env) },
             MCPTool("read_ci_log", "What a GitHub Actions run printed: for a failed one the lines around what went wrong, for one still running the output of the steps that have ended so far (GitHub shares a step's output when it ends).",
                     properties: ["project": project, "folder": folder, "repository": repo,
@@ -110,7 +110,15 @@ extension DevtopTools {
     private static func span(_ t: TimeInterval) -> String { let s = Int(t); return s < 60 ? "\(s)s" : s < 3600 ? "\(s / 60)m \(s % 60)s" : "\(s / 3600)h \(s % 3600 / 60)m" }
     static func ciStatus(_ a: [String: Any], _ env: Env) throws -> String {
         let all = try states(a, env), on = all.filter { CIRepo($0.web) != nil }
-        guard !on.isEmpty else { throw ToolFailure("None of its repositories is on GitHub, the only host whose CI/CD Devtop reads.") }
+        let root = try projectRoot(a, env)
+        let targets = DeployTargets.find(root)
+        let live = targets.isEmpty ? "" : "\nGoes live on (from its own files):\n" + targets.map { t in
+            "  • \(t.name) · \(t.via)" + (t.addresses.isEmpty ? "" : " · serves " + t.addresses.joined(separator: ", "))
+        }.joined(separator: "\n")
+        guard !on.isEmpty else {
+            if !live.isEmpty { return "None of its repositories is on GitHub, the only host whose CI/CD Devtop reads." + live }
+            throw ToolFailure("None of its repositories is on GitHub, the only host whose CI/CD Devtop reads.")
+        }
         return on.map { (s: GitState) -> String in
             let repo = CIRepo(s.web)!, head = "\(s.repo.name) (\(repo.path)), branch \(s.branch ?? "none")"
             do {
@@ -130,7 +138,7 @@ extension DevtopTools {
                 if s.ahead > 0 { l.append("  \(s.ahead) commits aren't pushed, so nothing above is about them") }
                 return l.joined(separator: "\n")
             } catch { return head + "\n  " + error.localizedDescription }
-        }.joined(separator: "\n")
+        }.joined(separator: "\n") + live
     }
     static func ciLog(_ a: [String: Any], _ env: Env) throws -> String {
         let on = try states(a, env).compactMap { s in CIRepo(s.web).map { (s, $0) } }

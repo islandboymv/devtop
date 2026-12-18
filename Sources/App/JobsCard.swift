@@ -127,3 +127,94 @@ struct JobsCard: View {
         act { LaravelJobs.flush(dir) } done: { "Cleared the failed jobs." }
     }
 }
+
+/// A Python app's background work: the workers its code needs, with Add and Start when no part runs one, and the
+/// jobs it runs on a timer, with how often and the settings they read that .env leaves unset.
+struct PythonJobsCard: View {
+    let root: String
+    let report: PythonJobs.Report
+    let model: Model
+    @ObservedObject var stacks: StackStore
+    @State private var note: String?
+    private var stack: Stack? { stacks.stacks.first { $0.root == root } }
+
+    var body: some View {
+        SectionCard("Background jobs", detail: note ?? (report.folder.isEmpty ? "Python" : report.folder)) {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(report.runners) { r in
+                    HoverRow(last: report.scheduler == nil && report.unset.isEmpty && r.id == report.runners.last?.id) { runner(r) }
+                }
+                if let s = report.scheduler {
+                    HoverRow(last: report.jobs.isEmpty && report.unset.isEmpty) { timers(s) }
+                    ForEach(report.jobs) { j in
+                        HoverRow(last: report.unset.isEmpty && j.id == report.jobs.last?.id) {
+                            Image(systemName: "clock").foregroundStyle(.secondary).frame(width: Metrics.icon)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(j.name).font(.callout.monospaced()).lineLimit(1)
+                                Text(j.file).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                            }
+                            Spacer(minLength: 8)
+                            Text(j.when).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                    }
+                }
+                if !report.unset.isEmpty {
+                    Notice(symbol: "exclamationmark.triangle", tone: .warning, title: "Settings the jobs read that .env doesn't set",
+                           text: report.unset.joined(separator: ", ") + ". The code's defaults apply, and a switch left off keeps the jobs from running.") {
+                        Button("Open Health") { model.openProject(root, tab: .health) }.linkAction()
+                    }
+                    .padding(Metrics.cardPadding)
+                }
+            }
+        }
+    }
+
+    private func up(_ p: StackPart) -> Bool {
+        let procs = model.live.snapshot?.procs ?? []
+        if case .stopped = stacks.state(p, root, procs: procs) {
+            // A worker started in a terminal runs too: a process in the app's folder with the part's command.
+            return PythonJobs.running(p, folder: report.folder, root: root, procs: procs)
+        }
+        return true
+    }
+
+    @ViewBuilder private func runner(_ r: PythonJobs.Runner) -> some View {
+        let procs = model.live.snapshot?.procs ?? []
+        if let p = PythonJobs.part(r, folder: report.folder, in: stack), let st = stack {
+            Dot(tone: up(p) ? .good : .neutral)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(r.title)
+                Text("Part \(p.name) · \(up(p) ? "running" : "stopped")").font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            if !up(p) { Button("Start") { stacks.start(st, parts: [p], procs: procs) }.smallControls().startAction() }
+        } else {
+            Dot(tone: .warning)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(r.title)
+                Text("No part runs it, so " + r.why).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer()
+            Button("Add and Start") {
+                if Demo.on { note = "Demo mode: nothing is changed."; return }
+                var st = stack ?? Stack(root: root, parts: [])
+                let slug = r.title.lowercased().replacingOccurrences(of: " ", with: "-")
+                let name = report.folder.isEmpty ? slug : (report.folder as NSString).lastPathComponent + "-" + slug
+                let new = StackPart(name: st.parts.contains { $0.name == name } ? name + "-2" : name, folder: report.folder, command: r.command)
+                st.parts.append(new); stacks.save(st)
+                stacks.start(st, parts: [new], procs: procs)
+            }.smallControls().secondaryAction().help("Adds “\(r.command)” to the project's stack, so it starts with the rest")
+        }
+    }
+
+    @ViewBuilder private func timers(_ scheduler: String) -> some View {
+        let host = report.inProcess ? PythonJobs.appPart(folder: report.folder, in: stack) : nil
+        Dot(tone: host.map { up($0) ? .good : .neutral } ?? .neutral)
+        VStack(alignment: .leading, spacing: 1) {
+            Text(report.jobs.count == 1 ? "1 timed job" : "\(report.jobs.count) timed jobs")
+            Text(host.map { "\(scheduler) · inside part \($0.name), \(up($0) ? "running" : "stopped")" } ?? scheduler + ", which runs them")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        Spacer()
+    }
+}

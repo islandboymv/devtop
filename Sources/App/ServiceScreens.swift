@@ -692,19 +692,22 @@ struct LoadedModelsBlock: View {
 /// Booted simulators and the memory each uses, with Shut Down. Shown only while one runs (issue #5).
 struct SimulatorsBlock: View {
     let model: Model
+    /// On a project's page: its parts by port. Only simulators running an app connected to one of them are shown.
+    var parts: [UInt16: String]? = nil
     @State private var sims: [BootedSimulator]?
+    @State private var apps: [Simulators.App] = []
     @State private var busy: Set<String> = []
     @State private var problem: String?
     var body: some View {
         Group {
             if let sims, !sims.isEmpty {
-                SectionCard("Simulators", detail: "\(sims.count)") {
+                SectionCard(parts == nil ? "Simulators" : "Running on simulators", detail: "\(sims.count)") {
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(sims) { s in
                             HoverRow(last: s.id == sims.last?.id) {
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(s.name).lineLimit(1)
-                                    Text(s.processes > 0 ? "\(s.runtime) · \(s.processes) processes" : s.runtime).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                    Text(subtitle(s)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                                 }
                                 Spacer(minLength: 4)
                                 if let m = s.memory { Text(Format.memory(m)).monospacedDigit().foregroundStyle(.secondary) }
@@ -718,9 +721,19 @@ struct SimulatorsBlock: View {
         }
         .task { while !Task.isCancelled { await load(); try? await Task.sleep(for: .seconds(5)) } }
     }
+    private func subtitle(_ s: BootedSimulator) -> String {
+        let mine = apps.filter { $0.udid == s.udid }.map { a in a.name + " → " + a.ports.map { p in parts?[p].map { "\($0) :\(p)" } ?? ":\(p)" }.joined(separator: ", ") }
+        return ([s.runtime] + mine + (s.processes > 0 && parts == nil ? ["\(s.processes) processes"] : [])).joined(separator: " · ")
+    }
     private func load() async {
         let procs = model.live.snapshot?.procs ?? []
-        if let list = await Task.detached(operation: { Simulators.booted(procs: procs) }).value { sims = list }
+        guard !Simulators.roots(procs).isEmpty else { sims = []; apps = []; return }
+        let ports = Set(parts?.keys.map { $0 } ?? [])
+        let found = parts == nil ? [] : await Task.detached { Simulators.apps(procs, ports: ports) }.value
+        if parts != nil, found.isEmpty { sims = []; apps = []; return } // nothing of this project's runs in one
+        guard let list = await Task.detached(operation: { Simulators.booted(procs: procs) }).value else { return }
+        apps = found
+        sims = parts == nil ? list : list.filter { s in found.contains { $0.udid == s.udid } }
     }
     private func shutDown(_ s: BootedSimulator) {
         let a = NSAlert()

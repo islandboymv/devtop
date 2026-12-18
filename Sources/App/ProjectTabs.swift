@@ -127,6 +127,7 @@ struct ProjectGlance: View {
     let git: GitInfo?
     let processes: Int
     var ports: [UInt16] = []
+    var python: [PythonJobs.Report] = []
     let open: (ProjectTab) -> Void
     @State private var snapshots: (count: Int, latest: Date?)?
     /// The agents that worked here before, latest first.
@@ -137,8 +138,9 @@ struct ProjectGlance: View {
     @ObservedObject private var tests = TestStore.shared
     private var name: String { (root as NSString).lastPathComponent }
     init(root: String, model: Model, tabs: [ProjectTab], health: HealthSummaryStore, traffic: TrafficStore, jobs: JobsSummary?, routes: [DomainRoute],
-         databases: [ProjectDB], agents: [AgentSession], git: GitInfo?, processes: Int, ports: [UInt16] = [], open: @escaping (ProjectTab) -> Void) {
-        self.root = root; self.model = model; self.tabs = tabs; self.health = health; self.traffic = traffic; self.jobs = jobs; self.routes = routes
+         databases: [ProjectDB], agents: [AgentSession], git: GitInfo?, processes: Int, ports: [UInt16] = [], python: [PythonJobs.Report] = [],
+         open: @escaping (ProjectTab) -> Void) {
+        self.python = python; self.root = root; self.model = model; self.tabs = tabs; self.health = health; self.traffic = traffic; self.jobs = jobs; self.routes = routes
         self.databases = databases; self.agents = agents; self.git = git; self.processes = processes; self.ports = ports; self.open = open
         mail = model.mail; docker = model.docker
     }
@@ -153,7 +155,7 @@ struct ProjectGlance: View {
                           tone: issues.map { $0 == 0 ? .good : .warning }, action: { open(.health) })
                 if tabs.contains(.jobs) {
                     RowDivider()
-                    GlanceRow(symbol: "tray.full", title: "Jobs", value: jobsText, tone: taskFailed ? .critical : jobs.map { $0.failed > 0 ? .critical : $0.worker ? .good : .neutral },
+                    GlanceRow(symbol: "tray.full", title: "Jobs", value: jobsText, tone: taskFailed ? .critical : jobs.map { $0.failed > 0 ? .critical : $0.worker ? .good : .neutral } ?? pythonTone,
                               action: { open(.jobs) })
                 }
                 if tabs.contains(.tests) {
@@ -248,9 +250,24 @@ struct ProjectGlance: View {
     private var jobsText: String {
         let list = tasks.tasks(root)
         if taskFailed { return "A task failed" }
-        guard let jobs else { return list.isEmpty ? "No scheduled tasks" : list.count == 1 ? "1 scheduled task" : "\(list.count) scheduled tasks" }
+        guard let jobs else {
+            if !python.isEmpty {
+                if python.contains(where: { r in r.runners.contains { PythonJobs.part($0, folder: r.folder, in: model.stacks.stacks.first { $0.root == root }) == nil } }) { return "A worker isn't set up" }
+                if python.contains(where: { !$0.unset.isEmpty }) { return "Settings not set" }
+                let n = python.reduce(0) { $0 + $1.jobs.count }
+                return n > 0 ? (n == 1 ? "1 timed job" : "\(n) timed jobs") : python.flatMap(\.runners).map(\.title).joined(separator: ", ")
+            }
+            return list.isEmpty ? "No scheduled tasks" : list.count == 1 ? "1 scheduled task" : "\(list.count) scheduled tasks"
+        }
         if jobs.failed > 0 { return jobs.failed == 1 ? "1 failed" : "\(jobs.failed) failed" }
         return jobs.worker ? "Worker running" : jobs.atOnce ? "None failed" : "No worker running"
+    }
+    private var pythonTone: Tone? {
+        guard !python.isEmpty else { return nil }
+        let st = model.stacks.stacks.first { $0.root == root }
+        let missing = python.contains { r in r.runners.contains { PythonJobs.part($0, folder: r.folder, in: st) == nil } }
+        if missing || python.contains(where: { !$0.unset.isEmpty }) { return .warning }
+        return .neutral
     }
     private var snapshotText: String {
         guard databases.contains(where: { $0.database != nil }) else { return "No database" }
