@@ -6,6 +6,13 @@
 set -eu
 SITE="$1" REPO="${GITHUB_REPOSITORY:-islandboymv/devtop}"
 LATEST="https://github.com/$REPO/releases/latest"
+# The changelog page, listing only versions that are out. Without gh it lists every version written up.
+TAGS="$(gh release list -R "$REPO" --limit 500 --json tagName,isDraft --jq '.[] | select(.isDraft | not) | .tagName | ltrimstr("v")' 2>/dev/null || true)"
+# shellcheck disable=SC2086 # one argument per version
+python3 "$(dirname "$0")/site-changelog.py" "$SITE" "$(dirname "$0")/../CHANGELOG.md" $TAGS
+# Install guide, privacy, roadmap, the Chinese page and the licences, as pages; and the home page's bar and footer on every
+# reading page.
+python3 "$(dirname "$0")/site-docs.py" "$SITE" "$(dirname "$0")/.."
 # Each page names the exact version of every file it uses (site.css?v=1a2b3c4d). Caches between here and the visitor keep
 # files for hours but ask for pages anew, so without this a new page could meet an old stylesheet.
 python3 - "$SITE" <<'PY'
@@ -24,8 +31,12 @@ case "$TAG $URL" in
   v[0-9]*" https://github.com/$REPO/releases/download/"*.dmg) ;;
   *) echo "::warning::No disk image found in the latest release; Download buttons open the releases page."; exit 0 ;;
 esac
+# Downloads of the app itself (disk images, update archives and the command-line tool; not update checks or checksums) across every release, said only when GitHub answers.
+COUNT="$(gh api "repos/$REPO/releases" --paginate --jq '.[].assets[] | select(.name | test("\\.(dmg|zip|tar\\.gz)$")) | .download_count' 2>/dev/null | awk '{ n += $1 } END { print n + 0 }')"
+FACTS="<span>Version $VERSION</span>"
+[ "${COUNT:-0}" -gt 0 ] && FACTS="$FACTS<span>$(python3 -c "print(f'{$COUNT:,}')") downloads</span>"
 for f in "$SITE"/*.html; do
-  sed -e "s|href=\"$LATEST\"|href=\"$URL\"|g" -e "s|<!--version-->|Version $VERSION. |g" \
+  sed -e "s|href=\"$LATEST\"|href=\"$URL\"|g" -e "s|<!--version-->|Version $VERSION. |g" -e "s|<!--facts-->|$FACTS|g" \
       -e "s|\"operatingSystem\"|\"softwareVersion\": \"$VERSION\", \"operatingSystem\"|" "$f" > "$f.new" && mv "$f.new" "$f"
 done
 echo "The site offers Devtop $VERSION: $URL"

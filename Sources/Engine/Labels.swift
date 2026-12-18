@@ -100,6 +100,8 @@ public enum RuntimeLabel {
             let app = path.dropLast(("/Contents/MacOS/" + name).count)
             return ((String(app) as NSString).lastPathComponent as NSString).deletingPathExtension
         }
+        // Helpers named in reverse-domain form (com.apple.WebKit.WebContent) read as "WebKit Web Content".
+        if let friendly = reverseDomain(name) { return friendly }
         // Tunnel agents: the bare binary names say little about what they do.
         if base == "cloudflared", args.contains("tunnel") { return "Cloudflare Tunnel" }
         // Ollama runs one server and a runner per loaded model, all named "ollama".
@@ -129,5 +131,17 @@ public enum RuntimeLabel {
             if file == "artisan" || next.contains(":") && !next.contains("/") || verbs.contains(next) { return "\(tool) \(next)" }
         }
         return tool
+    }
+
+    /// "com.apple.WebKit.WebContent" → "WebKit Web Content"; nil for names that aren't reverse-domain.
+    static func reverseDomain(_ name: String) -> String? {
+        let parts = name.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count >= 3, parts.allSatisfy({ !$0.isEmpty && $0.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" } }),
+              let tld = parts.first, tld.count >= 2, tld.count <= 6, tld.allSatisfy({ $0.isLowercase }) else { return nil }
+        // Drop the domain, and the organisation too when two or more parts are left after it.
+        var words = parts.dropFirst(parts.count >= 4 ? 2 : 1).map(String.init)
+        var last = "", prev: Character = " "
+        for c in words.removeLast() { if c.isUppercase, prev.isLowercase { last.append(" ") }; last.append(c); prev = c }
+        return (words + [last]).joined(separator: " ").replacingOccurrences(of: "_", with: " ")
     }
 }

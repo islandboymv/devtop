@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Port 3000 is already in use on a Mac: find and stop what's using it · Devtop</title>
-<meta name="description" content="Fix &quot;port 3000 is already in use&quot; and EADDRINUSE on macOS: find which process is listening on a port with lsof, stop it safely, and why ports 5000 and 7000 are taken by AirPlay.">
+<title>Port 3000 already in use on a Mac? Find and stop it · Devtop</title>
+<meta name="description" content="Fix &quot;port 3000 is already in use&quot; and EADDRINUSE on macOS: find what is listening with lsof, stop it safely, and see why AirPlay holds 5000 and 7000.">
 <link rel="canonical" href="https://devtop.islandboy.xyz/port-already-in-use-mac.html">
 <meta property="og:type" content="article">
 <meta property="og:title" content="Port already in use on a Mac: find and stop what's using it">
@@ -13,11 +13,14 @@
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" type="image/png" href="https://devtop.islandboy.xyz/images/icon-256.png">
 <link rel="stylesheet" href="guide.css">
+<script>try{if(localStorage.theme==="dark")document.documentElement.dataset.theme="dark"}catch{}</script>
 </head>
 <body>
 <nav><div class="in">
   <a class="brand" href="./"><img src="images/icon-256.png" alt="">Devtop</a>
-  <a class="get" href="https://github.com/islandboymv/devtop/releases/latest">Download Devtop, free</a>
+  <a class="lk" href="changelog.html">What’s new</a>
+  <button class="thm" type="button" aria-label="Dark mode"><svg class="moon" viewBox="0 0 24 24"><path d="M20 14.500A8 8 0 0 1 9.500 4 8 8 0 1 0 20 14.500z"/></svg><svg class="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.900 4.900l1.400 1.400M17.700 17.700l1.400 1.400M4.900 19.100l1.400-1.400M17.700 6.300l1.400-1.400"/></svg></button>
+  <a class="get" href="https://github.com/islandboymv/devtop/releases/latest">Download</a>
 </div></nav>
 <main>
 <h1>"Port 3000 is already in use" on a Mac: find and stop what's using it</h1>
@@ -68,6 +71,7 @@ devtop free 4000    # the next free port from 4000 up</code></pre>
 
 <p class="more">More guides: <a href="stop-leftover-dev-servers-mac.html">Find and stop dev servers you forgot</a> · <a href="which-project-is-this-process-mac.html">Which project is that node process?</a></p>
 </main>
-<footer><div class="in"><a href="./">Devtop</a> runs your local projects from one Mac app. Free and open source on <a href="https://github.com/islandboymv/devtop">GitHub</a>.</div></footer>
+<footer><div class="in"><span><a href="./">Devtop</a> runs your local projects from one Mac app. Free and open source on <a href="https://github.com/islandboymv/devtop">GitHub</a>.</span><a class="lg" href="legal.html">Copyright and trademarks</a></div></footer>
+<script>document.querySelector('.thm').onclick=()=>{const r=document.documentElement,d=r.dataset.theme!=='dark';if(d)r.dataset.theme='dark';else delete r.dataset.theme;try{localStorage.theme=d?'dark':'light'}catch{}}</script>
 </body>
 </html>

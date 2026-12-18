@@ -5,7 +5,7 @@ name: Website
 on:
   push:
     branches: [main]
-    paths: ['site/**', 'docs/images/**', 'Resources/icon-256.png', 'scripts/site-release.sh', '.github/workflows/pages.yml']
+    paths: ['site/**', 'docs/images/**', 'Resources/icon-256.png', 'scripts/site-release.sh', 'scripts/site-changelog.py', 'scripts/site-docs.py', 'scripts/sitepage.py', 'CHANGELOG.md', 'docs/*.md', 'README.zh-CN.md', 'THIRD_PARTY_NOTICES.md', 'LICENSE', '.github/workflows/pages.yml']
   workflow_dispatch:
 
 permissions:
@@ -27,10 +27,12 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # the sitemap dates each page by its last change
       - name: Assemble site
         run: |
           mkdir -p _site/images
-          cp site/* _site/
+          cp -R site/. _site/
           cp docs/images/*.png Resources/icon-256.png _site/images/
       - name: Show the latest release and link its download
         env:

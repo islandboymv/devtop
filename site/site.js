@@ -68,7 +68,7 @@ theme.addEventListener('click', () => {
 });
 
 // ---------- The mess piles up as you scroll, then folds into one button ----------
-const mess = $('.mess'), mws = $$('.mw'), caps = $$('.caps p'), one = $('.one');
+const mess = $('.mess'), mws = $$('.mw'), caps = $$('.caps p'), one = $('.one'), fixd = $('.fixd');
 const small = () => innerWidth < 700;
 // Where each window ends up, from the middle of the screen: [across, down, turn], and for phones.
 const PLACE = [[-.35, -.31, -4], [.34, -.33, 3], [-.02, -.36, -1.5], [-.37, .3, 3], [.37, .27, -3], [.02, .35, 2], [-.13, .24, -5], [.2, .2, 4]], TALL = [[-.2, -.33, -4], [.2, -.25, 3], [-.12, -.18, -2], [-.14, .18, 4], [.18, .22, -3], [-.2, .29, 3], [0, 0, 0], [.06, .37, -2]];
@@ -85,7 +85,7 @@ function pile() {
   });
   const n = p < .18 ? 0 : p < .35 ? 1 : p < .51 ? 2 : p < .66 ? 3 : p < .79 ? -1 : 4;
   caps.forEach((c, i) => { c.classList.toggle('on', i === n); c.classList.toggle('was', i < n || (n === -1 && i < 4)); });
-  one.style.transform = `translateY(${innerHeight * .045}px) scale(${p < .75 ? 0 : 1 - (1 - clamp((p - .75) / .08)) ** 3})`; one.classList.toggle('on', p > .9);
+  one.style.transform = `translateY(${innerHeight * .045}px) scale(${p < .75 ? 0 : 1 - (1 - clamp((p - .75) / .08)) ** 3})`; one.classList.toggle('on', p > .9); fixd.classList.toggle('on', p > .92);
 }
 let due = false;
 function scroll() { due = false; pile(); if (still) tint(); else if (!riding) ride(); }
@@ -312,4 +312,34 @@ const copy = $('.copy');
 if (navigator.clipboard) {
   copy.hidden = false;
   copy.addEventListener('click', () => navigator.clipboard.writeText(copy.previousElementSibling.textContent).then(() => { copy.textContent = 'Copied'; setTimeout(() => { copy.textContent = 'Copy'; }, 1600); }, () => getSelection().selectAllChildren(copy.previousElementSibling)));
+}
+
+// ---------- Questions open and close smoothly, one at a time ----------
+for (const d of $$('.faq details')) {
+  const s = $('summary', d), a = $('p', d);
+  s.addEventListener('click', e => {
+    if (still) { if (!d.open) $$('.faq details[open]').forEach(o => { o.open = false; }); return; }
+    e.preventDefault();
+    if (d.dataset.busy) return;
+    const shut = (x, done) => { x.dataset.busy = 1; const h = x.offsetHeight, top = $('summary', x).offsetHeight; x.animate([{ height: h + 'px' }, { height: top + 'px' }], { duration: 320, easing: 'cubic-bezier(.2, .7, .1, 1)' }).onfinish = () => { x.open = false; delete x.dataset.busy; done?.(); }; x.style.height = ''; };
+    if (d.open) return shut(d);
+    $$('.faq details[open]').forEach(o => shut(o));
+    d.dataset.busy = 1; const from = d.offsetHeight; d.open = true; const to = d.offsetHeight;
+    d.animate([{ height: from + 'px' }, { height: to + 'px' }], { duration: 420, easing: 'cubic-bezier(.2, .7, .1, 1)' }).onfinish = () => delete d.dataset.busy;
+    a.animate([{ opacity: 0, transform: 'translateY(-6px)' }, { opacity: 1, transform: 'none' }], { duration: 380, delay: 60, easing: 'ease-out', fill: 'backwards' });
+  });
+}
+
+// ---------- "See all tools" opens and closes smoothly ----------
+for (const d of $$('details.all')) {
+  const s = $('summary', d), ease = 'cubic-bezier(.2, .7, .1, 1)';
+  s.addEventListener('click', e => {
+    if (still) return; e.preventDefault(); if (d.dataset.busy) return; d.dataset.busy = 1; d.style.overflow = 'hidden';
+    const done = () => { d.style.overflow = ''; delete d.dataset.busy; };
+    const from = d.offsetHeight;
+    if (d.open) { d.open = false; const to = d.offsetHeight; d.open = true; d.animate([{ height: from + 'px' }, { height: to + 'px' }], { duration: 380, easing: ease }).onfinish = () => { d.open = false; done(); }; return; }
+    d.open = true; const to = d.offsetHeight;
+    d.animate([{ height: from + 'px' }, { height: to + 'px' }], { duration: 520, easing: ease }).onfinish = done;
+    $$('dl > div', d).forEach((c, i) => c.animate([{ opacity: 0, transform: 'translateY(12px)' }, { opacity: 1, transform: 'none' }], { duration: 420, delay: 40 + i * 45, easing: 'ease-out', fill: 'backwards' }));
+  });
 }

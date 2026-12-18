@@ -45,4 +45,12 @@ final class ServicesTests: XCTestCase {
         XCTAssertEqual(RuntimeLabel.label(name: "ollama", args: [ollama, "serve"], path: ollama), "ollama serve")
         XCTAssertEqual(RuntimeLabel.label(name: "ollama", args: [ollama, "runner", "--model", "/x/blobs/sha256-1"], path: ollama), "ollama runner")
     }
+
+    func testReverseDomainHelpersReadAsWords() {
+        let web = "/System/Library/Frameworks/WebKit.framework/Versions/A/XPCServices/com.apple.WebKit.WebContent.xpc/Contents/MacOS/com.apple.WebKit.WebContent"
+        XCTAssertEqual(RuntimeLabel.label(name: "com.apple.WebKit.WebContent", args: [web], path: web), "WebKit Web Content")
+        XCTAssertEqual(RuntimeLabel.label(name: "com.docker.backend", args: []), "docker backend")
+        XCTAssertEqual(RuntimeLabel.label(name: "fake-ollama.py", args: []), "fake-ollama.py", "a file name isn't a reverse domain")
+        XCTAssertEqual(RuntimeLabel.label(name: "node", args: ["node", "server.js"]), "node server.js")
+    }
 }

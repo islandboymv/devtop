@@ -145,7 +145,7 @@ struct MenuPanel: View {
                 ForEach(all.prefix(room)) { n in
                     MenuRow(help: n.help, action: n.show) {
                         Image(systemName: n.symbol).foregroundStyle(Color(nsColor: n.tone.color)).frame(width: Metrics.icon)
-                        Text(n.title).lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading)
+                        Text(n.title).lineLimit(2).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
                         if let v = n.verb { Button(v, action: n.run).secondaryAction() }
                     }
                 }
