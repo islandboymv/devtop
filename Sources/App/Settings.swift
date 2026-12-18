@@ -60,6 +60,7 @@ struct SettingsView: View {
         @AppStorage("cleanupReminder") private var cleanupReminder = true
         @AppStorage("notifyHealth") private var notifyHealth = true
         @AppStorage("hotKey") private var hotKey = true
+        @AppStorage(DockIcon.key) private var dockIcon = true
         @AppStorage("appearance") private var appearance = "system"
         @AppStorage("compactLayout") private var compact = false
         @State private var login = SMAppService.mainApp.status == .enabled
@@ -80,7 +81,10 @@ struct SettingsView: View {
                     Toggle("Compact layout", isOn: $compact).help("Tighter cards and table rows, for more on screen. Also View › Compact (⌥⌘0).")
                     LabeledContent("Refresh every") { MenuPicker(options: [1.0, 2.0, 5.0], selection: $interval) { $0 == 1 ? "1 second" : "\(Int($0)) seconds" } }
                     if Module.git.isOn { Toggle("Show CI/CD on a project's Overview", isOn: $ciOnPages).help("Asks GitHub about its runs while the page is open") }
-                    Toggle("Show in menu bar", isOn: $menuBar)
+                    Toggle("Show in menu bar", isOn: $menuBar).disabled(!dockIcon)
+                        .help(dockIcon ? "Your Mac's figures and projects, a click away" : "With no Dock icon, the menu bar is how you reach Devtop. Show it in the Dock first.")
+                    Toggle("Show in Dock", isOn: $dockIcon).disabled(!menuBar)
+                        .help(menuBar ? "Off: Devtop lives in the menu bar. Open its window from there\(hotKey ? " or with ⌃⌥Space" : ""); closing it leaves Devtop running." : "Show Devtop in the menu bar first, so there is still a way to reach it.")
                     Toggle("Open commands from anywhere with ⌃⌥Space", isOn: $hotKey)
                     Toggle("Open at login", isOn: Binding(get: { login }, set: { on in
                         do { if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }; problem = "" } catch { problem = "macOS did not allow this: \(error.localizedDescription)" }

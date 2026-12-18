@@ -97,7 +97,8 @@ struct MenuPanel: View {
                 if Module.stacks.isOn { Button("New Project…") { openMain(); model.newProject() } }
                 Button("Why Is My Mac Slow?") { openMain(); model.diagnoseSheet = true }
                 Divider()
-                Button("Hide from Menu Bar") { UserDefaults.standard.set(false, forKey: "menuBar") }
+                // Without a Dock icon the menu bar is the way back to Devtop, so it stays.
+                if DockIcon.shown { Button("Hide from Menu Bar") { UserDefaults.standard.set(false, forKey: "menuBar") } }
                 Button("Quit Devtop") { NSApp.terminate(nil) }
             }
         }

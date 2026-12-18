@@ -10,6 +10,7 @@ public enum DevtopLauncher {
 
 struct AMPApp: App {
     @AppStorage("menuBar") private var menuBar = true
+    @AppStorage(DockIcon.key) private var dockIcon = true
     @AppStorage("interval") private var interval = 2.0
     @AppStorage("appearance") private var appearance = "system"
     @AppStorage("compactLayout") private var compact = false
@@ -19,7 +20,7 @@ struct AMPApp: App {
             .defaultSize(width: 1240, height: 780)
             .windowToolbarStyle(.unified)
             .commands { UpdateCommands() }
-            .commands { CommandGroup(after: .sidebar) { Toggle("Show in Menu Bar", isOn: $menuBar)
+            .commands { CommandGroup(after: .sidebar) { Toggle("Show in Menu Bar", isOn: $menuBar).disabled(!dockIcon)
                 Picker("Refresh Every", selection: $interval) { Text("1 Second").tag(1.0); Text("2 Seconds").tag(2.0); Text("5 Seconds").tag(5.0) }
                 Picker("Appearance", selection: $appearance) { ForEach(Appearance.options, id: \.self) { Text(Appearance.title($0)).tag($0) } }
                 Toggle("Compact", isOn: $compact).keyboardShortcut("0", modifiers: [.command, .option]) } }
@@ -38,7 +39,7 @@ struct AMPApp: App {
     static weak var current: Delegate?
     func applicationDidFinishLaunching(_ n: Notification) {
         Self.current = self
-        NSApp.setActivationPolicy(.regular)
+        DockIcon.apply(activate: false)
         FullScreenToolbar.keepClear()
         SheetBackdrop.install()
         Notifier.setUp()
@@ -112,7 +113,7 @@ struct AMPApp: App {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [model] in model.showProjectLogs(Demo.dev + "/" + p) }
         }
         NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.hotKey.refresh() }
+            MainActor.assumeIsolated { self?.hotKey.refresh(); DockIcon.apply() }
         }
         Appearance.apply()
         WidgetFeed.watchSpaces()
@@ -179,6 +180,21 @@ struct AMPApp: App {
         }
     }
     #endif
+}
+
+/// Whether Devtop has a Dock icon. Without one it lives in the menu bar, so it keeps a Dock icon whenever the menu bar
+/// icon is off too: there is always a way back to it.
+@MainActor enum DockIcon {
+    static let key = "dockIcon"
+    static var shown: Bool { UserDefaults.standard.object(forKey: key) as? Bool ?? true }
+    static var policy: NSApplication.ActivationPolicy { shown || !MenuBar.isOn ? .regular : .accessory }
+    static func apply(activate: Bool = true) {
+        guard NSApp.activationPolicy() != policy else { return }
+        let front = NSApp.keyWindow
+        NSApp.setActivationPolicy(policy)
+        // Changing it sends Devtop behind other apps; keep the window you were using in front.
+        if activate { DispatchQueue.main.async { NSApp.activate(ignoringOtherApps: true); front?.makeKeyAndOrderFront(nil) } }
+    }
 }
 
 /// One AppKit status item. Its panel exists only while it is open.

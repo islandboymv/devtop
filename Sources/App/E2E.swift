@@ -473,6 +473,16 @@ import SwiftUI
             check((w.saved ?? []).allSatisfy { p in model.stacks.stacks.contains { $0.root == p.root } }, "widgets: every row can be started and stopped")
             check(model.git.info.isEmpty == (w.unsaved == nil), "widgets: uncommitted work says nothing until it was read")
         }
+        // --- Dock icon: off makes Devtop a menu bar app, but never while the menu bar icon is off too
+        do {
+            let d = UserDefaults.standard
+            d.set(false, forKey: DockIcon.key); await wait(0.5)
+            check(NSApp.activationPolicy() == .accessory, "dock: hidden when asked, with the menu bar icon on")
+            d.set(false, forKey: "menuBar"); await wait(0.5)
+            check(NSApp.activationPolicy() == .regular, "dock: comes back when the menu bar icon is off too")
+            d.removeObject(forKey: "menuBar"); d.removeObject(forKey: DockIcon.key); await wait(0.5)
+            check(NSApp.activationPolicy() == .regular, "dock: icon is back")
+        }
         // --- menu bar (skipped when macOS has hidden the item, e.g. a full menu bar beside the notch)
         if !status.debugShown { print("SKIP  menu bar: macOS is hiding this copy's item (menu bar full) · \(status.debugFrame)") }
         else {

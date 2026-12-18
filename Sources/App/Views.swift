@@ -312,7 +312,7 @@ struct RootView: View {
             }
         }
         .onAppear {
-            model.openMain = { openWindow(id: "main") }
+            model.openMain = { openWindow(id: "main"); NSApp.activate(ignoringOtherApps: true) }
             WhatsNew.launch(model, welcoming: welcome)
             // A bare debug build (run from Xcode) gets a window macOS won't take full screen; the packaged app already allows it.
             DispatchQueue.main.async {

@@ -188,7 +188,8 @@ struct Digest {
     private var text = ""
     private var last = Date.distantPast
     var onChange: ((String) -> Void)?
-    var enabled: Bool { UserDefaults.standard.object(forKey: "menuBar") as? Bool ?? true }
+    var enabled: Bool { Self.isOn }
+    static var isOn: Bool { UserDefaults.standard.object(forKey: "menuBar") as? Bool ?? true }
     func update(_ s: SystemStats) {
         let t = "\(Int(s.cpu.rounded()))%"
         // Redrawing a status item is surprisingly costly, so limit how often it happens.
