@@ -68,6 +68,8 @@ Database queries are read-only, it can't stop Docker, and your agent's own setti
 
 [All 45 tools, and how to connect any other MCP client](docs/mcp.md)
 
+[![Devtop MCP server on Glama](https://glama.ai/mcp/servers/islandboymv/devtop/badges/score.svg)](https://glama.ai/mcp/servers/islandboymv/devtop) Devtop's MCP server is also listed on [Glama](https://glama.ai/mcp/servers/islandboymv/devtop), where you can browse its tools and quality score.
+
 ## In the terminal
 
 ```sh
