@@ -1642,6 +1642,16 @@ struct DetailHeader<Facts: View, Actions: View>: View {
 
 /// One line of an "At a glance" list: an icon, what it is, its value, and a chevron when it opens something.
 struct GlanceRow: View {
+    static func middle(_ s: String, _ max: Int) -> String {
+        guard s.count > max else { return s }
+        // Keep the end (" · 2 changed") whole and shorten what comes before it.
+        if let r = s.range(of: " · ", options: .backwards) {
+            let tail = String(s[r.lowerBound...]), head = String(s[..<r.lowerBound])
+            let room = max - tail.count - 1
+            if room > 6, head.count > room { return head.prefix(room / 2) + "…" + head.suffix(room - room / 2) + tail }
+        }
+        return s.prefix(max / 2) + "…" + s.suffix(max - max / 2 - 1)
+    }
     let symbol: String, title: String
     var value: String? = nil
     var tone: Tone? = nil
@@ -1652,7 +1662,12 @@ struct GlanceRow: View {
             Text(title)
             Spacer(minLength: 8)
             if let value {
-                if let tone { StatusTag(value, tone) } else { Text(value).foregroundStyle(.secondary).monospacedDigit() }
+                // One value per line when there are several; one long value loses its middle, never breaks mid-word.
+                // A long branch name loses its middle, so the count after it stays readable.
+                if let tone { StatusTag(Self.middle(value, 34), tone).help(value) } else {
+                    Text(value).foregroundStyle(.secondary).monospacedDigit().multilineTextAlignment(.trailing)
+                        .lineLimit(value.contains("\n") ? 4 : 1).truncationMode(.middle)
+                }
             }
             if action != nil { Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary) }
         }

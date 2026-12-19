@@ -18,7 +18,7 @@ public struct Proc: Sendable {
     public let ppid: Int32
     public let uid: UInt32
     public let name: String
-    public let label: String
+    public var label: String
     public let command: String
     public let path: String
     public let cwd: String

@@ -84,7 +84,7 @@ struct TasksCard: View {
 
     var body: some View {
         let list = store.tasks(root)
-        let suggestions = TaskFile.suggestions(root, folders: folders).filter { s in !list.contains { $0.command == s.command && $0.folder == s.folder } }
+        let suggestions = TaskFile.suggestions(root, folders: folders, ports: webPorts).filter { s in !list.contains { $0.command == s.command && $0.folder == s.folder } }
         SectionCard(title: "Scheduled tasks", detail: list.isEmpty ? nil : "\(list.count)") {
             Menu {
                 Button("New Task…") { editing = ScheduledTask(root: root, name: "", command: "", every: .daily(hour: 9, minute: 0)) }
@@ -119,6 +119,12 @@ struct TasksCard: View {
         .sheet(item: $output) { t in TaskOutput(task: t, runs: store.history(t)) }
     }
 
+    /// Each folder's web part's port, for calling its cron routes.
+    private var webPorts: [String: UInt16] {
+        var out: [String: UInt16] = [:]
+        for p in model.stacks.stacks.first(where: { $0.root == root })?.parts ?? [] where out[p.folder] == nil { if let port = p.port { out[p.folder] = port } }
+        return out
+    }
     private var folders: [String] {
         let parts = model.stacks.stacks.first { $0.root == root }?.parts.map(\.folder) ?? []
         return [""] + Set(parts.filter { !$0.isEmpty }).sorted()

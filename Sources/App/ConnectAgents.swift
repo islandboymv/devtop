@@ -18,6 +18,12 @@ import SwiftUI
         let bin = binary
         Task.detached {
             let rows = AssistantApp.all.map { Row(app: $0, state: AssistantLink.state($0, binary: bin)) }
+            // Apps connected before the skill existed get it once; one the developer took out stays out.
+            for r in rows where r.state == .connected && DevtopSkill.folders[r.app.id] != nil && !UserDefaults.standard.bool(forKey: "skillOffered." + r.app.id) {
+                if !Demo.on, ProcessInfo.processInfo.environment["DEVTOP_CHECK"] != "1" { DevtopSkill.install(r.app.id) }
+                UserDefaults.standard.set(true, forKey: "skillOffered." + r.app.id)
+            }
+            if !Demo.on, ProcessInfo.processInfo.environment["DEVTOP_CHECK"] != "1" { DevtopSkill.refresh() }
             await MainActor.run { self.rows = rows }
         }
     }
@@ -78,7 +84,7 @@ struct ConnectAgents: View {
             VStack(spacing: 0) {
                 if intro {
                 HStack(spacing: 6) {
-                    Text("Connected agents start and stop your projects, read their logs, pick free ports and read the mail they send, the way you set them up here.")
+                    Text("Connected agents start and stop your projects, read their logs, pick free ports and read the mail they send, the way you set them up here. Claude Code and Codex also get a devtop skill, so they reach for Devtop before running a server themselves.")
                         .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     Image(systemName: "info.circle").foregroundStyle(.tertiary).help(Self.toolsHelp)
                 }
@@ -95,7 +101,8 @@ struct ConnectAgents: View {
                         Text("Any app that takes MCP servers runs: devtop mcp").font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    ActionButton("Copy Settings", symbol: "doc.on.doc") { Format.copy(AssistantLink.snippet(binary: links.binary)) }
+                    MoreMenu { Button("Copy the devtop Skill") { Format.copy(DevtopSkill.text) }.help("For an agent that reads skills or instructions files: paste it into its skills folder as devtop/SKILL.md, or into its rules") }
+                ActionButton("Copy Settings", symbol: "doc.on.doc") { Format.copy(AssistantLink.snippet(binary: links.binary)) }
                         
                         .help("Copies Devtop's entry for an app's list of MCP servers: \(AssistantLink.snippet(binary: links.binary))")
                 }

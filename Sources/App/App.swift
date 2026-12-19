@@ -48,6 +48,10 @@ struct AMPApp: App {
         hotKey.refresh()
         WidgetFeed.restartProcess()
         _ = Updates.shared
+        // The skill for connected agents, put in or brought up to date (never by a copy checking itself or showing samples).
+        if !Demo.on, ProcessInfo.processInfo.environment["DEVTOP_CHECK"] != "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { AgentLinks.shared.refresh() }
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [model] in Tour.run(model) }
         // Demo only: `-demoLogs shop-api` opens that sample project's logs, for screenshots.
         // Demo only: `-demoSnap /path/shot.png` draws the main window (or its open sheet) into a file after a few seconds, wherever the window is.

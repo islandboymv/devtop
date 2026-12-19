@@ -26,10 +26,16 @@ final class TestRunsTests: XCTestCase {
         XCTAssertEqual(plan("laravel", [:])?.tool, .artisan)
         XCTAssertEqual(plan("pest", ["composer.json": #"{"require-dev":{"pestphp/pest":"^2.0"}}"#])?.command, "vendor/bin/pest")
         XCTAssertEqual(plan("phpunit", ["composer.json": "{}", "phpunit.xml.dist": "<phpunit/>"])?.tool, .phpunit)
-        let vitest = plan("web", ["package.json": #"{"scripts":{"test":"vitest run"}}"#, "pnpm-lock.yaml": ""])
+        let vitest = plan("web", ["package.json": #"{"scripts":{"test":"vitest run"}}"#, "pnpm-lock.yaml": "", "src/cart.test.ts": ""])
         XCTAssertEqual(vitest?.command, "pnpm test"); XCTAssertEqual(vitest?.tool, .vitest); XCTAssertEqual(vitest?.structured, true)
-        XCTAssertEqual(plan("cra", ["package.json": #"{"scripts":{"test":"react-scripts test"}}"#])?.tool, .jest)
-        let chained = plan("chain", ["package.json": #"{"scripts":{"test":"tsc && jest"}}"#])
+        XCTAssertEqual(plan("cra", ["package.json": #"{"scripts":{"test":"react-scripts test"}}"#, "src/App.test.js": ""])?.tool, .jest)
+        let chained = plan("chain", ["package.json": #"{"scripts":{"test":"tsc && jest"}}"#, "__tests__/a.js": ""])
+        // Set up, but nothing to run yet.
+        XCTAssertNil(plan("bare", ["package.json": #"{"scripts":{"test":"vitest run"}}"#]))
+        // A pnpm workspace's app runs with pnpm, and bun runs test files with no script.
+        write("ws/pnpm-workspace.yaml", "packages: [apps/*]")
+        XCTAssertEqual(plan("ws/apps/site", ["package.json": #"{"scripts":{"test":"vitest"}}"#, "a.spec.ts": ""])?.command, "pnpm test")
+        XCTAssertEqual(plan("bunny", ["package.json": "{}", "bun.lock": "", "src/index.test.ts": ""])?.command, "bun test")
         XCTAssertEqual(chained?.tool, .jest); XCTAssertEqual(chained?.structured, false)
         XCTAssertNil(plan("placeholder", ["package.json": #"{"scripts":{"test":"echo \"Error: no test specified\" && exit 1"}}"#]))
         XCTAssertEqual(plan("py", ["pyproject.toml": "[tool.pytest.ini_options]\n", ".venv/bin/pytest": ""])?.command, ".venv/bin/pytest")
@@ -44,10 +50,14 @@ final class TestRunsTests: XCTestCase {
 
     func testPlansCoverEachAppAndUseOverrides() {
         write("backend/artisan"); write("backend/composer.json", #"{"require":{"laravel/framework":"^11"}}"#)
-        write("frontend/package.json", #"{"scripts":{"dev":"vite","test":"vitest"}}"#)
+        write("frontend/package.json", #"{"scripts":{"dev":"vite","test":"vitest"}}"#); write("frontend/src/a.test.ts")
         let plans = TestDetect.plans(dir, overrides: [:])
         XCTAssertEqual(plans.map(\.folder), ["backend", "frontend"])
         XCTAssertEqual(plans.map(\.command), ["php artisan test", "npm test"])
+        // Playwright beside the frontend's Vitest is its own suite, run from its e2e folder.
+        write("frontend/playwright.config.ts"); write("frontend/e2e/home.spec.ts")
+        XCTAssertEqual(TestDetect.plans(dir, overrides: [:]).last?.command, "npx playwright test -c ../playwright.config.ts")
+        XCTAssertEqual(TestDetect.plans(dir, overrides: [:]).last?.folder, "frontend/e2e")
         let own = TestDetect.plans(dir, overrides: ["backend": "vendor/bin/pest --parallel", "frontend": "npm test"])
         XCTAssertEqual(own[0].tool, .pest); XCTAssertTrue(own[0].custom)
         // The same "npm test" as detected keeps the script's runner.

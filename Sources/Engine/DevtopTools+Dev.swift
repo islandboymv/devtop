@@ -370,6 +370,7 @@ extension DevtopTools {
         case .createEnv(let ex): return "copy \(ex) to .env \(in_), then fill in its values"
         case .addKeys(let ex, let keys): return "add \(keys.joined(separator: ", ")) to .env \(in_) (\(ex) shows their example values)"
         case .fillSecrets(let keys): return "the developer fills \(keys.joined(separator: ", ")) from 1Password on the project's Health tab in Devtop"
+        case .moveOldBackups(let f): return "the developer moves \(f.joined(separator: ", ")) into Devtop's backups with Move on the project's Health tab in Devtop"
         case .importSecrets(let f): return "the developer imports \(f) with the team's passphrase on the project's Health tab in Devtop"
         }
     }
@@ -392,6 +393,9 @@ extension DevtopTools {
             return .init(id: "migrations", title: "Migrations", detail: "None run yet", ok: false, fix: .command("php artisan migrate"))
         }
         if lower.contains(where: { $0.contains("no migrations found") }) { return .init(id: "migrations", title: "Migrations", detail: "The app has none", ok: true) }
+        if lower.contains(where: { $0.contains("vendor/autoload.php") }) {
+            return .init(id: "migrations", title: "Migrations", detail: "Can't check until the PHP packages are installed", ok: false, fix: .command("composer install"))
+        }
         let why = lines.first { $0.contains("SQLSTATE") } ?? lines.first { $0.lowercased().contains("error") || $0.lowercased().contains("exception") } ?? lines.last ?? "artisan printed nothing"
         return .init(id: "migrations", title: "Migrations", detail: "Couldn't check: " + String(why.prefix(240)), ok: false)
     }
@@ -412,7 +416,7 @@ extension DevtopTools {
         for dir in apps.isEmpty ? [] : try pickFolders(apps, root: root, a, env) {
             let path = dir.isEmpty ? root : root + "/" + dir
             out.append("── \(name(root, dir)) (Laravel)")
-            for (title, words, command) in [("Queue worker", LaravelJobs.workerWords, "php artisan queue:work --tries=3"), ("Scheduler", LaravelJobs.schedulerWords, "php artisan schedule:work")] {
+            for (title, words, command) in [("Queue worker", LaravelJobs.workerWords, LaravelJobs.workerCommand(path)), ("Scheduler", LaravelJobs.schedulerWords, "php artisan schedule:work")] {
                 if title == "Queue worker", LaravelJobs.runsAtOnce(path) {
                     out.append("Queue worker: not needed, jobs run as they're sent (QUEUE_CONNECTION=sync)")
                 } else if let p = LaravelJobs.runner(words, folder: dir, in: st) {
@@ -421,6 +425,13 @@ extension DevtopTools {
                 } else {
                     out.append("\(title): none. The project's saved parts don't run `\(command)`; the developer adds it on the Jobs tab in Devtop.")
                 }
+            }
+            guard LaravelJobs.installed(path) else {
+                out.append("Failed jobs: can't read them. " + LaravelJobs.notInstalled)
+                let tasks = LaravelJobs.declared(path)
+                out.append(tasks.isEmpty ? "Nothing scheduled in the code." : "Scheduled in the code:")
+                out += tasks.map { "  \($0.cron)  \($0.command)" }
+                continue
             }
             let failedText = artisan(path, "queue:failed")
             let failed = LaravelJobs.parseFailed(failedText)
@@ -512,7 +523,14 @@ extension DevtopTools {
     static func listDatabases(_ a: [String: Any], _ env: Env) throws -> String {
         let root = try projectRoot(a, env)
         let uses = ProjectDB.read(root)
-        if uses.isEmpty { return "\((root as NSString).lastPathComponent)'s .env files don't name a database server (SQLite and remote databases aren't listed)." }
+        if uses.isEmpty {
+            let files = DatabaseFile.find(root)
+            if !files.isEmpty {
+                return files.map { "SQLite: \($0.name)" + ($0.exists ? " (\(ByteCountFormatter.string(fromByteCount: $0.bytes, countStyle: .file)))" : " (not created yet: the app's migrations create it)") }.joined(separator: "\n")
+            }
+            let want = ProjectDB.expected(root).map { " It expects \($0)." } ?? ""
+            return "\((root as NSString).lastPathComponent)'s .env files don't name a database server.\(want)"
+        }
         let servers = dbServers(env.procs())
         var cache: [String: [String]?] = [:]
         return uses.map { u -> String in

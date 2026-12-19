@@ -132,6 +132,7 @@ struct ProjectGlance: View {
     @State private var snapshots: (count: Int, latest: Date?)?
     /// The agents that worked here before, latest first.
     @State private var used: [AgentUse.Last] = []
+    @State private var noTests = false
     @ObservedObject private var tasks = TaskStore.shared
     @ObservedObject private var mail: MailStore
     @ObservedObject private var docker: DockerStore
@@ -182,7 +183,8 @@ struct ProjectGlance: View {
                     GlanceRow(symbol: "clock.arrow.circlepath", title: "Snapshots", value: snapshotText, action: { open(.snapshots) })
                 }
                 RowDivider()
-                GlanceRow(symbol: "link", title: "Domains", value: routes.isEmpty ? "None" : routes.count <= 2 ? routes.map(\.sampleHost).joined(separator: ", ")
+                // Whole names, one per line: a name broken at its hyphen reads as two.
+                GlanceRow(symbol: "link", title: "Domains", value: routes.isEmpty ? "None" : routes.count <= 2 ? routes.map(\.sampleHost).joined(separator: "\n")
                           : "\(routes[0].sampleHost) +\(routes.count - 1)", action: { model.show(.domains) })
                 RowDivider()
                 PublicLinksRow(shares: model.shares, tunnels: model.digests.digest.tunnels, ports: ports, open: { open(.overview) })
@@ -210,7 +212,14 @@ struct ProjectGlance: View {
             .padding(.horizontal, Metrics.cardPadding).padding(.vertical, 4)
         }
         // The full check, as the Health tab runs it, so this line never says "Ready" while the tab finds a problem.
-        .task(id: root) { _ = await HealthCard.gather(root, model: model, stacks: model.stacks) }
+        .task(id: root) {
+            let (root, model) = (root, model)
+            // Counted again when the package audit started here finishes, so this line and the Health tab agree.
+            _ = await HealthCard.gather(root, model: model, stacks: model.stacks, audited: {
+                Task { _ = await HealthCard.gather(root, model: model, stacks: model.stacks) }
+            })
+        }
+        .task(id: root) { noTests = Demo.on ? false : await Task.detached { [root] in TestDetect.plans(root).isEmpty }.value }
         .task(id: "\(root)|\(agents.count)") {
             if !agents.isEmpty { try? await Task.sleep(for: .seconds(1)) } // the live state comes first
             used = Demo.on ? [.init(tool: "Claude Code", at: Date().addingTimeInterval(-7200)), .init(tool: "Codex", at: Date().addingTimeInterval(-3 * 86400))]
@@ -239,7 +248,7 @@ struct ProjectGlance: View {
     private var testsGlance: (text: String, tone: Tone?) {
         if tests.running.keys.contains(where: { $0 == root || $0.hasPrefix(root + "/") }) { return ("Running", .info) }
         let runs = tests.results(root)
-        guard !runs.isEmpty else { return ("Not run yet", nil) }
+        guard !runs.isEmpty else { return (noTests ? "None found" : "Not run yet", nil) }
         let failed = runs.reduce(0) { $0 + ($1.report?.failed ?? ($1.ok ? 0 : 1)) }
         if failed > 0 { return (failed == 1 ? "1 failed" : "\(failed) failed", .critical) }
         let passed = runs.reduce(0) { $0 + ($1.report?.passed ?? 0) }

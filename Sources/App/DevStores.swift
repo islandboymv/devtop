@@ -337,7 +337,10 @@ final class Watchers: @unchecked Sendable {
             var roots = names.map { scope + "/" + $0 }
             for r in running.keys.sorted() where !roots.contains(r) { roots.append(r) }
             let found = roots.filter { !saved.contains($0) }.compactMap { root -> Stack? in
+                // A folder that holds a saved project: that project is already there, so only the rest is suggested.
+                let inside = saved.filter { $0.hasPrefix(root + "/") }.map { String($0.dropFirst(root.count + 1)) }
                 let p = StackSuggest.parts(root: root, registry: registry, taken: used, own: running[root] ?? [])
+                    .filter { part in !inside.contains { part.folder == $0 || part.folder.hasPrefix($0 + "/") } }
                 used.formUnion(p.compactMap(\.port))
                 return p.isEmpty ? nil : Stack(root: root, parts: p)
             }

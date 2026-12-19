@@ -65,8 +65,9 @@ struct StackEditor: View {
                             .frame(width: 90).help("Other ports the same command serves, such as an admin console beside the app, separated by commas. No other project is given them.")
                         TextInput("none", text: Binding(get: { after[stack.parts[i].name] ?? "" }, set: { after[stack.parts[i].name] = $0 }))
                             .frame(width: 90).help("Parts of this stack that must be ready first, separated by commas. When the stack starts, this part waits until they answer (up to a minute).")
-                        TextInput("/", text: Binding(get: { stack.parts[i].health ?? "" }, set: { stack.parts[i].health = $0.isEmpty ? nil : $0 }), monospaced: true)
-                            .frame(width: 90).help("Asked once a minute while it runs; any answer below 500 counts as working. Left empty, \"/\" is asked when it starts and every 10 minutes, since each page costs a dev server memory. Its port is watched every 15 seconds either way.")
+                        // Nothing to ask without a port: a queue worker or a bot has no page.
+                        TextInput(stack.parts[i].port == nil ? "no port" : "/", text: Binding(get: { stack.parts[i].health ?? "" }, set: { stack.parts[i].health = $0.isEmpty ? nil : $0 }), monospaced: true)
+                            .frame(width: 90).disabled(stack.parts[i].port == nil).help("Asked once a minute while it runs; any answer below 500 counts as working. Left empty, \"/\" is asked when it starts and every 10 minutes, since each page costs a dev server memory. Its port is watched every 15 seconds either way.")
                         IconButton("minus.circle", "Remove part") { stack.parts.remove(at: i) }
                     }
                 }
@@ -98,9 +99,13 @@ struct StackEditor: View {
             if !domains.running {
                 Notice(symbol: "link", tone: .info, title: "Local domains aren't set up",
                        text: "Set them up once in Domains, then give each part names such as \(DomainName.suggestion(stack.root)) with HTTPS.") { EmptyView() }
+            } else if !stack.parts.contains(where: { $0.port != nil }) {
+                Text("No part has a port, so there is nothing for a domain to open. Give a part a port above to add one.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             } else {
                 Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 8) {
-                    ForEach(stack.parts) { p in
+                    // Only parts with a port can have an address.
+                    ForEach(stack.parts.filter { $0.port != nil }) { p in
                         GridRow {
                             Text(p.name + (p.port.map { " :\($0)" } ?? "")).frame(width: 180, alignment: .leading).lineLimit(1).truncationMode(.middle).help(p.name)
                             TextInput(p.port == nil ? "needs a port" : DomainName.suggestion(stack.root), text: Binding(get: { names[p.name] ?? "" }, set: { names[p.name] = $0 }), monospaced: true)

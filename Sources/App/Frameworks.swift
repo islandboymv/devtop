@@ -169,7 +169,7 @@ struct Framework: Equatable {
         ("@nestjs/core", "NestJS", "nestjs"), ("@adonisjs/core", "AdonisJS", "adonisjs"), ("@strapi/strapi", "Strapi", "strapi"),
         ("gatsby", "Gatsby", "gatsby"), ("@angular/core", "Angular", "angular"), ("@builder.io/qwik", "Qwik", "qwik"),
         ("electron", "Electron", "electron"), ("hono", "Hono", "hono"), ("fastify", "Fastify", "fastify"), ("express", "Express", "express"),
-        ("koa", "Koa", "koa"), ("solid-js", "Solid", "solid"), ("svelte", "Svelte", "svelte"), ("vue", "Vue", nil), ("react", "React", "react"),
+        ("koa", "Koa", "koa"), ("@hocuspocus/server", "Hocuspocus", "nodedotjs"), ("socket.io", "Socket.IO", nil), ("solid-js", "Solid", "solid"), ("svelte", "Svelte", "svelte"), ("vue", "Vue", nil), ("react", "React", "react"),
         ("wrangler", "Cloudflare Workers", "cloudflare"), ("vite", "Vite", "vite"),
     ]
     private static var projects: [String: (read: Date, framework: Framework?)] = [:]
@@ -195,6 +195,10 @@ struct Framework: Equatable {
         if let js, !assetTools.contains(js.name) { return js }
         let server = readServer(root)
         if let js, server.map({ runtimes.contains($0.name) }) ?? true { return js }
+        // A package.json with a server of its own but no framework Devtop knows: it's still Node.js, not nothing.
+        if server == nil, js == nil, text(root, "package.json") != nil, StackSuggest.script(root, "dev") ?? StackSuggest.script(root, "start") != nil {
+            return Framework(name: "Node.js", logo: "nodedotjs")
+        }
         return server
     }
     private static var besides: [String: (read: Date, found: [Framework])] = [:]
@@ -209,6 +213,12 @@ struct Framework: Equatable {
         // A page drawn by a library: Inertia in a Laravel app, or a site an Express server sends out.
         if composer.contains("\"inertiajs/inertia-laravel\"") || main.map({ servers.contains($0) && $0 != "Laravel" }) == true {
             if let v = packageRules.first(where: { ["svelte", "vue", "react", "solid-js"].contains($0.dep) && deps.contains($0.dep) }) { out.append(Framework(name: v.name, logo: v.logo)) }
+        }
+        // A Vite app names the library it draws with: Vite · Preact, Vite · Vue.
+        if main == "Vite" {
+            for (dep, name, logo) in [("preact", "Preact", String?.none), ("react", "React", "react"), ("vue", "Vue", nil), ("svelte", "Svelte", "svelte"), ("solid-js", "Solid", "solid"), ("lit", "Lit", nil)] where deps.contains(dep) {
+                out.append(Framework(name: name, logo: logo)); break
+            }
         }
         if wordpress(root) { out.append(Framework(name: "WordPress", logo: "wordpress")) }
         besides[root] = (Date(), out)

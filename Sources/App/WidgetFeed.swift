@@ -23,10 +23,11 @@ import WidgetKit
     private static func has(_ k: String) -> Bool { kinds.contains("io.github.islandboymv.devtop." + k) }
 
     static func update(_ s: Snapshot, digest d: Digest, read: Bool, model: Model) {
-        guard read else { return } // nothing known yet: the widgets keep what they had
         // Demo mode leaves your widgets alone, unless asked to fill them for screenshots.
         guard !Demo.on || ProcessInfo.processInfo.environment["DEVTOP_DEMO_WIDGETS"] != nil else { return }
         let now = Date()
+        // Asked before anything is read: knowing there are widgets is what makes Devtop read for them while its window
+        // is closed (after an update, say). Asked after, they kept the old app's figures until the window opened.
         if now.timeIntervalSince(askedKinds) >= 60 {
             askedKinds = now
             WidgetCenter.shared.getCurrentConfigurations { r in
@@ -34,6 +35,7 @@ import WidgetKit
                 DispatchQueue.main.async { MainActor.assumeIsolated { if !found.subtracting(kinds).isEmpty { lastWrite = .distantPast }; kinds = found } }
             }
         }
+        guard read else { return } // nothing known yet: the widgets keep what they had
         guard now.timeIntervalSince(lastWrite) >= (kinds.isEmpty ? 60 : 10) else { return }
         lastWrite = now
         keepFresh(model, now)

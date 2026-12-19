@@ -32,10 +32,15 @@ import SwiftUI
         }
         Task { @MainActor in
             await wait(6)
-            // DEVTOP_WALK_WIDTH=<points> checks a narrower (or wider) window.
-            if let w = ProcessInfo.processInfo.environment["DEVTOP_WALK_WIDTH"].flatMap(Double.init),
-               let win = NSApp.windows.filter({ $0.isVisible && $0.frame.height > 400 }).max(by: { $0.frame.width < $1.frame.width }) {
-                var f = win.frame; f.size.width = w; win.setFrame(f, display: true, animate: false); await wait(1.5)
+            // DEVTOP_WALK_WIDTH=<points> checks a narrower (or wider) window; DEVTOP_WALK_HEIGHT=<points> a taller one,
+            // taller than the screen if need be, so a picture holds a whole page.
+            let env = ProcessInfo.processInfo.environment
+            if let win = NSApp.windows.filter({ $0.isVisible && $0.frame.height > 400 }).max(by: { $0.frame.width < $1.frame.width }),
+               env["DEVTOP_WALK_WIDTH"] != nil || env["DEVTOP_WALK_HEIGHT"] != nil {
+                var f = win.frame
+                if let w = env["DEVTOP_WALK_WIDTH"].flatMap(Double.init) { f.size.width = w }
+                if let h = env["DEVTOP_WALK_HEIGHT"].flatMap(Double.init) { f.origin.y -= h - f.height; f.size.height = h }
+                win.setFrame(f, display: true, animate: false); await wait(1.5)
             }
             step("start")
             for s in Section.develop + [.processes, .tree] {
@@ -56,6 +61,16 @@ import SwiftUI
                 model.openProject(root); await wait(2)
                 for t in ProjectTab.allCases {
                     step("  tab \(t.rawValue)"); open("tab-\(t.rawValue)"); await wait(0.9); shot("p-\(name)-\(t.rawValue)")
+                    // The rest of a long page, a screenful at a time.
+                    if let sv = pageScroller() {
+                        var page = 2
+                        while page <= 6, let doc = sv.documentView, sv.contentView.bounds.maxY < doc.bounds.height - 4 {
+                            let y = min(doc.bounds.height - sv.contentView.bounds.height, sv.contentView.bounds.minY + sv.contentView.bounds.height - 60)
+                            sv.contentView.scroll(to: NSPoint(x: 0, y: y)); sv.reflectScrolledClipView(sv.contentView); await wait(0.7)
+                            shot("p-\(name)-\(t.rawValue)-\(page)"); page += 1
+                        }
+                        sv.contentView.scroll(to: .zero); sv.reflectScrolledClipView(sv.contentView)
+                    }
                 }
                 open("tab-\(ProjectTab.overview.rawValue)")
                 for sheet in ["editStack", "addService", "preview", "domain", "share"] {
@@ -67,6 +82,15 @@ import SwiftUI
             }
             step("WALK-DONE"); print("WALK-DONE"); fflush(stdout)
         }
+    }
+
+    /// The scroll view that holds the page: the tallest one in the main window.
+    private static func pageScroller() -> NSScrollView? {
+        guard let w = NSApp.windows.filter({ $0.isVisible && $0.frame.height > 400 }).max(by: { $0.frame.width < $1.frame.width }), let root = w.contentView else { return nil }
+        var all: [NSScrollView] = []
+        func walk(_ v: NSView) { if let s = v as? NSScrollView, s.frame.width > 500 { all.append(s) }; v.subviews.forEach(walk) }
+        walk(root)
+        return all.max { ($0.documentView?.bounds.height ?? 0) < ($1.documentView?.bounds.height ?? 0) }
     }
 
     /// Settings, and on sample data the sheets and windows that need something picked first.

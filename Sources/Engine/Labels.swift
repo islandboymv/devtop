@@ -89,6 +89,17 @@ public enum RuntimeLabel {
     private static let celeryJobs: Set<String> = ["worker", "beat", "flower", "events", "multi"]
     private static let verbs: Set<String> = ["dev", "start", "build", "serve", "run", "test", "watch", "runserver", "worker", "share"]
 
+    /// A worker that Python's multiprocessing started takes its parent's name when the parent says more: uvicorn's
+    /// reload worker is the one serving the app, so it reads "uvicorn", not "Python worker".
+    public static func inherit(_ procs: inout [Proc]) {
+        guard procs.contains(where: { $0.label == "Python worker" }) else { return }
+        var labels: [Int32: String] = [:]
+        for p in procs { labels[p.key.pid] = p.label }
+        for i in procs.indices where procs[i].label == "Python worker" {
+            if let up = labels[procs[i].ppid], !["Python worker", "Python script", "Python resource tracker", "python", "python3", "Python"].contains(up) { procs[i].label = up }
+        }
+    }
+
     public static func isRuntime(_ name: String) -> Bool {
         guard let c = name.utf8.first, "nbdprjtNBDPRJT".utf8.contains(c) else { return false }
         let base = name.lowercased()

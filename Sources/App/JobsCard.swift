@@ -19,6 +19,7 @@ struct JobsCard: View {
     private var stack: Stack? { stacks.stacks.first { $0.root == root } }
     private var dir: String { LaravelJobs.path(root, folder) }
     @State private var atOnce = false
+    @State private var noPackages = false
 
     var body: some View {
             SectionCard("Background jobs", detail: note ?? (folder.isEmpty ? nil : folder)) {
@@ -27,7 +28,7 @@ struct JobsCard: View {
                         if atOnce {
                             HStack(spacing: 6) { Dot(tone: .neutral); Text("Jobs run as they're sent").font(.callout).foregroundStyle(.secondary) }
                                 .help("QUEUE_CONNECTION is sync in this app's .env, so there's no queue and no worker to start.")
-                        } else { runner("Queue worker", words: LaravelJobs.workerWords, name: "queue", command: "php artisan queue:work --tries=3") }
+                        } else { runner("Queue worker", words: LaravelJobs.workerWords, name: "queue", command: LaravelJobs.workerCommand(dir)) }
                         runner("Scheduler", words: LaravelJobs.schedulerWords, name: "scheduler", command: "php artisan schedule:work")
                         Spacer()
                         if working { Spinner() }
@@ -35,7 +36,11 @@ struct JobsCard: View {
                     }
                     Divider()
                     HStack(alignment: .firstTextBaseline) {
-                        Text(failed.isEmpty ? (loaded ? "No failed jobs" : "Looking for failed jobs…") : "\(failed.count) failed \(failed.count == 1 ? "job" : "jobs")").font(.callout.weight(.semibold))
+                        if noPackages {
+                            Text("Failed jobs can't be read until the PHP packages are installed (composer install)").font(.callout).foregroundStyle(.secondary)
+                        } else {
+                            Text(failed.isEmpty ? (loaded ? "No failed jobs" : "Looking for failed jobs…") : "\(failed.count) failed \(failed.count == 1 ? "job" : "jobs")").font(.callout.weight(.semibold))
+                        }
                         Spacer()
                         if !failed.isEmpty {
                             Button("Retry All") { act { LaravelJobs.retryAll(dir) } done: { "Sent \(failed.count) jobs back to the queue." } }.smallControls().secondaryAction()
@@ -54,10 +59,10 @@ struct JobsCard: View {
                     if failed.count > 6 { Text("and \(failed.count - 6) more").font(.caption).foregroundStyle(.secondary) }
                     if !tasks.isEmpty {
                         Divider()
-                        Text("In Laravel's schedule").font(.callout.weight(.semibold))
+                        Text(noPackages ? "Scheduled in the code" : "In Laravel's schedule").font(.callout.weight(.semibold))
                         ForEach(tasks.prefix(12)) { t in
                             HStack(spacing: 8) {
-                                Text(t.cron).font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary).frame(width: 90, alignment: .leading)
+                                Text(t.cron).font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary).frame(minWidth: 90, alignment: .leading).fixedSize()
                                 Text(t.command).font(.callout).lineLimit(1)
                                 Spacer()
                                 Text(t.next).font(.caption).foregroundStyle(.secondary)
@@ -106,6 +111,7 @@ struct JobsCard: View {
         }
         let r = dir
         atOnce = LaravelJobs.runsAtOnce(r)
+        noPackages = !LaravelJobs.installed(r)
         let (f, t) = await Task.detached { (LaravelJobs.failed(r), LaravelJobs.schedule(r)) }.value
         failed = f; tasks = t; loaded = true
     }

@@ -101,13 +101,47 @@ Processing SendInvoice
 <section class="agents">
   <div class="wrap">
     <h2 id="agents">Your agent can press Start too.</h2>
-    <p class="sub">An MCP server is built in. Your coding agent gets 45 tools to run your projects, read what failed and see what your app really did.</p>
+    <p class="sub">An MCP server is built in. Your coding agent gets 45 tools to run your projects, read what failed and see what your app really did, and a skill that tells it when to use them.</p>
     <div class="duo">
       <div class="term"><div class="prompts" role="group" aria-label="Example requests"><button type="button" aria-pressed="true" aria-controls="talk-0">Email</button><button type="button" aria-pressed="false" aria-controls="talk-1">Tests</button><button type="button" aria-pressed="false" aria-controls="talk-2">Ports</button></div><div class="talks" aria-live="polite"><div class="talk on" id="talk-0"><p class="you">Start the shop and check that the order email goes out.</p><ol><li data-pane="projects"><code>start_project <em>shop-web</em></code><span>Running. It answers at https://shop.test.</span></li><li data-pane="projects"><code>wait_for_problem</code><span>No crash and no new errors.</span></li><li data-pane="mail"><code>wait_for_mail <em>order</em></code><span>Caught “Your order #1042 is confirmed”, to ana@example.com.</span></li></ol><p class="it">I placed a test order and its confirmation arrived. Two things to fix: it has no plain-text version, and one link goes nowhere.</p></div><div class="talk" id="talk-1"><p class="you">Which tests are failing, and why?</p><ol><li data-pane="tests"><code>run_tests <em>shop-api</em></code><span>46 passed, 2 failed.</span></li><li data-pane="tests"><code>last_test_results <em>shop-api</em></code><span>test_coupon_applies_once: 90 does not match 80, CheckoutTest.php line 42.</span></li><li data-pane="tests"><code>save_checkpoint <em>shop-api</em></code><span>Saved. Your branch and staged files are untouched.</span></li></ol><p class="it">The coupon is taken off after shipping is added. I can fix it, and there’s a checkpoint if you don’t like the result.</p></div><div class="talk" id="talk-2"><p class="you">Put the new docs site on port 4001.</p><ol><li data-pane="ports"><code>port_owner <em>4001</em></code><span>blog, an Astro project. The port is reserved for it.</span></li><li data-pane="ports"><code>free_port</code><span>4005 is free, and no other project has it.</span></li><li data-pane="ports"><code>add_project <em>docs</em></code><span>Saved, with its web part on 4005.</span></li></ol><p class="it">4001 belongs to your blog, so the docs are on 4005.</p></div></div></div>
       <div class="ui dk panes" aria-hidden="true"><div class="pn" data-pane="projects"><div class="tb"><span class="tl"><i></i><i></i><i></i></span><b>shop</b></div><div class="pb2"><ul class="lst"><li class="on"><i class="tile " style="--c:#4169E1"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#l-postgresql"/></svg></i><div class="nm"><b>Database</b><span>PostgreSQL 17</span></div><code>5432</code><span class="st on"><i></i><b></b></span></li><li class="on"><i class="tile " style="--c:#FF2D20"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#l-laravel"/></svg></i><div class="nm"><b>API</b><span>php artisan serve</span></div><code>8100</code><span class="st on"><i></i><b></b></span></li><li class="on"><i class="tile " style="--c:#FF4438"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#l-redis"/></svg></i><div class="nm"><b>Queue</b><span>php artisan queue:work</span></div><code>–</code><span class="st on"><i></i><b></b></span></li><li class="on"><i class="tile " style="--c:var(--c-text)"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#l-nextdotjs"/></svg></i><div class="nm"><b>Web</b><span>next dev</span></div><code>4000</code><span class="st on"><i></i><b></b></span></li></ul><p class="say2">Open at <b>https://shop.test</b></p></div></div><div class="pn on" data-pane="mail"><div class="tb"><span class="tl"><i></i><i></i><i></i></span><b>Mail</b></div><div class="pb2"><div class="m1"><b>ana@example.com</b><em>now</em><span>Your order #1042 is confirmed</span></div><div class="pp"><div class=ml><h4>Thanks, Ana!</h4><p>We’ve received your order <b>#1042</b> and will let you know when it ships.</p><p class="r"><span>Linen shirt × 2</span><b>$84.00</b></p><p class="r"><span>Shipping</span><b>$6.00</b></p><p class="r t"><span>Total</span><b>$90.00</b></p><span class="mb">View your order</span></div></div></div></div><div class="pn" data-pane="tests"><div class="tb"><span class="tl"><i></i><i></i><i></i></span><b>shop-api</b></div><div class="pb2"><div class="tst"><div class="sh"><b>Tests</b><span class="res st bad"><i></i><b class="lbl">2 failed</b></span></div><div class="barp"><i></i></div><div class="cnt"><div><b class="ok">46</b>passed</div><div><b class="no">2</b>failed</div><div><b class="tm">8.4s</b>taken</div></div><div class="fl"><p class="ft"><svg class="ic " viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg><b>test_coupon_applies_once</b></p><p class="fm">90 does not match expected 80.</p><pre><span class=""><i>40</i>$cart->apply('SUMMER');</span><span class=""><i>41</i></span><span class="bad"><i>42</i>$this->assertEquals(80, $cart->total());</span><span class=""><i>43</i>}</span></pre><p class="fw">tests/Feature/CheckoutTest.php:42</p></div></div></div></div><div class="pn" data-pane="ports"><div class="tb"><span class="tl"><i></i><i></i><i></i></span><b>Ports</b></div><div class="pb2"><ul class="lst prt"><li class="on"><i class="tile " style="--c:var(--c-text)"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#l-nextdotjs"/></svg></i><div class="nm"><b>shop-web</b><span>Running</span></div><code>4000</code></li><li class="on"><i class="tile " style="--c:#BC52EE"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#l-astro"/></svg></i><div class="nm"><b>blog</b><span>Running</span></div><code>4001</code></li><li class="on"><i class="tile " style="--c:var(--c-text)"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#l-expo"/></svg></i><div class="nm"><b>mobile</b><span>Running</span></div><code>4002</code></li><li class="on"><i class="tile " style="--c:#D30001"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#l-rubyonrails"/></svg></i><div class="nm"><b>admin</b><span>Running</span></div><code>4003</code></li><li class="on nw"><i class=tile><svg class="ic " viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM9 12h6M9 16h6"/></svg></i><div class="nm"><b>docs</b><span>Reserved</span></div><code>4005</code></li></ul></div></div></div>
     </div>
+    <div class="skill">
+      <div class="sk-t">
+        <h3 id="skill">It runs things your way, without being told.</h3>
+        <p>Ask an agent to “run the app” and it usually types <code>npm run dev</code> in its own shell, on whatever port the framework picks. Connecting Claude Code or Codex also gives it the <b>devtop skill</b>, so it reaches for Devtop first: your ports, your addresses, your logs.</p>
+        <div class="vs" role="group" aria-label="The same request, with and without the skill">
+          <div class="vs-n"><span>Without it</span><pre><b>$</b> npm run dev
+Port 3000 is in use, trying 3001…
+<em>Sign-in fails: the callback expects 3000</em></pre></div>
+          <div class="vs-y"><span>With it</span><pre><code>start_project</code> shop-web
+Running on 4000, its own port.
+<em>Open at https://shop.test</em></pre></div>
+        </div>
+        <p class="sk-n">It never moves a port you locked, never stops a process it didn’t start, and stays current as Devtop updates. Using another agent? <code>devtop skill</code> prints it.</p>
+      </div>
+      <figure class="sk-f" aria-label="An excerpt of the devtop skill">
+        <figcaption><span class="tl" aria-hidden="true"><i></i><i></i><i></i></span>~/.claude/skills/devtop/SKILL.md</figcaption>
+<pre><span class="c">---
+name: devtop
+description: How local projects are run on this Mac…
+---</span>
+<b>## Rules</b>
+1. Run servers through Devtop, not npm run dev
+   in a shell.
+2. Every server has its own explicit port.
+3. A new port comes from <code>free_port</code>, saved
+   in the same change.
+4. Never move a locked port.
+5. Never stop a process you didn’t start
+   without asking.
+8. Open a project at its local domain.
+10. After starting, check it really works:
+    <code>wait_for_problem</code>, <code>smoke_project</code>.</pre>
+      </figure>
+    </div>
     <div class="three">
-      <div><h3>Connect in one click</h3><p>Claude Code, Claude Desktop, Codex, Cursor, Gemini CLI, Windsurf and VS Code. For any other MCP client, the command is <code>devtop mcp</code>.</p></div>
+      <div><h3>Connect in one click</h3><p>Claude Code, Claude Desktop, Codex, Cursor, Gemini CLI, Windsurf and VS Code, with the devtop skill for Claude Code and Codex. For any other MCP client, the command is <code>devtop mcp</code>.</p></div>
       <div><h3>Careful by design</h3><p>Database queries are read-only. Stopping a port works only for your own projects, never Docker. Your agent’s settings decide what it asks you first.</p></div>
       <div><h3>Easy to take back</h3><p>When something crashes, Fix with Agent hands over the log, then shows every file that changed. Keep the fix, or undo it in one click.</p></div>
     </div>

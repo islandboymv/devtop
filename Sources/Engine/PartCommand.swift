@@ -43,7 +43,7 @@ public enum PartCommand {
         }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/zsh")
-        p.arguments = Shell.userArgs(Runtimes.shellPrefix(for: root) + "command -v " + Shell.quote(program) + " >/dev/null 2>&1")
+        p.arguments = Shell.checkArgs(Runtimes.shellPrefix(for: root) + "command -v " + Shell.quote(program) + " >/dev/null 2>&1")
         p.environment = env
         p.currentDirectoryURL = URL(fileURLWithPath: FileManager.default.fileExists(atPath: dir) ? dir : root)
         p.standardInput = FileHandle.nullDevice; p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
@@ -54,6 +54,13 @@ public enum PartCommand {
         return p.terminationStatus == 0
     }
 
+    /// In one of the places installers put programs, whether or not the PATH has it.
+    static func installedSomewhere(_ program: String) -> Bool {
+        let home = NSHomeDirectory()
+        let dirs = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", home + "/.bun/bin", home + "/.deno/bin", home + "/.cargo/bin",
+                    home + "/go/bin", "/usr/local/go/bin", home + "/.local/bin", home + "/.volta/bin", home + "/Library/Application Support/Herd/bin", "/Applications/Docker.app/Contents/Resources/bin", home + "/.orbstack/bin"]
+        return dirs.contains { FileManager.default.isExecutableFile(atPath: $0 + "/" + program) }
+    }
     /// What to do when `program` isn't found.
     public static func fix(_ program: String) -> String {
         switch program {
@@ -64,8 +71,14 @@ public enum PartCommand {
         case "php", "composer":
             return "\(program) isn't on Devtop's PATH: install it with Herd or Homebrew, or use the full path"
         default:
-            return program.contains("/") ? "\(program) doesn't exist or can't be run: check the path and that it is executable"
-                : "\(program) isn't on Devtop's PATH (a login zsh that reads ~/.zshrc): add its folder to PATH in ~/.zprofile or ~/.zshrc, or use the full path"
+            if program.contains("/") { return "\(program) doesn't exist or can't be run: check the path and that it is executable" }
+            // Not on the PATH and in none of the usual places: it isn't installed at all, which is a different fix.
+            if !installedSomewhere(program) {
+                let how = ["bun": "brew install oven-sh/bun/bun", "deno": "brew install deno", "go": "brew install go", "uv": "brew install uv",
+                           "cargo": "rustup (rustup.rs)", "ruby": "brew install ruby", "python3": "brew install python", "docker": "Docker Desktop or OrbStack"][program]
+                return "\(program) isn't installed on this Mac" + (how.map { ": install it with \($0)" } ?? "")
+            }
+            return "\(program) isn't on Devtop's PATH (a login zsh that reads ~/.zshrc): add its folder to PATH in ~/.zprofile or ~/.zshrc, or use the full path"
         }
     }
 }

@@ -430,6 +430,10 @@ extension DevtopTools {
             let folders = Set(found + st.parts.map(\.folder)).filter { !$0.isEmpty }
             if let inside = folders.filter({ rel == $0 || rel.hasPrefix($0 + "/") }).max(by: { $0.count < $1.count }) { return [inside] }
         }
+        // The project's own folder too when it keeps settings there (a workspace's .env.example), as project_health does.
+        if !found.contains(""), EnvCheck.examples.contains(where: { FileManager.default.fileExists(atPath: st.root + "/" + $0) }) || FileManager.default.fileExists(atPath: st.root + "/.env") {
+            return [""] + found
+        }
         return found
     }
     static func dir(_ st: Stack, _ folder: String) -> String { folder.isEmpty ? st.root : st.root + "/" + folder }
@@ -677,7 +681,15 @@ extension DevtopTools {
             let d = dir(st, f)
             var r = envReport(d, folder: f, installed: { ask($0, d) })
             var lines = ["\(label(st, f)):"]
-            let given = partSettings(st, f)
+            var given = partSettings(st, f)
+            // The workspace's example lists what every app needs; keys an app sets in its own files aren't missing.
+            if f.isEmpty {
+                for app in ProjectPart.read(st.root).map(\.folder) where !app.isEmpty {
+                    for file in [".env", ".env.local", ".env.development", ".env.development.local"] {
+                        if let t = try? String(contentsOfFile: st.root + "/" + app + "/" + file, encoding: .utf8) { given.formUnion(EnvCheck.keys(t)) }
+                    }
+                }
+            }
             r.missing.removeAll(where: given.contains)
             if r.example == nil { lines.append("  No .env.example to compare with.") }
             if !r.hasEnv, let ex = r.example, coversExample(d, ex, given) {
@@ -685,12 +697,13 @@ extension DevtopTools {
             } else if !r.hasEnv {
                 lines.append(r.example.map { "  No .env yet. fill_env_from_example creates it from \($0)." } ?? "  No .env.")
             }
-            if !r.missing.isEmpty { lines.append("  Missing from .env (\(r.example ?? "example") has them): " + r.missing.joined(separator: ", ")) }
+            if !r.missing.isEmpty { lines.append("  Missing from \((EnvSecrets.envPath(d) as NSString).lastPathComponent) (\(r.example ?? "example") has them): " + r.missing.joined(separator: ", ")) }
             if !r.empty.isEmpty { lines.append("  Empty, though the example gives a value: " + r.empty.joined(separator: ", ")) }
             if !r.placeholders.isEmpty { lines.append("  Still the example's placeholder: " + r.placeholders.joined(separator: ", ")) }
-            if !r.emptyToo.isEmpty { lines.append("  Empty here and in the example (often fine): " + r.emptyToo.joined(separator: ", ")) }
+            if !r.emptyToo.isEmpty { lines.append((r.example == nil ? "  Empty (often fine): " : "  Empty here and in the example (often fine): ") + r.emptyToo.joined(separator: ", ")) }
             for v in r.versions where !v.ok { lines.append("  \(v.tool) \(v.found ?? "?") is installed, but \(v.file) asks for \(v.wanted).") }
-            if r.ok, r.hasEnv { lines.append(r.example.map { "  Has every setting \($0) names." } ?? "  Has a .env.") }
+            let file = (EnvSecrets.envPath(d) as NSString).lastPathComponent
+            if r.ok, r.hasEnv { lines.append(r.example.map { "  \(file) has every setting \($0) names." } ?? "  Has a \(file).") }
             out.append(lines.joined(separator: "\n"))
         }
         if out.isEmpty { throw ToolFailure("\(st.name) has no app folder to check.") }

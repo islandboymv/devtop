@@ -110,7 +110,7 @@ public struct PackageAudit: Sendable, Equatable {
     static func shell(_ cmd: String, _ root: String) -> String {
         let p = Process(), out = Pipe()
         p.executableURL = URL(fileURLWithPath: "/bin/zsh")
-        p.arguments = Shell.userArgs("cd \(Shell.quote(root)) && " + Runtimes.shellPrefix(for: root) + cmd)
+        p.arguments = Shell.checkArgs("cd \(Shell.quote(root)) && " + Runtimes.shellPrefix(for: root) + cmd)
         p.standardOutput = out; p.standardError = FileHandle.nullDevice; p.standardInput = FileHandle.nullDevice
         guard (try? p.run()) != nil else { return "" }
         let t = DispatchWorkItem { [weak p] in if let p, p.isRunning { p.terminate() } }

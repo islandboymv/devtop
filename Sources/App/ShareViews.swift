@@ -8,19 +8,20 @@ struct ShareFlow: ViewModifier {
     let port: UInt16?, what: String
     @ObservedObject var shares: ShareStore
     @Binding var request: Bool
-    @State private var showing: UInt16?
+    @State private var showing: Shown?
     func body(content: Content) -> some View {
         content
             .onChange(of: request) { _, on in
                 guard on else { return }
                 request = false
-                showing = port
+                // The port and the name are taken together, when it opens, so they can't come from two projects.
+                showing = port.map { Shown(port: $0, name: what.components(separatedBy: " · ").first ?? what) }
             }
-            .sheet(item: Binding(get: { showing.map(Shown.init) }, set: { showing = $0?.port })) { s in
-                ShareSheet(port: s.port, name: what.components(separatedBy: " · ").first ?? what, shares: shares)
-            }
+            // Another project on the page: the sheet belonged to the last one.
+            .onChange(of: what) { _, _ in showing = nil }
+            .sheet(item: $showing) { s in ShareSheet(port: s.port, name: s.name, shares: shares) }
     }
-    struct Shown: Identifiable { let port: UInt16; var id: UInt16 { port } }
+    struct Shown: Identifiable { let port: UInt16, name: String; var id: UInt16 { port } }
 }
 
 /// A part's public addresses, temporary and permanent, each with Copy and its own off button.
@@ -198,6 +199,8 @@ struct PublicLinks: View {
                     Text(u.host ?? u.absoluteString).fontWeight(.medium).foregroundStyle(.tertiary).lineLimit(1).truncationMode(.middle)
                         .help("Waiting for Cloudflare to publish this name. It opens and is copied once it resolves, usually within a minute.")
                 }
+                // A permanent link keeps its name while it starts; the tag beside it says Starting.
+                else if let h = l.hostname { Text(h).fontWeight(.medium).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle) }
                 else { Text(l.ours ? "Starting tunnel…" : "Public address not readable").foregroundStyle(.secondary) }
                 FactLine([("", l.kind + (l.ours && !l.permanent ? " · shared by Devtop" : "")),
                           ("To", l.port.map { ":" + String($0) } ?? "unknown port"),

@@ -76,7 +76,7 @@ struct CIView: View {
                         Text(c.title).font(.callout).foregroundStyle(.secondary).lineLimit(1)
                         Spacer(minLength: 8)
                         if s.ahead > 0 || !(s.head ?? "").hasPrefix(c.sha) && !c.sha.hasPrefix(s.head ?? "-") { Text(String(c.sha.prefix(7))).font(.caption.monospaced()).foregroundStyle(.tertiary).help("It ran for this commit, not for the one you're on") }
-                        TimelineView(.periodic(from: .now, by: c.state.active ? 1 : 3600)) { _ in Text(c.state == .queued ? "queued" : CILook.span(c.took)).font(.caption).monospacedDigit().foregroundStyle(.secondary) }
+                        TimelineView(.periodic(from: .now, by: c.state.active ? 1 : 3600)) { _ in Text(c.state == .queued ? "queued" : c.took > 3 * 86_400 ? "" : CILook.span(c.took)).font(.caption).monospacedDigit().foregroundStyle(.secondary) }
                         StatusTag(CILook.word(c.state), CILook.tone(c.state))
                     }
                 }
@@ -125,7 +125,7 @@ struct CIView: View {
                                 .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                         }
                         Spacer(minLength: 8)
-                        TimelineView(.periodic(from: .now, by: c.state.active ? 1 : 3600)) { _ in Text(c.state == .queued ? "queued" : CILook.span(c.took)).font(.caption).monospacedDigit().foregroundStyle(.secondary) }
+                        TimelineView(.periodic(from: .now, by: c.state.active ? 1 : 3600)) { _ in Text(c.state == .queued ? "queued" : c.took > 3 * 86_400 ? "" : CILook.span(c.took)).font(.caption).monospacedDigit().foregroundStyle(.secondary) }
                         if store.acting.contains(c.id) { Spinner(.mini) }
                         menu(c)
                         Image(systemName: open == c.id ? "chevron.down" : "chevron.right").font(.caption).foregroundStyle(.tertiary)

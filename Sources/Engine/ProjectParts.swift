@@ -35,21 +35,35 @@ public struct ProjectPart: Sendable, Equatable, Identifiable {
             // address), redirect and callback addresses, allowed origins.
             let upper = key.uppercased()
             if upper == "APP_URL" || ["FRONTEND", "CLIENT", "REDIRECT", "CALLBACK", "ORIGIN", "CORS", "STATEFUL", "RETURN", "LOGOUT"].contains(where: upper.contains) { continue }
-            guard value.hasPrefix("http://") || value.hasPrefix("https://"), let c = URLComponents(string: value),
+            // Web sockets are calls too (a collaboration server at ws://localhost:4007).
+            guard ["http://", "https://", "ws://", "wss://"].contains(where: value.hasPrefix), let c = URLComponents(string: value),
                   let host = c.host?.lowercased(), !host.isEmpty else { continue }
-            let port = c.port.map { UInt16(clamping: $0) } ?? (c.scheme == "https" ? 443 : 80)
+            let port = c.port.map { UInt16(clamping: $0) } ?? (c.scheme == "https" || c.scheme == "wss" ? 443 : 80)
             let call = Call(key: key, host: host, port: port)
-            if !out.contains(call) { out.append(call) }
+            // The files are read in the order the framework applies them: a later value for the same key wins.
+            if let i = out.firstIndex(where: { $0.key == key }) { out[i] = call } else if !out.contains(call) { out.append(call) }
         }
         return out
     }
     public var name: String { folder.isEmpty ? "" : (folder as NSString).lastPathComponent }
 
+    /// A JavaScript package with nothing to run (no dev, start or serve script): code that other parts import, such as
+    /// a monorepo's shared folder. It never "runs", so it isn't shown as stopped.
+    public static func isLibrary(_ dir: String) -> Bool {
+        guard let d = FileManager.default.contents(atPath: dir + "/package.json"),
+              let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return false }
+        let fm = FileManager.default
+        for other in ["composer.json", "manage.py", "pyproject.toml", "requirements.txt", "go.mod", "Cargo.toml", "Gemfile", "app.json", "app.config.ts", "app.config.js"] where fm.fileExists(atPath: dir + "/" + other) { return false }
+        let scripts = (j["scripts"] as? [String: Any] ?? [:]).keys
+        return !scripts.contains { ["dev", "start", "serve", "develop", "preview", "web", "ios", "android"].contains($0) }
+    }
+
     /// Folders with a manifest of their own, up to two levels down; the root alone when there are none.
     public static func read(_ root: String) -> [ProjectPart] {
         let fm = FileManager.default
         func isApp(_ dir: String) -> Bool { StackSuggest.isApp(dir) }
-        var folders = StackSuggest.subfolders(root).filter { isApp(root + "/" + $0) }
+        // Shared code (a workspace package with nothing to run) isn't a part: other parts import it.
+        var folders = StackSuggest.subfolders(root).filter { isApp(root + "/" + $0) && !isLibrary(root + "/" + $0) }
         // A package.json at the root that only holds the workspace tooling isn't a part of its own.
         if folders.isEmpty || (isApp(root) && !fm.fileExists(atPath: root + "/package.json")) || hasOwnApp(root) { folders.insert("", at: 0) }
         return folders.map { f in

@@ -132,6 +132,66 @@ final class ProjectCoverageTests: XCTestCase {
         let again = DeployTargets.find(root)
         XCTAssertEqual(again.filter { $0.name.hasPrefix("A server") }.map(\.via), ["GitHub Actions · Deploy production, Hotfix"])
         XCTAssertEqual(again.first { $0.name == "GitHub Pages" }?.addresses, ["www.example.com"])
+        // One platform set up in two places is one entry.
+        try write("railway.json", "{}"); try write("admin/railway.json", "{}")
+        XCTAssertEqual(DeployTargets.find(root).filter { $0.name == "Railway" }.map(\.via), ["railway.json, railway.json in admin"])
+        // Rules only, no hosting: not a place it goes live. Forge and a linked Vercel project are.
+        try write("firebase.json", #"{"firestore":{"rules":"firestore.rules"}}"#)
+        try write("api/composer.json", "{}"); try write("web/package.json", #"{"scripts":{"dev":"vite"}}"#)
+        try write("api/.forge/deploy.sh", "cd /home/forge/site && git pull")
+        try write("web/.vercel/project.json", #"{"projectId":"prj_1"}"#)
+        let found = DeployTargets.find(root).map(\.name)
+        XCTAssertFalse(found.contains("Firebase")); XCTAssertTrue(found.contains("Laravel Forge")); XCTAssertTrue(found.contains("Vercel"))
+        // A server file that picks its own port: the port it falls back to, and the setting it reads.
+        try write("tools/package.json", #"{"scripts":{"dev":"node scripts/serve.mjs"}}"#)
+        try write("tools/scripts/serve.mjs", "const port = Number(process.env.TILES_PORT ?? 8123)\nserver.listen(port)")
+        let e = StackSuggest.entry(root + "/tools", "node scripts/serve.mjs")
+        XCTAssertEqual(e?.variable, "TILES_PORT"); XCTAssertEqual(e?.port, 8123)
+        XCTAssertEqual(StackSuggest.js("tools", root + "/tools", "tools", "node scripts/serve.mjs", 8123).command, "TILES_PORT=8123 npm run dev")
+        // Copies an earlier Devtop left beside .env are found, and moving them takes them out of the project.
+        try write(".env", "APP_KEY=x"); try write(".env.devtop-backup", "APP_KEY=old"); try write(".env.local.bak.pre-devtop-mail", "A=1")
+        let old = ProjectHealth.files(root, env: EnvCheck.check(root)).first { $0.id == "oldbackups" }
+        XCTAssertEqual(old?.fix, .moveOldBackups(files: [".env.devtop-backup", ".env.local.bak.pre-devtop-mail"]))
+        XCTAssertNil(ProjectHealth.moveOldBackups(root, [".env.devtop-backup", ".env.local.bak.pre-devtop-mail"]))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root + "/.env.devtop-backup"))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: root + "/.env"))
+        // A Go service among tools, a Python bot, a stdlib server, and a dev script that starts its own database.
+        try write("svc/go.mod", "module example.com/svc")
+        try write("svc/cmd/loadgen/main.go", "package main")
+        try write("svc/cmd/server/main.go", "package main\nfunc main() { addr := env(\"SVC_PORT\", \"8124\"); http.ListenAndServe(\":\"+addr, nil) }")
+        let g = StackSuggest.goService(root + "/svc")
+        XCTAssertEqual(g?.package, "./cmd/server"); XCTAssertEqual(g?.variable, "SVC_PORT"); XCTAssertEqual(g?.port, 8124); XCTAssertEqual(g?.serves, true)
+        try write("bot/requirements.txt", "python-telegram-bot")
+        try write("bot/main.py", "if __name__ == \"__main__\":\n    app.run_polling()")
+        XCTAssertEqual(StackSuggest.pythonScript(root + "/bot")?.serves, false)
+        try write("dash/server.py", "PORT = int(os.environ.get('DASH_PORT', '8140'))\nThreadingHTTPServer(('', PORT), H)\nif __name__ == '__main__': main()")
+        let d = StackSuggest.pythonScript(root + "/dash")
+        XCTAssertEqual(d?.variable, "DASH_PORT"); XCTAssertEqual(d?.port, 8140); XCTAssertEqual(d?.serves, true)
+        try write("site/package.json", #"{"scripts":{"dev":"concurrently -k \"npm:db\" \"npm:next-dev\"","db":"node scripts/postgres-server.mjs","next-dev":"next dev -p 4004"}}"#)
+        XCTAssertEqual(StackSuggest.webOnly(root + "/site", "concurrently -k \"npm:db\" \"npm:next-dev\""), "next-dev")
+        // A theme kept in its own repository deploys on its own; a package list naming rsync isn't a deploy.
+        try write("theme/.git/HEAD", "ref: refs/heads/main")
+        try write("theme/.github/workflows/deploy.yml", "name: Deploy\njobs:\n  d:\n    steps:\n      - run: rsync -az ./ deploy@host:/var/www/htdocs/shop.example.com/")
+        try write("deploy/install.sh", "apt-get install -y rsync curl")
+        try write("deploy/app.service", "[Unit]")
+        let nested = DeployTargets.find(root)
+        XCTAssertTrue(nested.contains { $0.name.hasPrefix("A server over SSH") && $0.folder == "theme" }, "\(nested)")
+        XCTAssertEqual(DeployTargets.registry("docker/login-action ghcr.io/shop/api"), "GitHub Container Registry")
+        XCTAssertEqual(DeployTargets.hosts("rsync ./ x@y:/home/site/htdocs/shop.example.com/ && curl https://api.example.com/up"), ["api.example.com", "shop.example.com"])
+        // Cron routes get a task that calls them on the part's port; a schedule that prunes already gets no prune preset.
+        try write("shop/vercel.json", #"{"crons":[{"path":"/api/cron/expire","schedule":"*/15 * * * *"}]}"#)
+        try write("shop/src/app/api/cron/digest/route.ts", "export async function GET() {}")
+        try write("shop/.env.example", "CRON_SECRET=")
+        let cron = TaskFile.suggestions(root, folders: ["shop"], ports: ["shop": 4321]).filter { $0.name.hasPrefix("Call") }
+        XCTAssertEqual(cron.map(\.name), ["Call /api/cron/expire", "Call /api/cron/digest"])
+        XCTAssertEqual(cron.first?.every, .minutes(15)); XCTAssertTrue(cron.first?.command.contains("127.0.0.1:4321/api/cron/expire") == true)
+        try write("crm/artisan", ""); try write("crm/routes/console.php", "Schedule::command('model:prune')->daily();")
+        XCTAssertFalse(TaskFile.suggestions(root, folders: ["crm"]).contains { $0.command == "php artisan model:prune" })
+        // A shared package isn't an app that stopped.
+        try write("mobile/shared/package.json", #"{"name":"@shop/shared","main":"src/index.ts"}"#)
+        try write("admin/package.json", #"{"scripts":{"dev":"next dev"}}"#)
+        XCTAssertTrue(ProjectPart.isLibrary(root + "/mobile/shared")); XCTAssertFalse(ProjectPart.isLibrary(root + "/admin"))
+        XCTAssertFalse(ProjectPart.read(root).contains { $0.folder == "mobile/shared" })
     }
 
     func testTheSimulatorRunningAProjectsApp() {

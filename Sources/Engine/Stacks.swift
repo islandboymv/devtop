@@ -131,6 +131,10 @@ public enum Shell {
     public static func userArgs(_ cmd: String) -> [String] {
         ["-l", "-c", "[[ -r ~/.zshrc ]] && source ~/.zshrc >/dev/null 2>&1 </dev/null; " + cmd]
     }
+    /// The same for Devtop's own quick checks (versions, artisan, package audits). The mark in the command line lets
+    /// Devtop leave them out of a project's usage: they are Devtop looking, not the project running.
+    public static func checkArgs(_ cmd: String) -> [String] { userArgs(": " + checkMark + "; " + cmd) }
+    public static let checkMark = "devtop-check"
     public static func quote(_ s: String) -> String {
         s.allSatisfy { $0.isLetter || $0.isNumber || "-_./:=@%+,".contains($0) } && !s.isEmpty ? s : "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
@@ -198,18 +202,29 @@ public enum StackSuggest {
                 }
                 // A queue that isn't run inline needs a worker, or jobs (mail, PDFs, imports) wait forever. queue:listen
                 // picks up code changes, as Laravel's own `composer dev` does.
-                let env = (try? String(contentsOfFile: dir + "/.env", encoding: .utf8)) ?? ""
+                // No .env yet: the example says how the app is meant to run.
+                let env = (try? String(contentsOfFile: dir + "/.env", encoding: .utf8)) ?? (try? String(contentsOfFile: dir + "/.env.example", encoding: .utf8)) ?? ""
                 if let q = env.split(whereSeparator: \.isNewline).first(where: { $0.hasPrefix("QUEUE_CONNECTION=") })?
                     .dropFirst("QUEUE_CONNECTION=".count).trimmingCharacters(in: CharacterSet(charactersIn: " \"'")).lowercased(),
                    !["", "sync", "null"].contains(q) {
-                    parts.append(.init(name: folder.isEmpty ? "queue" : name + "-queue", folder: folder, command: "php artisan queue:listen --tries=1"))
+                    parts.append(.init(name: folder.isEmpty ? "queue" : name + "-queue", folder: folder, command: LaravelJobs.workerCommand(dir)))
                 }
                 // Scheduled commands only run while something runs the scheduler: schedule:work does, once a minute.
                 if schedules(dir) { parts.append(.init(name: folder.isEmpty ? "scheduler" : name + "-scheduler", folder: folder, command: "php artisan schedule:work")) }
-                if let dev = script(dir, "dev"), !orchestrates(dev) { parts.append(.init(name: folder.isEmpty ? "vite" : name + "-vite", folder: folder, command: runner(dir) + " run dev")) }
-            } else if let dev = script(dir, "dev") ?? script(dir, "start") {
+                if let dev = script(dir, "dev"), !orchestrates(dev), usesVite(dir) {
+                    // Its own port from the list, so two Laravel apps' Vite servers never fight over 5173.
+                    let v = take(words + ["vite", "assets"], pinned: pinned(dev))
+                    let r = runner(dir)
+                    parts.append(.init(name: folder.isEmpty ? "vite" : name + "-vite", folder: folder,
+                                       command: r + " run dev" + (v.map { (r == "npm" ? " -- " : " ") + "--port \($0) --strictPort" } ?? ""), port: v))
+                }
+            } else if let found = script(dir, "dev") ?? script(dir, "start") {
                 let api = ["backend", "api", "server"].contains { name.lowercased().contains($0) }
-                parts.append(js(folder.isEmpty ? "web" : name, dir, folder, dev,
+                // A dev script that also starts its own database server collides with the one already on this Mac:
+                // run the web server's own script instead (the database is set up beside it).
+                let web = webOnly(dir, found)
+                let dev = web.flatMap { script(dir, $0) } ?? found
+                parts.append(js(folder.isEmpty ? "web" : name, dir, folder, dev, named: web,
                                 take(words + (api ? ["backend", "api", "server"] : ["frontend", "web", "next", "vite", "app"]), api: api, pinned: pinned(dir, dev))))
             } else if fm.fileExists(atPath: dir + "/manage.py") {
                 let p = take(words + ["backend", "api", "django", "app"], api: true)
@@ -217,6 +232,19 @@ public enum StackSuggest {
             } else if PythonJobs.isApp(dir), PythonJobs.webCommand(dir, port: nil) != nil {
                 let p = take(words + ["backend", "api", "fastapi", "flask", "python", "app"], api: true)
                 if let c = PythonJobs.webCommand(dir, port: p) { parts.append(.init(name: folder.isEmpty ? "app" : name, folder: folder, command: c, port: p)) }
+            }
+            // A Python program that isn't a web framework app: a bot, a worker loop, a small http.server. Its entry file
+            // runs it; a port only when it serves one.
+            if parts.isEmpty, !fm.fileExists(atPath: dir + "/artisan"), !fm.fileExists(atPath: dir + "/package.json"), let s = pythonScript(dir) {
+                let p = s.serves ? take(words + ["python", "server", "app", "api"], api: true, pinned: s.port) : nil
+                parts.append(.init(name: folder.isEmpty ? (s.serves ? "web" : "app") : name, folder: folder,
+                                   command: (p.map { "\(s.variable ?? "PORT")=\($0) " } ?? "") + PythonJobs.python(dir) + " " + s.file, port: p))
+            }
+            // A Go service: `go run` on its main package, on the port its config falls back to.
+            if parts.isEmpty, fm.fileExists(atPath: dir + "/go.mod"), let g = goService(dir) {
+                let p = g.serves ? take(words + ["go", "gateway", "server", "api", "backend"], api: true, pinned: g.port) : nil
+                parts.append(.init(name: folder.isEmpty ? "app" : name, folder: folder,
+                                   command: (p.map { "\(g.variable ?? "PORT")=\($0) " } ?? "") + "go run " + g.package, port: p))
             }
             // A Python app's workers (Celery, RQ, Dramatiq, arq, Huey) each run as a part of their own.
             if PythonJobs.isApp(dir), !fm.fileExists(atPath: dir + "/artisan") {
@@ -229,7 +257,7 @@ public enum StackSuggest {
         }
         // A monorepo's parts: apps in folders one level down, or in apps/, packages/ and services/.
         var subParts: [StackPart] = []
-        for sub in subfolders(root) where subParts.count < 6 {
+        for sub in subfolders(root) where subParts.count < 14 {
             let name = (sub as NSString).lastPathComponent
             subParts += app(root + "/" + sub, folder: sub, name: name)
         }
@@ -251,6 +279,79 @@ public enum StackSuggest {
             out.append(.init(name: "containers", command: "docker compose up"))
         }
         return out
+    }
+
+    /// The web server's own script, when the dev script also starts a database server
+    /// (`concurrently "node scripts/postgres-server.mjs" "next dev"`, `npm:db npm:next-dev`).
+    static func webOnly(_ dir: String, _ dev: String) -> String? {
+        let d = dev.lowercased()
+        let db = ["postgres", "pg_ctl", "mysqld", "mongod", "redis-server", "npm:db", "run db", "db:start", "docker compose up"]
+        guard orchestrates(dev), db.contains(where: d.contains) else { return nil }
+        guard let data = FileManager.default.contents(atPath: dir + "/package.json"),
+              let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let scripts = j["scripts"] as? [String: String] else { return nil }
+        let servers = ["next dev", "vite", "nuxt dev", "astro dev", "remix dev", "react-router dev", "svelte-kit dev"]
+        return scripts.filter { k, v in k != "dev" && servers.contains { v.contains($0) } && !orchestrates(v) }
+            .sorted { $0.key.count < $1.key.count }.first?.key
+    }
+
+    /// A Python program's entry file (main.py, bot.py, server.py…) with `if __name__ == "__main__"`, whether it serves
+    /// HTTP, and the setting and port it reads.
+    static func pythonScript(_ dir: String) -> (file: String, serves: Bool, variable: String?, port: UInt16?)? {
+        let names = ["main.py", "bot.py", "app.py", "server.py", "run.py", "__main__.py"]
+        for f in names {
+            guard let t = try? String(contentsOfFile: dir + "/" + f, encoding: .utf8), t.contains("__name__") || f == "__main__.py" else { continue }
+            let serves = ["http.server", "HTTPServer", "socketserver", "aiohttp", "web.run_app", "serve_forever"].contains(where: t.contains)
+            var variable: String?, port: UInt16?
+            if let r = t.range(of: #"environ(?:\.get)?\(\s*['"](\w*PORT\w*)['"]\s*(?:,\s*['"]?(\d{2,5}))?"#, options: .regularExpression) {
+                let m = String(t[r]); variable = m.components(separatedBy: CharacterSet(charactersIn: "'\"")).dropFirst().first
+                port = m.split(whereSeparator: { !$0.isNumber }).last.flatMap { UInt16($0) }
+            } else if let r = t.range(of: #"PORT\s*=\s*(\d{2,5})"#, options: .regularExpression) {
+                port = String(t[r]).split(whereSeparator: { !$0.isNumber }).last.flatMap { UInt16($0) }
+            }
+            return (f, serves, variable, port)
+        }
+        return nil
+    }
+
+    /// A Go module's main package (`./cmd/gateway`, or `.`), whether it listens, and the setting and default port its
+    /// code reads (`getenv("GATEWAY_PORT", "8124")`, `os.Getenv("PORT")`, `":8124"`).
+    static func goService(_ dir: String) -> (package: String, serves: Bool, variable: String?, port: UInt16?)? {
+        let fm = FileManager.default
+        var pkg: String?
+        if fm.fileExists(atPath: dir + "/main.go") { pkg = "." }
+        else if let cmds = try? fm.contentsOfDirectory(atPath: dir + "/cmd") {
+            // Several programs: the one named after the service, or a server, before tools and simulators.
+            let mains = cmds.sorted().filter { fm.fileExists(atPath: dir + "/cmd/" + $0 + "/main.go") }
+            let own = (dir as NSString).lastPathComponent.lowercased()
+            let pick = mains.first { own.contains($0.lowercased()) || $0.lowercased().contains(own) }
+                ?? mains.first { ["server", "api", "web", "gateway", "app", "service"].contains($0.lowercased()) }
+                ?? (mains.count == 1 ? mains[0] : mains.first { !["sim", "gen", "probe", "tool", "migrate", "release", "seed", "cli"].contains(where: $0.lowercased().contains) })
+            pkg = pick.map { "./cmd/" + $0 }
+        }
+        guard let pkg else { return nil }
+        var text = ""
+        if let e = fm.enumerator(atPath: dir) {
+            var n = 0
+            while let f = e.nextObject() as? String, n < 400 {
+                if f.hasPrefix("vendor") || f.hasPrefix(".") { e.skipDescendants(); continue }
+                guard f.hasSuffix(".go"), !f.hasSuffix("_test.go") else { continue }
+                n += 1; text += (try? String(contentsOfFile: dir + "/" + f, encoding: .utf8)) ?? ""
+            }
+        }
+        let serves = ["ListenAndServe", "net.Listen", ".Run(\"", "Listen(\"", "fiber.New", "echo.New", "gin.Default", "gin.New"].contains(where: text.contains)
+        var variable: String?, port: UInt16?
+        if let r = text.range(of: #"\(\s*"(\w*(?:PORT|ADDR)\w*)"\s*,\s*"?:?(\d{2,5})"?"#, options: .regularExpression) {
+            let m = String(text[r]); variable = m.components(separatedBy: "\"").dropFirst().first
+            port = m.split(whereSeparator: { !$0.isNumber }).last.flatMap { UInt16($0) }
+        } else if let r = text.range(of: #"Getenv\("(\w*PORT\w*)"\)"#, options: .regularExpression) {
+            variable = String(text[r]).components(separatedBy: "\"").dropFirst().first
+        }
+        if port == nil, let r = text.range(of: #""(?:0\.0\.0\.0|127\.0\.0\.1|localhost)?:(\d{4,5})""#, options: .regularExpression) {
+            port = String(text[r]).split(whereSeparator: { !$0.isNumber }).last.flatMap { UInt16($0) }
+        }
+        // An ADDR setting holds ":8124", not a bare number.
+        if variable?.contains("ADDR") == true { variable = nil }
+        return (pkg, serves, variable, port)
     }
 
     /// A script that runs other scripts or the workspace's parts rather than a server of its own.
@@ -285,16 +386,29 @@ public enum StackSuggest {
     public static let manifests = ["package.json", "composer.json", "artisan", "manage.py", "pyproject.toml", "requirements.txt", "Pipfile", "setup.py",
                                    "go.mod", "Cargo.toml", "Gemfile", "Package.swift", "pubspec.yaml"]
     public static func isApp(_ dir: String) -> Bool { manifests.contains { FileManager.default.fileExists(atPath: dir + "/" + $0) } }
-    static func script(_ dir: String, _ name: String) -> String? {
+    public static func script(_ dir: String, _ name: String) -> String? {
         guard let d = FileManager.default.contents(atPath: dir + "/package.json"),
               let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any], let s = j["scripts"] as? [String: Any] else { return nil }
         return s[name] as? String
     }
+    /// The package manager a folder uses: its own lock file, or, for an app inside a workspace, the workspace's lock file
+    /// or packageManager field a few folders up. An app in a pnpm monorepo runs with pnpm, not npm.
     static func runner(_ dir: String) -> String {
         let fm = FileManager.default
-        if fm.fileExists(atPath: dir + "/pnpm-lock.yaml") { return "pnpm" }
-        if fm.fileExists(atPath: dir + "/yarn.lock") { return "yarn" }
-        if fm.fileExists(atPath: dir + "/bun.lockb") || fm.fileExists(atPath: dir + "/bun.lock") { return "bun" }
+        var d = dir
+        for _ in 0..<4 {
+            if fm.fileExists(atPath: d + "/pnpm-lock.yaml") || fm.fileExists(atPath: d + "/pnpm-workspace.yaml") { return "pnpm" }
+            if fm.fileExists(atPath: d + "/yarn.lock") { return "yarn" }
+            if fm.fileExists(atPath: d + "/bun.lockb") || fm.fileExists(atPath: d + "/bun.lock") { return "bun" }
+            if fm.fileExists(atPath: d + "/package-lock.json") { return "npm" }
+            if let data = fm.contents(atPath: d + "/package.json"), let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let pm = (j["packageManager"] as? String)?.split(separator: "@").first.map(String.init), ["pnpm", "yarn", "bun", "npm"].contains(pm) { return pm }
+            // Stop at the repository's edge.
+            if fm.fileExists(atPath: d + "/.git") { break }
+            let up = (d as NSString).deletingLastPathComponent
+            if up == d || up.count < 2 { break }
+            d = up
+        }
         return "npm"
     }
     /// The port goes on the command line the way each tool expects, so the server can't drift to another port.
@@ -312,6 +426,22 @@ public enum StackSuggest {
         }
     }
 
+    /// A Laravel app whose own pages load Vite's assets. Only the stock welcome page doing so means an API whose
+    /// interface is a separate front end, and a Vite server would serve nothing.
+    static func usesVite(_ dir: String) -> Bool {
+        let views = dir + "/resources/views"
+        guard let e = FileManager.default.enumerator(atPath: views) else { return true }
+        var sawWelcome = false
+        for case let f as String in e where f.hasSuffix(".blade.php") {
+            guard let t = try? String(contentsOfFile: views + "/" + f, encoding: .utf8), t.contains("@vite") || t.contains("Vite::") || t.contains("@inertia") else { continue }
+            if f == "welcome.blade.php" { sawWelcome = true } else { return true }
+        }
+        // Filament, Livewire or Inertia apps load assets through their own layouts.
+        let composer = (try? String(contentsOfFile: dir + "/composer.json", encoding: .utf8)) ?? ""
+        if ["filament/filament", "livewire/livewire", "inertiajs/inertia-laravel"].contains(where: composer.contains) { return true }
+        return !sawWelcome
+    }
+
     /// The port a dev script names itself: -p 3006, --port=4100, --port 4100, PORT=4100.
     static func pinned(_ script: String) -> UInt16? {
         guard let r = script.range(of: #"(?:(?:^|\s)(?:-p|--port)[ =]|PORT=)(\d{2,5})\b"#, options: .regularExpression) else { return nil }
@@ -321,11 +451,37 @@ public enum StackSuggest {
     /// The same for a script that only runs others ("concurrently npm:db npm:next-dev"): the port one of those names.
     static func pinned(_ dir: String, _ script: String) -> UInt16? {
         if let p = pinned(script) { return p }
+        // wrangler dev listens on 8787 unless told otherwise.
+        if script.contains("wrangler dev") { return 8787 }
+        if let p = entry(dir, script)?.port { return p }
         guard let r = try? NSRegularExpression(pattern: #"(?:npm:|npm run |pnpm run |pnpm |yarn |bun run )([\w:.-]+)"#) else { return nil }
         return r.matches(in: script, range: NSRange(script.startIndex..., in: script)).lazy
             .compactMap { Range($0.range(at: 1), in: script).map { String(script[$0]) } }
             .compactMap { self.script(dir, $0) }.compactMap { pinned($0) }.first
     }
+    /// A dev script that runs a file of the project's own (`node scripts/serve.mjs`, `tsx src/server.ts`): the setting that
+    /// file reads its port from and the port it falls back to, as in `process.env.COLLAB_PORT ?? 4007` or `listen(8120)`.
+    static func entry(_ dir: String, _ script: String) -> (variable: String?, port: UInt16?)? {
+        guard let r = script.range(of: #"(?:^|\s)(?:node|bun|tsx|ts-node|nodemon|deno run(?: -A)?)\s+(?:watch\s+|--\S+\s+)*([\w./-]+\.(?:m?js|cjs|ts|mts))"#, options: .regularExpression) else { return nil }
+        let file = String(script[r]).split(separator: " ").last.map(String.init) ?? ""
+        guard let text = try? String(contentsOfFile: dir + "/" + file, encoding: .utf8) else { return nil }
+        func first(_ pattern: String) -> [String]? {
+            guard let re = try? NSRegularExpression(pattern: pattern), let m = re.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) else { return nil }
+            return (1..<m.numberOfRanges).map { Range(m.range(at: $0), in: text).map { String(text[$0]) } ?? "" }
+        }
+        if let g = first(#"process\.env\.(\w*PORT\w*)\s*(?:\?\?|\|\|)\s*['"]?(\d{2,5})"#) ?? first(#"Number\(\s*process\.env\.(\w*PORT\w*)\s*(?:\?\?|\|\|)\s*['"]?(\d{2,5})"#) {
+            return (g[0], UInt16(g[1]))
+        }
+        if let g = first(#"Number\(\s*process\.env\.(\w*PORT\w*)\s*\)\s*\|\|\s*(\d{2,5})"#) ?? first(#"parseInt\(\s*process\.env\.(\w*PORT\w*)[^)]*\)\s*\|\|\s*(\d{2,5})"#) {
+            return (g[0], UInt16(g[1]))
+        }
+        if let g = first(#"process\.env\.(\w*PORT\w*)"#) { return (g[0], nil) }
+        // A port written into the file: `const PORT = 4001`.
+        if let g = first(#"(?:const|let|var)\s+PORT\s*=\s*(\d{4,5})\b"#) { return (nil, UInt16(g[0])) }
+        if let g = first(#"\.listen\(\s*(\d{4,5})"#) { return (nil, UInt16(g[0])) }
+        return nil
+    }
+
     /// A port named in the project's .env, or in its .env.example when there is no .env line for it.
     static func envPort(_ dir: String, _ key: String) -> UInt16? {
         for f in [".env", ".env.example"] {
@@ -336,9 +492,10 @@ public enum StackSuggest {
         return nil
     }
 
-    static func js(_ name: String, _ dir: String, _ folder: String, _ script: String, _ port: UInt16?) -> StackPart {
+    static func js(_ name: String, _ dir: String, _ folder: String, _ script: String, named: String? = nil, _ port: UInt16?) -> StackPart {
         let r = runner(dir), run = r == "npm" ? "npm run dev --" : "\(r) run dev"
-        let base = script == self.script(dir, "dev") ? run : (r == "npm" ? "npm start --" : "\(r) start")
+        let base = named.map { r == "npm" ? "npm run \($0) --" : "\(r) run \($0)" }
+            ?? (script == self.script(dir, "dev") ? run : (r == "npm" ? "npm start --" : "\(r) start"))
         guard let port else { return StackPart(name: name, folder: folder, command: base.replacingOccurrences(of: " --", with: "")) }
         let s = script.lowercased(), flag: String
         // The script already pins this port (next dev -p 3006): run it as it is rather than name the port twice.
@@ -346,7 +503,13 @@ public enum StackSuggest {
         if s.contains("next ") || s.hasPrefix("next") { flag = " -p \(port)" }
         else if s.contains("vite") || s.contains("astro") { flag = " --port \(port) --strictPort" }
         else if s.contains("nuxt") || s.contains("expo") || s.contains("remix") { flag = " --port \(port)" }
-        else { return StackPart(name: name, folder: folder, command: "PORT=\(port) " + base.replacingOccurrences(of: " --", with: ""), port: port) }
+        else if s.contains("wrangler") { flag = " --port \(port)" }
+        else {
+            // The server reads its own setting for the port (COLLAB_PORT), or none at all: say it the way it listens.
+            let e = entry(dir, script)
+            if let e, e.variable == nil, e.port == port { return StackPart(name: name, folder: folder, command: base.replacingOccurrences(of: " --", with: ""), port: port) }
+            return StackPart(name: name, folder: folder, command: "\(e?.variable ?? "PORT")=\(port) " + base.replacingOccurrences(of: " --", with: ""), port: port)
+        }
         return StackPart(name: name, folder: folder, command: base + flag, port: port)
     }
 }

@@ -52,7 +52,7 @@ public enum LaravelJobs {
     }
     /// `php artisan schedule:list`.
     public static func parseSchedule(_ out: String) -> [Task] {
-        let re = try! NSRegularExpression(pattern: #"^\s*((?:\S+\s+){4}\S+)\s+(.+?)\s+(?:\.{2,}\s*)?Next Due:\s*(.+?)\s*$"#)
+        let re = try! NSRegularExpression(pattern: #"^\s*((?:\S+\s+){4}\S+)\s+(.+?)\s+(?:\.+\s*)?Next Due:\s*(.+?)\s*$"#)
         return out.components(separatedBy: "\n").compactMap { line in
             guard let m = re.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) else { return nil }
             func g(_ i: Int) -> String { Range(m.range(at: i), in: line).map { String(line[$0]) } ?? "" }
@@ -60,8 +60,59 @@ public enum LaravelJobs {
         }
     }
 
-    public static func failed(_ root: String) -> [Failed] { parseFailed(artisan(root, "queue:failed")) }
-    public static func schedule(_ root: String) -> [Task] { parseSchedule(artisan(root, "schedule:list")) }
+    /// The worker command: Horizon when the app has it (it then runs the queues itself), else queue:listen, which picks
+    /// up code changes as Laravel's own `composer dev` does.
+    public static func workerCommand(_ dir: String) -> String {
+        let composer = (try? String(contentsOfFile: dir + "/composer.json", encoding: .utf8)) ?? ""
+        return composer.contains("\"laravel/horizon\"") ? "php artisan horizon" : "php artisan queue:listen --tries=1"
+    }
+    /// artisan can only run once the PHP packages are installed.
+    public static func installed(_ dir: String) -> Bool { FileManager.default.fileExists(atPath: dir + "/vendor/autoload.php") }
+    public static let notInstalled = "PHP packages aren't installed (no vendor folder), so artisan can't run. composer install fixes it."
+
+    public static func failed(_ root: String) -> [Failed] { installed(root) ? parseFailed(artisan(root, "queue:failed")) : [] }
+    /// The schedule as artisan reports it, or, when artisan can't run, as the code declares it.
+    public static func schedule(_ root: String) -> [Task] {
+        installed(root) ? parseSchedule(artisan(root, "schedule:list")) : declared(root)
+    }
+    /// Scheduled commands read from the code (routes/console.php, bootstrap/app.php, app/Console/Kernel.php), with how
+    /// often each runs in words. `next` is empty: only artisan knows that.
+    public static func declared(_ dir: String) -> [Task] {
+        let files = ["routes/console.php", "bootstrap/app.php", "app/Console/Kernel.php"]
+        let text = files.compactMap { try? String(contentsOfFile: dir + "/" + $0, encoding: .utf8) }
+            .joined(separator: "\n").split(whereSeparator: \.isNewline)
+            .filter { let x = $0.trimmingCharacters(in: .whitespaces); return !x.hasPrefix("//") && !x.hasPrefix("*") && !x.hasPrefix("#") }
+            .joined(separator: "\n")
+        // Each statement: from a schedule call up to its semicolon.
+        let re = try! NSRegularExpression(pattern: #"(?:Schedule::|\$schedule->)(command|job|call|exec)\(([\s\S]*?);"#)
+        return re.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { m in
+            guard let r = Range(m.range(at: 2), in: text), let k = Range(m.range(at: 1), in: text) else { return nil }
+            let body = String(text[r]), kind = String(text[k])
+            let what: String
+            switch kind {
+            case "command", "exec":
+                guard let q = body.range(of: #"^\s*['"]([^'"]+)['"]"#, options: .regularExpression) else { return nil }
+                what = String(body[q]).trimmingCharacters(in: CharacterSet(charactersIn: " \n\t'\"")).replacingOccurrences(of: "php artisan ", with: "")
+            case "job":
+                guard let q = body.range(of: #"new\s+\\?([\w\\]+)"#, options: .regularExpression) else { return nil }
+                what = String(body[q].split(separator: "\\").last ?? "").replacingOccurrences(of: "new ", with: "").trimmingCharacters(in: .whitespaces)
+            default: what = "A closure"
+            }
+            return Task(cron: frequency(body), command: what, next: "")
+        }
+    }
+    /// "->dailyAt('02:00')" → "daily at 02:00", "->everyFiveMinutes()" → "every five minutes", "->cron('0 * * * *')".
+    static func frequency(_ body: String) -> String {
+        guard let r = body.range(of: #"->(every\w+|hourly\w*|daily\w*|weekly\w*|monthly\w*|quarterly\w*|yearly\w*|twiceDaily\w*|weekdays|weekends|mondays|tuesdays|wednesdays|thursdays|fridays|saturdays|sundays|cron)\(([^)]*)\)"#, options: .regularExpression) else { return "every minute" }
+        let call = String(body[r]).dropFirst(2)
+        let name = String(call.prefix { $0 != "(" })
+        let arg = call.drop { $0 != "(" }.dropFirst().dropLast().trimmingCharacters(in: CharacterSet(charactersIn: " '\""))
+        if name == "cron" { return arg }
+        var words = ""
+        for c in name { if c.isUppercase { words += " " + c.lowercased() } else { words.append(c) } }
+        words = words.replacingOccurrences(of: " at", with: " at")
+        return arg.isEmpty ? words : words.hasSuffix(" at") ? words + " " + arg : words + " " + arg
+    }
     public static func retryAll(_ root: String) -> String { artisan(root, "queue:retry all") }
     public static func retry(_ root: String, _ id: String) -> String { artisan(root, "queue:retry " + Shell.quote(id)) }
     public static func flush(_ root: String) -> String { artisan(root, "queue:flush") }
@@ -69,7 +120,7 @@ public enum LaravelJobs {
     public static func artisan(_ root: String, _ args: String) -> String {
         let p = Process(), out = Pipe()
         p.executableURL = URL(fileURLWithPath: "/bin/zsh")
-        p.arguments = Shell.userArgs("cd \(Shell.quote(root)) && " + Runtimes.shellPrefix(for: root) + "php artisan " + args + " --no-ansi --no-interaction 2>&1")
+        p.arguments = Shell.checkArgs("cd \(Shell.quote(root)) && " + Runtimes.shellPrefix(for: root) + "php artisan " + args + " --no-ansi --no-interaction 2>&1")
         p.standardOutput = out; p.standardInput = FileHandle.nullDevice
         guard (try? p.run()) != nil else { return "" }
         let t = DispatchWorkItem { [weak p] in if let p, p.isRunning { p.terminate() } }

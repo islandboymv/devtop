@@ -255,4 +255,11 @@ final class ServiceCatalogTests: XCTestCase {
         let r = ServiceCatalog.merge(dbngin: dbngin, brew: [], procs: [proc(20, "postgres", port: 5432, path: "/Applications/Postgres.app/Contents/Versions/16/bin/postgres")])
         XCTAssertEqual(r.databases.map { "\($0.source.rawValue):\($0.running)" }.sorted(), ["DBngin:false", "Started by hand:true"])
     }
+
+    func testPythonWorkerTakesItsParentsName() {
+        func p(_ pid: Int32, _ ppid: Int32, _ label: String) -> Proc { Proc(key: .init(pid: pid, start: 1), ppid: ppid, uid: 501, name: "python3", label: label) }
+        var l = [p(10, 1, "uvicorn"), p(11, 10, "Python worker"), p(12, 10, "Python resource tracker"), p(20, 1, "Python script"), p(21, 20, "Python worker")]
+        RuntimeLabel.inherit(&l)
+        XCTAssertEqual(l.map(\.label), ["uvicorn", "uvicorn", "Python resource tracker", "Python script", "Python worker"])
+    }
 }

@@ -200,7 +200,7 @@ final class DevMCPToolsTests: XCTestCase {
     // MARK: Jobs
 
     func testListsLaravelJobsAndDevtopTasks() throws {
-        write("artisan", "<?php\n")
+        write("artisan", "<?php\n"); write("vendor/autoload.php", "<?php\n")
         DevtopTools.artisan = { _, args in
             switch args {
             case "queue:failed": return "\n  2026-12-08 10:15:00 7c1e2f .......... redis@default App\\Jobs\\SendInvoice\n"

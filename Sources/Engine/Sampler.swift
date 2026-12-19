@@ -132,6 +132,7 @@ public final class Sampler: @unchecked Sendable {
                               memoryGrowth: growth(rec, mem), diskRead: read, diskWrite: write))
         }
         records = live
+        RuntimeLabel.inherit(&procs)
         let sys = systemStats()
         let ms = Double(DispatchTime.now().uptimeNanoseconds - now) / 1e6
         return Snapshot(procs: procs, system: sys, sampleMillis: ms, restricted: restricted)

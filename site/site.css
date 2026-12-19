@@ -267,6 +267,32 @@ footer .fl nav { display: flex; flex-wrap: wrap; gap: 6px 20px; }  .legal { grid
 @media (max-width: 420px) { .lst li { gap: .6em; padding-inline: .8em; } .lst li code { display: none; } .prt .lst li code { display: block; } .sh { flex-wrap: wrap; } }
 @media (max-width: 359px) { .sts span svg, .stk .sh .st, .tst .sh .tile { display: none; } .sh > em { display: none; } .sh .bt.big { padding-inline: .7em; } .bar .brand { font-size: 0; gap: 0; } .box dl { grid-template-columns: 1fr; } }
 html:not(.js) .bar .btn { background: #fff; color: #111; } html:not(.js) .bar { position: absolute; color: #fff; background: none; }
+/* The devtop skill: the same request without and with it, beside the file itself. */
+.skill { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, .95fr); gap: clamp(28px, 4vw, 64px); align-items: center; margin-top: clamp(64px, 8vw, 120px); }
+.sk-t h3 { font-size: clamp(28px, 2.6vw, 40px); line-height: 1.12; letter-spacing: -.02em; max-width: 13em; }
+.sk-t > p { color: var(--dim); font-size: 19px; line-height: 1.45; margin-top: 16px; max-width: 34em; }
+.sk-t > p b, .sk-t > p code { color: #fff; }
+.sk-t code { font-size: .9em; }
+.vs { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 28px; }
+.vs > div { background: var(--coal); border-radius: 16px; padding: 16px 18px; box-shadow: inset 0 0 0 1px #ffffff14; min-width: 0; }
+.vs span { display: block; font-size: 14px; font-weight: 640; color: var(--dim); margin-bottom: 8px; }
+.vs-y { box-shadow: inset 0 0 0 1.5px var(--run) !important; }
+.vs-y span { color: var(--run); }
+.vs pre { font-size: 14.5px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; color: #d5d9e3; }
+.vs pre b { color: var(--dim); font-weight: 500; }
+.vs pre code { color: var(--run); }
+.vs pre em { font-style: normal; display: block; margin-top: 4px; }
+.vs-n pre em { color: #ff8a7a; }
+.vs-y pre em { color: #fff; }
+.sk-n { font-size: 16px !important; margin-top: 22px !important; }
+.sk-f { background: var(--coal); border-radius: var(--round); box-shadow: inset 0 0 0 1px #ffffff14; overflow: hidden; min-width: 0; margin: 0; }
+.sk-f figcaption { display: flex; align-items: center; gap: 14px; padding: 13px 18px; font-size: 14px; color: var(--dim); border-bottom: 1px solid #ffffff14; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.sk-f pre { padding: 20px 22px 24px; font-size: 15px; line-height: 1.6; color: #d5d9e3; white-space: pre-wrap; overflow-wrap: anywhere; }
+.sk-f pre .c { color: var(--dim); }
+.sk-f pre b { color: #fff; }
+.sk-f pre code { color: var(--run); }
+@media (max-width: 860px) { .skill { grid-template-columns: 1fr; } }
+@media (max-width: 520px) { .vs { grid-template-columns: 1fr; } .sk-t > p { font-size: 17px; } .sk-f pre { font-size: 13.5px; padding: 16px; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } html { scroll-behavior: auto; } .dots { display: none; } .mq > div { width: auto; flex-wrap: wrap; gap: 12px 0; padding-inline: 20px; } }
 @media (min-width: 700px) and (max-width: 1000px) { footer { grid-template-columns: repeat(3, minmax(0, 1fr)); } footer > .fb { grid-column: 1 / -1; } }
 

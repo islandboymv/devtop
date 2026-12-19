@@ -37,7 +37,13 @@ public struct CIRun: Sendable, Equatable, Identifiable {
         self.id = id; self.workflow = workflow; self.title = title; self.branch = branch; self.sha = sha; self.event = event; self.actor = actor; self.state = state; self.number = number
         self.attempt = attempt; self.started = started; self.updated = updated; self.url = url; self.automatic = automatic
     }
-    public var took: TimeInterval { max(0, (state.active || state == .waiting ? Date() : updated).timeIntervalSince(started)) }
+    /// How long it ran, or has been running. A run left waiting for approval (or queued) for more than a day is
+    /// measured to when GitHub last touched it: months of waiting isn't a run time. GitHub also touches old runs
+    /// long after they ended, so a span of days says nothing, and the list leaves it out.
+    public var took: TimeInterval {
+        let live = (state.active || state == .waiting) && Date().timeIntervalSince(started) < 86_400
+        return max(0, (live ? Date() : updated).timeIntervalSince(started))
+    }
 }
 /// What another service said about a commit: Vercel, Netlify, CircleCI…
 public struct CICheck: Sendable, Equatable, Identifiable {

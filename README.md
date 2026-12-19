@@ -78,6 +78,7 @@ devtop open shop       # open it in the browser
 devtop who 3000        # what is on port 3000
 devtop free 4000       # the next free port
 devtop mcp             # the MCP server, over stdio
+devtop skill           # the skill that tells agents to work through Devtop (install puts it in Claude Code and Codex)
 ```
 
 ## Light and private

@@ -23,6 +23,22 @@ For any other MCP client, use this entry:
 
 The server speaks MCP over stdio. When Devtop is updated, connected agents move to the new version by themselves.
 
+## The devtop skill
+
+Tools alone don't make an agent reach for them: asked to "run the app", it will often type `npm run dev` in its own shell. So Claude Code and Codex also get a **devtop skill** when you connect them, in `~/.claude/skills/devtop` and `~/.codex/skills/devtop`. It tells the agent to:
+
+- run servers through Devtop instead of a shell;
+- take new ports from `free_port`, and save them in the same change;
+- never move a locked port, or stop a process it didn't start without asking;
+- open projects at their local domain;
+- check the work after starting it (`wait_for_problem`, `smoke_project`).
+
+It also says where each framework reads its port, and what to do when a port is taken, a sign-in redirect stops matching, or mail doesn't arrive.
+
+Devtop keeps the skill up to date as Devtop updates, and **Disconnect** takes it out. If you already have a skill called `devtop` of your own, Devtop leaves it alone.
+
+For any other agent, `devtop skill` prints it (paste it into the agent's rules), and `devtop skill install` puts it in the Claude Code and Codex folders. On the Agents screen, **⋯ › Copy the devtop Skill** beside "Another app" copies it.
+
 ## Things to ask
 
 - *Start the shop and check that sign-up works.*

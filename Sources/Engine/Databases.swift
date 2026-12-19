@@ -372,3 +372,88 @@ public enum StartNeeds {
         return out
     }
 }
+
+/// Databases kept in a file (SQLite), which ProjectDB, being about servers, leaves out: Laravel's DB_CONNECTION=sqlite,
+/// a Prisma or Drizzle sqlite datasource, a DATABASE_URL of file:… .
+public struct DatabaseFile: Sendable, Hashable {
+    public let folder: String, path: String, exists: Bool, bytes: Int64
+    /// The file, as the project names it (database/database.sqlite).
+    public var name: String { folder.isEmpty ? path : folder + "/" + path }
+
+    public static func find(_ root: String) -> [DatabaseFile] {
+        let fm = FileManager.default
+        var out: [DatabaseFile] = []
+        for f in [""] + StackSuggest.subfolders(root) {
+            let dir = f.isEmpty ? root : root + "/" + f
+            guard let rel = file(dir) else { continue }
+            let full = rel.hasPrefix("/") ? rel : dir + "/" + rel
+            let size = (try? fm.attributesOfItem(atPath: full)[.size] as? Int64) ?? 0
+            let shown = rel.hasPrefix(dir + "/") ? String(rel.dropFirst(dir.count + 1)) : rel
+            out.append(.init(folder: f, path: shown, exists: fm.fileExists(atPath: full), bytes: size ?? 0))
+        }
+        return out
+    }
+    /// The SQLite file one app uses, relative to it (or absolute), or nil.
+    static func file(_ dir: String) -> String? {
+        let text = [".env", ".env.local"].compactMap { try? String(contentsOfFile: dir + "/" + $0, encoding: .utf8) }.joined(separator: "\n")
+        var v: [String: String] = [:]
+        for raw in text.split(whereSeparator: \.isNewline) {
+            let l = raw.trimmingCharacters(in: .whitespaces)
+            guard !l.hasPrefix("#"), let eq = l.firstIndex(of: "=") else { continue }
+            v[String(l[..<eq]).trimmingCharacters(in: .whitespaces)] = l[l.index(after: eq)...].trimmingCharacters(in: CharacterSet(charactersIn: " \"'"))
+        }
+        if v["DB_CONNECTION"] == "sqlite" {
+            let d = v["DB_DATABASE"] ?? ""
+            return d.isEmpty || d == "laravel" ? "database/database.sqlite" : d
+        }
+        if let u = v["DATABASE_URL"], u.hasPrefix("file:") {
+            let p = String(u.dropFirst(5)).replacingOccurrences(of: "//", with: "")
+            // Prisma resolves file: against the schema's folder.
+            return p.hasPrefix("/") ? p : (FileManager.default.fileExists(atPath: dir + "/prisma/schema.prisma") ? "prisma/" + p.replacingOccurrences(of: "./", with: "") : p.replacingOccurrences(of: "./", with: ""))
+        }
+        return nil
+    }
+}
+
+extension ProjectDB {
+    /// When no .env names a database: the engine the project's example settings or schema expect, in words
+    /// ("PostgreSQL, from .env.example"), so the card can say what to set up.
+    public static func expected(_ root: String) -> String? {
+        for f in [""] + StackSuggest.subfolders(root) {
+            let dir = f.isEmpty ? root : root + "/" + f
+            for ex in EnvCheck.examples where FileManager.default.fileExists(atPath: dir + "/" + ex) {
+                guard let t = try? String(contentsOfFile: dir + "/" + ex, encoding: .utf8) else { continue }
+                if let d = parse(t, project: "").first(where: { $0.engine != "redis" }) { return name(d.engine) + ", from " + (f.isEmpty ? ex : f + "/" + ex) }
+                if t.contains("DB_CONNECTION=sqlite") { return "SQLite, from " + (f.isEmpty ? ex : f + "/" + ex) }
+            }
+            if let s = try? String(contentsOfFile: dir + "/prisma/schema.prisma", encoding: .utf8),
+               let r = s.range(of: #"provider\s*=\s*"(postgresql|mysql|sqlite|sqlserver|mongodb|cockroachdb)""#, options: .regularExpression) {
+                let e = String(s[r]).components(separatedBy: "\"")[1]
+                return name(e) + ", from " + (f.isEmpty ? "" : f + "/") + "prisma/schema.prisma"
+            }
+        }
+        return nil
+    }
+    /// The code talks to a database at all: an ORM or driver among its packages, or a framework that always has one.
+    public static func used(_ root: String) -> Bool {
+        let fm = FileManager.default
+        let js = ["prisma", "@prisma/client", "drizzle-orm", "mongoose", "mongodb", "pg", "postgres", "mysql2", "mysql", "typeorm", "sequelize", "knex", "better-sqlite3", "@libsql/client", "kysely", "@supabase/supabase-js", "payload"]
+        let py = ["sqlalchemy", "django", "psycopg", "pymysql", "asyncpg", "peewee", "tortoise-orm", "sqlmodel", "pymongo", "motor"]
+        for f in [""] + StackSuggest.subfolders(root) {
+            let dir = f.isEmpty ? root : root + "/" + f
+            if fm.fileExists(atPath: dir + "/artisan") || fm.fileExists(atPath: dir + "/manage.py") || fm.fileExists(atPath: dir + "/bin/rails") { return true }
+            if fm.fileExists(atPath: dir + "/prisma/schema.prisma") { return true }
+            if let d = fm.contents(atPath: dir + "/package.json"), let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
+                let deps = Set(((j["dependencies"] as? [String: Any]) ?? [:]).keys).union(((j["devDependencies"] as? [String: Any]) ?? [:]).keys)
+                if js.contains(where: deps.contains) { return true }
+            }
+            let pyDeps = PythonJobs.dependencies(dir)
+            if py.contains(where: pyDeps.contains) { return true }
+            if let g = try? String(contentsOfFile: dir + "/go.mod", encoding: .utf8), ["gorm.io", "jackc/pgx", "lib/pq", "go-sql-driver", "mongo-driver", "sqlx"].contains(where: g.contains) { return true }
+        }
+        return false
+    }
+    static func name(_ engine: String) -> String {
+        ["postgresql": "PostgreSQL", "mysql": "MySQL", "sqlite": "SQLite", "sqlserver": "SQL Server", "mongodb": "MongoDB", "cockroachdb": "CockroachDB", "redis": "Redis"][engine] ?? engine
+    }
+}

@@ -45,7 +45,7 @@ import XCTest
         XCTAssertEqual(store.ticked(state("web")).map(\.path), ["a.txt"], "what is already staged is what's ticked")
     }
     func testAMonorepoShowsEachAppsShareAndCommitsJustOne() async {
-        for a in ["apps/shop", "apps/api"] { put("kiln/\(a)/package.json", "{\"name\":\"x\"}\n") }
+        for a in ["apps/shop", "apps/api"] { put("kiln/\(a)/package.json", "{\"name\":\"x\",\"scripts\":{\"dev\":\"vite\"}}\n") }
         put("kiln/README.md", "1\n")
         sh("cd kiln && git init -qb main && git config user.name Robin && git config user.email robin@example.test && git config commit.gpgsign false && git add -A && git commit -qm first && git init -q --bare -b main ../kiln.git && git remote add origin \(dir)/kiln.git && git push -qu origin main")
         let kiln = dir + "/kiln"
@@ -71,7 +71,7 @@ import XCTest
         XCTAssertNil(state("api").fetched); XCTAssertTrue(state("api").unreached)
     }
     func testAnAppLeftOutOfGitIsNamed() async {
-        put("orchard/mobile/package.json", "{}\n"); await store.refresh(project)
+        put("orchard/mobile/package.json", "{\"scripts\":{\"start\":\"expo start\"}}\n"); await store.refresh(project)
         XCTAssertEqual(store.shapes[project], GitShape(repos: 2, loose: ["mobile"]))
         XCTAssertEqual(GitShape.read(dir + "/orchard/api").title, nil, "one plain repository has nothing to say")
     }

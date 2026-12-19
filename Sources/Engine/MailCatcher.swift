@@ -136,7 +136,7 @@ public enum MailChecks {
         let html = m.html ?? ""
         let links = matches(html, #"href\s*=\s*["']([^"']+)["']"#)
         let local = links.filter { $0.range(of: #"^https?://(localhost|127\.0\.0\.1|0\.0\.0\.0|[^/]+\.(test|local|localhost))(:\d+)?(/|$)"#, options: .regularExpression) != nil }
-        if let l = local.first { out.append("\(local.count == 1 ? "A link goes" : "\(local.count) links go") to this Mac (\(l.prefix(60))), so they won't open for recipients. Check APP_URL.") }
+        if let l = local.first { out.append("\(local.count == 1 ? "A link goes" : "\(local.count) links go") to this Mac (\(l.prefix(60))). Right while you develop; when it goes live, APP_URL must be the real address or recipients can't open \(local.count == 1 ? "it" : "them").") }
         let plain = links.filter { $0.hasPrefix("http://") && !local.contains($0) }
         if !plain.isEmpty { out.append("\(plain.count) \(plain.count == 1 ? "link uses" : "links use") http:// instead of https://.") }
         if links.contains(where: { $0 == "#" || $0.isEmpty }) { out.append("A link has no address (href=\"#\").") }

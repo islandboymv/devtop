@@ -21,14 +21,25 @@ public enum EnvCheck {
         public init(tool: String, wanted: String, file: String, found: String? = nil) { self.tool = tool; self.wanted = wanted; self.file = file; self.found = found }
     }
 
-    static let examples = [".env.example", ".env.sample", ".env.dist", ".env.template", "example.env", ".env.local.example"]
+    public static let examples = [".env.example", ".env.sample", ".env.dist", ".env.template", "example.env", ".env.local.example", ".env.copy", ".env.defaults"]
 
     public static func check(_ root: String, installed: (String) -> String? = { _ in nil }) -> Report {
         var r = Report()
         let fm = FileManager.default
         r.hasEnv = fm.fileExists(atPath: root + "/.env") || fm.fileExists(atPath: root + "/.env.local")
-        if let ex = examples.first(where: { fm.fileExists(atPath: root + "/" + $0) }), let text = try? String(contentsOfFile: root + "/" + ex, encoding: .utf8) {
-            r.example = ex
+        // An app whose .env is a link to the workspace's shares the workspace's example too.
+        var exampleDir = root, prefix = ""
+        if !examples.contains(where: { fm.fileExists(atPath: root + "/" + $0) }),
+           let dest = try? fm.destinationOfSymbolicLink(atPath: root + "/.env") {
+            let target = dest.hasPrefix("/") ? dest : ((root as NSString).appendingPathComponent(dest) as NSString).standardizingPath
+            let up = (target as NSString).deletingLastPathComponent
+            if examples.contains(where: { fm.fileExists(atPath: up + "/" + $0) }) {
+                exampleDir = up
+                prefix = (up.hasPrefix(root) ? "" : relative(from: root, to: up))
+            }
+        }
+        if let ex = examples.first(where: { fm.fileExists(atPath: exampleDir + "/" + $0) }), let text = try? String(contentsOfFile: exampleDir + "/" + ex, encoding: .utf8) {
+            r.example = prefix + ex
             if r.hasEnv {
                 let have = Set(keys(read(root + "/.env")) + keys(read(root + "/.env.local")))
                 r.missing = keys(text).filter { !have.contains($0) }
@@ -36,6 +47,12 @@ public enum EnvCheck {
         }
         r.versions = wanted(root).map { w in var v = w; v.found = installed(w.tool); return v }
         return r
+    }
+    /// "../../" from apps/web to the workspace root, with a trailing slash.
+    static func relative(from a: String, to b: String) -> String {
+        let x = a.split(separator: "/"), y = b.split(separator: "/")
+        var i = 0; while i < min(x.count, y.count), x[i] == y[i] { i += 1 }
+        return String(repeating: "../", count: x.count - i) + y[i...].map { $0 + "/" }.joined()
     }
     private static func read(_ p: String) -> String { (try? String(contentsOfFile: p, encoding: .utf8)) ?? "" }
 
@@ -135,7 +152,19 @@ public enum EnvCheck {
 
     /// The version on the command line, as a login shell in the project folder would run it (so nvm, asdf, Herd and
     /// mise shims answer), or nil if the tool isn't installed.
+    /// Answers kept for a minute: each one starts a login shell, and a busy Mac checking many projects at once would
+    /// otherwise run out of time and know no versions at all.
+    nonisolated(unsafe) private static var seen: [String: (at: Date, v: String?)] = [:]
+    private static let seenLock = NSLock()
     public static func installed(_ tool: String, in root: String) -> String? {
+        let key = tool + "|" + Runtimes.shellPrefix(for: root)
+        seenLock.lock(); let hit = seen[key]; seenLock.unlock()
+        if let hit, Date().timeIntervalSince(hit.at) < 60 { return hit.v }
+        let v = read(tool, in: root)
+        seenLock.lock(); seen[key] = (Date(), v); seenLock.unlock()
+        return v
+    }
+    private static func read(_ tool: String, in root: String) -> String? {
         let cmd: String
         switch tool {
         case "node": cmd = "node -v"
@@ -145,11 +174,11 @@ public enum EnvCheck {
         case "go": cmd = "go env GOVERSION"
         default: return nil
         }
-        let p = Process(); p.executableURL = URL(fileURLWithPath: "/bin/zsh"); p.arguments = Shell.userArgs("cd \(Shell.quote(root)) && " + Runtimes.shellPrefix(for: root) + cmd)
+        let p = Process(); p.executableURL = URL(fileURLWithPath: "/bin/zsh"); p.arguments = Shell.checkArgs("cd \(Shell.quote(root)) && " + Runtimes.shellPrefix(for: root) + cmd)
         let out = Pipe(); p.standardOutput = out; p.standardError = FileHandle.nullDevice; p.standardInput = FileHandle.nullDevice
         guard (try? p.run()) != nil else { return nil }
         let t = DispatchWorkItem { [weak p] in if let p, p.isRunning { p.terminate() } }
-        DispatchQueue.global().asyncAfter(deadline: .now() + 5, execute: t)
+        DispatchQueue.global().asyncAfter(deadline: .now() + 10, execute: t)
         let d = out.fileHandleForReading.readDataToEndOfFile(); p.waitUntilExit(); t.cancel()
         guard p.terminationStatus == 0 else { return nil }
         let s = String(decoding: d, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)

@@ -22,6 +22,8 @@ public enum DeployTargets {
         ("netlify.toml", "Netlify"), ("render.yaml", "Render"), ("app.yaml", "Google App Engine"), ("firebase.json", "Firebase"),
         ("eas.json", "Expo EAS"), ("wrangler.toml", "Cloudflare Workers"), ("wrangler.jsonc", "Cloudflare Workers"), ("wrangler.json", "Cloudflare Workers"),
         ("amplify.yml", "AWS Amplify"), ("Procfile", "Heroku"), ("serverless.yml", "Serverless (AWS)"), ("envoy.blade.php", "Laravel Envoy"),
+        // Linked with the CLI (`vercel link`), or deployed by Forge's own script.
+        (".vercel/project.json", "Vercel"), (".forge/deploy.sh", "Laravel Forge"),
     ]
     /// Words in a workflow step that say where it deploys.
     static let steps: [(words: [String], name: String)] = [
@@ -39,6 +41,44 @@ public enum DeployTargets {
     ]
 
     public static func find(_ root: String) -> [Target] {
+        var out = find(root, nested: true)
+        // Repositories inside the project (a theme, a plugin, a service kept in its own repo) deploy on their own.
+        var repos: [String: [String]] = [:] // target → the nested repositories it was found in
+        for sub in nestedRepos(root) {
+            for var t in find(root + "/" + sub, nested: false) {
+                // A platform file inside the nested repo was already found from the project.
+                if out.contains(where: { $0.name == t.name && $0.via.contains(" in " + sub) }) { continue }
+                t = Target(name: t.name, via: t.via + " in " + sub, folder: sub, addresses: t.addresses)
+                repos[t.name, default: []].append(sub)
+                if let i = out.firstIndex(where: { $0.name == t.name }) {
+                    out[i] = Target(name: t.name, via: out[i].via + "; " + t.via, folder: out[i].folder, addresses: Array(NSOrderedSet(array: out[i].addresses + t.addresses)) as? [String] ?? out[i].addresses)
+                } else { out.append(t) }
+            }
+        }
+        // Many repositories doing the same: say how many rather than list them all.
+        for (name, subs) in repos where subs.count > 3 {
+            guard let i = out.firstIndex(where: { $0.name == name }) else { continue }
+            out[i] = Target(name: name, via: "GitHub Actions in \(subs.count) of its repositories", folder: "", addresses: out[i].addresses)
+        }
+        return out
+    }
+    /// Folders up to two levels down that are git repositories of their own.
+    static func nestedRepos(_ root: String) -> [String] {
+        let fm = FileManager.default
+        var out: [String] = []
+        func dirs(_ rel: String) -> [String] {
+            let base = rel.isEmpty ? root : root + "/" + rel
+            return ((try? fm.contentsOfDirectory(atPath: base)) ?? []).filter { !$0.hasPrefix(".") && !["node_modules", "vendor", "dist", "build"].contains($0) }
+                .map { rel.isEmpty ? $0 : rel + "/" + $0 }.filter { var d: ObjCBool = false; return fm.fileExists(atPath: root + "/" + $0, isDirectory: &d) && d.boolValue }
+        }
+        for a in dirs("") {
+            if fm.fileExists(atPath: root + "/" + a + "/.git") { out.append(a); continue }
+            for b in dirs(a) where fm.fileExists(atPath: root + "/" + b + "/.git") { out.append(b) }
+        }
+        return out.sorted()
+    }
+
+    static func find(_ root: String, nested: Bool) -> [Target] {
         var out: [Target] = []
         let fm = FileManager.default
         // Workflows that deploy: their name or a step says so.
@@ -54,7 +94,7 @@ public enum DeployTargets {
             guard deploys, !names.isEmpty else { continue }
             if names.contains("A server over SSH"), names.count > 1, !(low.contains("ssh ") || low.contains("appleboy/ssh-action")) { names.removeAll { $0 == "A server over SSH" } }
             for n in Array(NSOrderedSet(array: names)) as? [String] ?? names {
-                var t = Target(name: n, via: "GitHub Actions · \(title)")
+                var t = Target(name: n == "A container registry" ? registry(low) : n, via: "GitHub Actions · \(title)")
                 if n == "A server over SSH", let secret = text.firstMatch(of: #/secrets\.([A-Z0-9_]*HOST[A-Z0-9_]*)/#) { t = Target(name: "A server over SSH, at the address in the \(secret.1) secret", via: t.via) }
                 t.addresses = n == "GitHub Pages" ? pages(root) : n.hasPrefix("A server") ? served(root) : []
                 // Two workflows that reach the same place are one target.
@@ -70,20 +110,63 @@ public enum DeployTargets {
             let dir = folder.isEmpty ? root : root + "/" + folder
             for (file, name) in files where fm.fileExists(atPath: dir + "/" + file) {
                 if file == "Procfile", !fm.fileExists(atPath: dir + "/app.json") { continue } // a Procfile is often only for running locally
+                // firebase.json often holds only Firestore or Storage rules: that's a database, not a place the app goes live.
+                if file == "firebase.json", let t = try? String(contentsOfFile: dir + "/" + file, encoding: .utf8), !t.contains("\"hosting\""), !t.contains("\"functions\""), !t.contains("\"apphosting\"") { continue }
                 if file == "app.yaml", !((try? String(contentsOfFile: dir + "/" + file, encoding: .utf8)) ?? "").contains("runtime:") { continue }
                 if out.contains(where: { $0.name.hasPrefix(name) && $0.folder == folder }) { continue }
-                out.append(Target(name: name, via: file + (folder.isEmpty ? "" : " in " + folder), folder: folder))
+                let via = file + (folder.isEmpty ? "" : " in " + folder)
+                // One platform once: Railway set up for the project and for its api is one place it goes live.
+                if let i = out.firstIndex(where: { $0.name == name && !$0.via.hasPrefix("GitHub Actions") }) {
+                    out[i] = Target(name: name, via: out[i].via + ", " + via, folder: out[i].folder == folder ? folder : "", addresses: out[i].addresses)
+                    continue
+                }
+                out.append(Target(name: name, via: via, folder: folder))
             }
         }
         // A deploy script that reaches a server, when no workflow already said so.
         if !out.contains(where: { $0.name.hasPrefix("A server over SSH") }) {
-            for f in ["deploy.sh", "deploy/deploy.sh", "scripts/deploy.sh", "bin/deploy"] {
-                guard let t = try? String(contentsOfFile: root + "/" + f, encoding: .utf8), t.contains("ssh ") || t.contains("rsync ") || t.contains("systemctl") else { continue }
-                out.append(Target(name: "A server over SSH", via: f, addresses: served(root)))
+            var scripts = ["deploy.sh", "deploy/deploy.sh", "scripts/deploy.sh", "bin/deploy"]
+            for d in ["deploy", "scripts", "bin", "ops"] {
+                scripts += ((try? fm.contentsOfDirectory(atPath: root + "/" + d)) ?? []).filter { $0.hasSuffix(".sh") && ($0.contains("deploy") || $0.contains("release") || d == "deploy") }.sorted().map { d + "/" + $0 }
+            }
+            for f in Array(NSOrderedSet(array: scripts)) as? [String] ?? scripts {
+                guard let t = try? String(contentsOfFile: root + "/" + f, encoding: .utf8),
+                      // It reaches another machine; a script that sets this one up (systemctl, apt) is a server's install script.
+                      t.split(whereSeparator: \.isNewline).contains(where: { l in
+                          // Not a package list that merely names rsync.
+                          !l.contains("install") && !l.trimmingCharacters(in: .whitespaces).hasPrefix("#") && ["ssh ", "rsync ", "scp "].contains(where: l.contains)
+                      }) else { continue }
+                out.append(Target(name: "A server over SSH", via: f, addresses: Array(NSOrderedSet(array: served(root) + hosts(t))) as? [String] ?? served(root)))
+                break
+            }
+        }
+        // A server set up by hand from files in the repository: a Caddyfile or systemd units in deploy/.
+        if !out.contains(where: { $0.name.hasPrefix("A server") }) {
+            for d in ["deploy", "ops", "infra", "deploy/onprem", "deploy/systemd"] {
+                let files = (try? fm.contentsOfDirectory(atPath: root + "/" + d)) ?? []
+                guard files.contains(where: { $0.hasPrefix("Caddyfile") || $0.hasSuffix(".service") || $0 == "nginx.conf" }) else { continue }
+                out.append(Target(name: "A server of your own", via: "server files in " + d, addresses: served(root)))
                 break
             }
         }
         return out
+    }
+
+    /// Which registry a workflow pushes to.
+    static func registry(_ low: String) -> String {
+        if low.contains("ghcr.io") { return "GitHub Container Registry" }
+        if low.contains(".dkr.ecr.") || low.contains("amazon-ecr") { return "Amazon ECR" }
+        if low.contains("registry.digitalocean.com") { return "DigitalOcean Container Registry" }
+        if low.contains("docker.io") || low.contains("dockerhub") || low.contains("docker_hub") || low.contains("docker/login-action") { return "Docker Hub" }
+        return "A container registry"
+    }
+    /// Public addresses a deploy script names: its URLs, and a site folder named after its domain (/htdocs/shop.example.com).
+    static func hosts(_ text: String) -> [String] {
+        var out: [String] = []
+        for m in text.matches(of: #/https?://([a-z0-9][a-z0-9.-]+\.[a-z]{2,})/#) { out.append(String(m.1)) }
+        for m in text.matches(of: #/(?:htdocs|www|sites)/([a-z0-9][a-z0-9.-]+\.[a-z]{2,})/#) { out.append(String(m.1)) }
+        var seen = Set<String>()
+        return out.filter { isPublic($0) && seen.insert($0).inserted }.prefix(5).map { $0 }
     }
 
     /// The custom domain a GitHub Pages site is published at: a CNAME file in the folder it publishes.

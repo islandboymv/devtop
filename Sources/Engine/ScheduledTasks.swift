@@ -138,20 +138,60 @@ public enum TaskFile {
         return r
     }
 
+    /// A cron route and how often production calls it: vercel.json's crons, or app/api/cron/<name>/route.ts (hourly).
+    public static func cronRoutes(_ dir: String) -> [(path: String, every: ScheduledTask.Every)] {
+        var out: [(path: String, every: ScheduledTask.Every)] = []
+        if let d = FileManager.default.contents(atPath: dir + "/vercel.json"), let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+           let crons = j["crons"] as? [[String: Any]] {
+            for c in crons { if let p = c["path"] as? String { out.append((p, every(cron: c["schedule"] as? String ?? ""))) } }
+        }
+        for base in ["app/api/cron", "src/app/api/cron", "pages/api/cron", "src/pages/api/cron"] {
+            for name in ((try? FileManager.default.contentsOfDirectory(atPath: dir + "/" + base)) ?? []).sorted() where !name.hasPrefix(".") {
+                let path = "/api/cron/" + name.replacingOccurrences(of: ".ts", with: "").replacingOccurrences(of: ".js", with: "")
+                if !out.contains(where: { $0.path == path }) { out.append((path, .hourly(minute: 0))) }
+            }
+        }
+        return out
+    }
+    /// "*/15 * * * *" → every 15 minutes, "0 3 * * *" → daily at 03:00, anything else hourly.
+    static func every(cron: String) -> ScheduledTask.Every {
+        let f = cron.split(separator: " ").map(String.init)
+        guard f.count == 5 else { return .hourly(minute: 0) }
+        if f[0].hasPrefix("*/"), let n = Int(f[0].dropFirst(2)), f[1] == "*" { return .minutes(n) }
+        if let m = Int(f[0]), let h = Int(f[1]), f[2] == "*", f[3] == "*", f[4] == "*" { return .daily(hour: h, minute: m) }
+        if let m = Int(f[0]), f[1] == "*" { return .hourly(minute: m) }
+        return .hourly(minute: 0)
+    }
+    static func envHas(_ dir: String, _ key: String) -> Bool {
+        [".env", ".env.local", ".env.example"].contains { ((try? String(contentsOfFile: dir + "/" + $0, encoding: .utf8)) ?? "").contains(key + "=") }
+    }
+
     /// Ready-made tasks that fit a project, from what is in it.
     /// Looks in the project folder and in each of its parts' folders (a Laravel API in backend/, say).
-    public static func suggestions(_ root: String, folders: [String] = []) -> [ScheduledTask] {
+    /// `ports`: the port each folder's web part has, so a cron route can be called on it.
+    public static func suggestions(_ root: String, folders: [String] = [], ports: [String: UInt16] = [:]) -> [ScheduledTask] {
         var seenFolders = Set<String>(), seen = Set<String>()
         return ([""] + folders).filter { seenFolders.insert($0).inserted }.flatMap { f in
-            suggestions(in: f.isEmpty ? root : root + "/" + f).map { s -> ScheduledTask in
+            suggestions(in: f.isEmpty ? root : root + "/" + f, port: ports[f]).map { s -> ScheduledTask in
                 var t = s; t.root = root; t.folder = t.command.hasPrefix("git ") ? "" : f; return t
             }
         }.filter { seen.insert($0.folder + "|" + $0.command).inserted }
     }
 
-    static func suggestions(in root: String) -> [ScheduledTask] {
+    static func suggestions(in root: String, port: UInt16? = nil) -> [ScheduledTask] {
         let fm = FileManager.default
         var out: [ScheduledTask] = []
+        // Cron routes a host calls in production (Vercel crons, /api/cron/… routes): nothing calls them while
+        // developing, so a task does, on the part's port, with the CRON_SECRET the route checks.
+        if let port {
+            for c in cronRoutes(root) {
+                // The secret is read from the app's own env file when the task runs, never stored in the task.
+                let read = "S=$(grep -h '^CRON_SECRET=' .env.local .env 2>/dev/null | head -1 | cut -d= -f2- | tr -d \"\\\"'\"); "
+                let cmd = envHas(root, "CRON_SECRET") ? read + "curl -fsS -H \"Authorization: Bearer $S\" http://127.0.0.1:\(port)\(c.path)"
+                    : "curl -fsS http://127.0.0.1:\(port)\(c.path)"
+                out.append(ScheduledTask(root: root, name: "Call " + c.path, command: cmd, every: c.every))
+            }
+        }
         if let d = fm.contents(atPath: root + "/package.json"), let pkg = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
            let scripts = pkg["scripts"] as? [String: String] {
             let runner = fm.fileExists(atPath: root + "/pnpm-lock.yaml") ? "pnpm" : fm.fileExists(atPath: root + "/bun.lockb") || fm.fileExists(atPath: root + "/bun.lock") ? "bun" : fm.fileExists(atPath: root + "/yarn.lock") ? "yarn" : "npm run"
@@ -162,8 +202,12 @@ public enum TaskFile {
             }
         }
         if fm.fileExists(atPath: root + "/artisan") {
-            out.append(ScheduledTask(root: root, name: "Prune old models", command: "php artisan model:prune", every: .daily(hour: 3, minute: 0)))
-            if (try? String(contentsOfFile: root + "/composer.json", encoding: .utf8))?.contains("laravel/sanctum") == true {
+            // Not what the app's own schedule already does.
+            let scheduled = LaravelJobs.declared(root).map(\.command).joined(separator: " ").lowercased()
+            if !scheduled.contains("prune") {
+                out.append(ScheduledTask(root: root, name: "Prune old models", command: "php artisan model:prune", every: .daily(hour: 3, minute: 0)))
+            }
+            if (try? String(contentsOfFile: root + "/composer.json", encoding: .utf8))?.contains("laravel/sanctum") == true, !scheduled.contains("token") {
                 out.append(ScheduledTask(root: root, name: "Clear expired tokens", command: "php artisan sanctum:prune-expired --hours=24", every: .daily(hour: 4, minute: 0)))
             }
         }

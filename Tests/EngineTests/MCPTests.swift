@@ -243,6 +243,40 @@ final class AssistantLinkTests: XCTestCase {
         XCTAssertNotNil(((try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: path))) as! [String: Any])["mcpServers"] as? [String: Any])?["db"])
     }
 
+    func testCodexGetsTheSkillAndYourOwnSkillIsKept() throws {
+        let codex = app("codex"), skill = home + "/.codex/skills/devtop/SKILL.md"
+        try FileManager.default.createDirectory(atPath: home + "/.codex", withIntermediateDirectories: true)
+        try AssistantLink.connect(codex, binary: bin, home: home)
+        XCTAssertEqual(try String(contentsOfFile: skill, encoding: .utf8), DevtopSkill.text)
+        // An older copy is brought up to date; disconnecting takes it out, folder and all.
+        try "old \(DevtopSkill.mark)".write(toFile: skill, atomically: true, encoding: .utf8)
+        DevtopSkill.refresh(home: home)
+        XCTAssertEqual(try String(contentsOfFile: skill, encoding: .utf8), DevtopSkill.text)
+        try AssistantLink.disconnect(codex, home: home)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: home + "/.codex/skills/devtop"))
+        // A devtop skill the developer wrote is never replaced or removed.
+        let mine = home + "/.claude/skills/devtop/SKILL.md"
+        try FileManager.default.createDirectory(atPath: home + "/.claude/skills/devtop", withIntermediateDirectories: true)
+        try "---\nname: devtop\n---\nmine".write(toFile: mine, atomically: true, encoding: .utf8)
+        XCTAssertEqual(DevtopSkill.install("claude-code", home: home), .keptOwn)
+        DevtopSkill.refresh(home: home)
+        XCTAssertEqual(DevtopSkill.remove("claude-code", home: home), .keptOwn)
+        XCTAssertEqual(try String(contentsOfFile: mine, encoding: .utf8), "---\nname: devtop\n---\nmine")
+        XCTAssertEqual(DevtopSkill.install("cursor", home: home), .absent)
+    }
+
+    /// The skill names only tools Devtop serves, and nothing of anyone's own setup.
+    func testTheSkillNamesRealToolsOnly() {
+        let names = Set(DevtopTools.all(DevtopTools.Env()).map(\.name))
+        let t = DevtopSkill.text as NSString
+        let re = try! NSRegularExpression(pattern: "`([a-z]+_[a-z_]+)`")
+        let named = Set(re.matches(in: DevtopSkill.text, range: NSRange(location: 0, length: t.length)).map { t.substring(with: $0.range(at: 1)) })
+        XCTAssertFalse(named.isEmpty)
+        XCTAssertEqual(named.subtracting(names), Set<String>(), "the skill names tools Devtop doesn't have")
+        XCTAssertTrue(DevtopSkill.text.hasPrefix("---\nname: devtop\ndescription: "))
+        XCTAssertTrue(DevtopSkill.text.contains(DevtopSkill.mark))
+    }
+
     func testVSCodeEntriesAreTyped() throws {
         let code = app("vscode")
         try AssistantLink.connect(code, binary: bin, home: home)

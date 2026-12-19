@@ -21,6 +21,7 @@ devtop check                  port registry conflicts (exit code 1 if any)
 devtop domains …              local domains with HTTPS (devtop domains help)
 devtop env fill|share|import  fill .env values from 1Password or a team secrets file (devtop env help)
 devtop net | bench            diagnostics
+devtop skill [install|remove] the skill that tells coding agents to work through Devtop (show, or put it in ~/.claude/skills and ~/.codex/skills)
 devtop mcp                    serve Devtop's tools to coding agents and assistant apps (MCP over stdio)
 """
 let args = Array(CommandLine.arguments.dropFirst()), json = args.contains("--json")
@@ -136,6 +137,8 @@ case "mcp":
         if let r = handoff?.extras["problems"].flatMap(ProblemWatch.Resume.init(text:)) { e.problems = ProblemWatch(resume: r) }
         return e
     }()
+    // A skill Devtop installed is brought up to date when Devtop has been.
+    DispatchQueue.global(qos: .utility).async { DevtopSkill.refresh() }
     // Watching starts now, not at the first wait_for_problem, so a crash during start_project is seen.
     DispatchQueue.global(qos: .utility).async { env.problems.start() }
     let routes = FileManager.default.contents(atPath: LocalDomainsConfig.routesFile).flatMap { try? JSONDecoder.devtop.decode([DomainRoute].self, from: $0) } ?? []
@@ -151,6 +154,19 @@ case "mcp":
     server.reload = reload
     if let handoff { server.resume(handoff) }
     server.run()
+case "skill":
+    // For agents Devtop doesn't connect itself: print the skill, or put it in a skills folder.
+    switch args.dropFirst().first {
+    case "install":
+        for app in args.count > 2 ? Array(args[2...]) : ["claude-code", "codex"] {
+            let r = DevtopSkill.install(app)
+            print("\(app): " + (r == .keptOwn ? "kept the devtop skill you wrote at \(DevtopSkill.path(app, home: NSHomeDirectory()) ?? "")" : r == .absent ? "not an app with skills (claude-code, codex)" : "\(r) at \(DevtopSkill.path(app, home: NSHomeDirectory()) ?? "")"))
+        }
+    case "remove":
+        for app in args.count > 2 ? Array(args[2...]) : ["claude-code", "codex"] { print("\(app): \(DevtopSkill.remove(app))") }
+    case nil, "show", "print": print(DevtopSkill.text, terminator: "")
+    default: fail("devtop skill [show | install [claude-code|codex] | remove [claude-code|codex]]", 2)
+    }
 case "help", "--help", "-h": print(usage)
 default: fail(usage, 2)
 }

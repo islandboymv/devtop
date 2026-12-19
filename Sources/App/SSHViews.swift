@@ -284,7 +284,7 @@ struct ProjectServerCard: View {
         return SectionCard("Server") {
             HoverRow(last: true) {
                 Image(systemName: "server.rack").foregroundStyle(.secondary).frame(width: 22)
-                Text(h.server.map { "\(h.workflow) deploys to \($0)" } ?? "\(h.workflow) deploys to a server. Which one?").lineLimit(2).help("Linked, this page connects to it, shows how it's doing and opens its logs")
+                Text(h.server.map { "\(h.workflow) deploys to \($0). Link it to see its health and logs here." } ?? "Link the server \(h.workflow) deploys to, to see its health and logs here.").lineLimit(2).help("Linked, this page connects to it, shows how it's doing and opens its logs")
                 Spacer(minLength: 8)
                 HStack(spacing: 6) {
                     if let named { Button("Link \(named.alias)") { links.set(root, .init(server: named.alias, folder: h.folder)) }.primaryAction() }

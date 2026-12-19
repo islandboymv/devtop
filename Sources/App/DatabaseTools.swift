@@ -166,14 +166,45 @@ struct ProjectDatabases: View {
     @State private var note: String?
     @State private var backups: [String: [DBTools.Backup]] = [:]
     @State private var restoring: (ProjectDB, DBServer, DBTools.Backup)?
+    @State private var files: [DatabaseFile] = []
+    @State private var expected: String?
+    @State private var usesOne = true
 
     var body: some View {
         SectionCard("Database", detail: loaded ? nil : "Checking…") {
             VStack(alignment: .leading, spacing: 0) {
-                if usage.isEmpty {
+                if usage.isEmpty, !files.isEmpty {
+                    ForEach(Array(files.enumerated()), id: \.offset) { i, f in
+                        if i > 0 { RowDivider() }
+                        HStack(spacing: 10) {
+                            Image(systemName: "cylinder").foregroundStyle(.secondary).frame(width: 20)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("SQLite").fontWeight(.medium)
+                                Text(f.name).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                            }
+                            Spacer()
+                            if f.exists {
+                                Text(ByteCountFormatter.string(fromByteCount: f.bytes, countStyle: .file)).font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                                SquareIconButton("folder", "Show in Finder") {
+                                    let full = f.path.hasPrefix("/") ? f.path : (f.folder.isEmpty ? root : root + "/" + f.folder) + "/" + f.path
+                                    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: full)])
+                                }
+                            } else {
+                                StatusTag("No file yet", .warning).help("The settings name this file, but it isn't there. Running the app's migrations creates it.")
+                            }
+                        }.padding(.horizontal, Metrics.cardPadding).padding(.vertical, 12)
+                    }
+                } else if usage.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("This project's .env doesn't name a database.").font(.callout).foregroundStyle(.secondary)
-                        ActionButton("Set Up a Database…", symbol: "plus") { model.dbSetup = DBSetupRequest(root: root) }.smallControls()
+                        Text(expected.map { "Its settings don't name a database yet. It expects \($0)." } ?? (usesOne ? "Its settings don't name a database." : "Its code doesn't use a database.")).font(.callout).foregroundStyle(.secondary)
+                        // SQLite needs no server: the app's migrations create its file.
+                        if expected == nil, !usesOne {
+                            EmptyView()
+                        } else if expected?.hasPrefix("SQLite") == true {
+                            Text("Copy the example to .env and run the app's migrations; they create the file.").font(.caption).foregroundStyle(.secondary)
+                        } else {
+                            ActionButton("Set Up a Database…", symbol: "plus") { model.dbSetup = DBSetupRequest(root: root) }.smallControls()
+                        }
                     }.padding(.horizontal, Metrics.cardPadding).padding(.vertical, 12)
                 }
                 ForEach(Array(usage.enumerated()), id: \.offset) { i, u in
@@ -204,7 +235,11 @@ struct ProjectDatabases: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 if let logo = DatabaseCard.logo(u.engine, side: 20) { Image(nsImage: logo).resizable().frame(width: 20, height: 20) }
-                Text(title).fontWeight(.medium).lineLimit(1)
+                // The engine and the database's name on two lines, so a long name isn't cut in a narrow column.
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(DatabaseAnalysis.engineName(u.engine)).fontWeight(.medium).lineLimit(1)
+                    if let d = u.database { Text(d).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).help(title) }
+                }.layoutPriority(1)
                 if let p = u.port { PortTag(port: p) }
                 Spacer(minLength: 6)
                 switch status {
@@ -259,6 +294,10 @@ struct ProjectDatabases: View {
 
     private func key(_ u: ProjectDB) -> String { "\(u.engine)|\(u.port ?? 0)|\(u.database ?? "")" }
     private func reload() async {
+        if usage.isEmpty, !Demo.on {
+            let root = root
+            (files, expected, usesOne) = await Task.detached { (DatabaseFile.find(root), ProjectDB.expected(root), ProjectDB.used(root)) }.value
+        }
         let r = await DBCatalog.load(procs: model.live.snapshot?.procs ?? [])
         servers = r.servers; info = r.info; loaded = true
         var b: [String: [DBTools.Backup]] = [:]

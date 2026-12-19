@@ -294,7 +294,25 @@ public enum TestDetect {
         for f in own.keys where !folders.contains(f) { folders.append(f) }
         let apps = appPlans(root, folders: folders, own: own)
         let taken = Set(apps.map(\.folder))
-        return (apps + suites(root).filter { !taken.contains($0.folder) }).map { p in
+        // An end-to-end suite beside an app's unit tests is a suite of its own, listed by the folder its tests are in
+        // and run against the app's config from there.
+        let suites = suites(root).compactMap { s -> TestPlan? in
+            guard taken.contains(s.folder) else { return s }
+            let dir = s.folder.isEmpty ? root : root + "/" + s.folder
+            guard let e2e = ["e2e", "tests/e2e", "tests-e2e"].first(where: { FileManager.default.fileExists(atPath: dir + "/" + $0) }) else { return nil }
+            let up = String(repeating: "../", count: e2e.split(separator: "/").count)
+            let config = ((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []).first { $0.hasPrefix("playwright.config.") || $0.hasPrefix("cypress.config.") }
+            guard let config else { return nil }
+            let cmd = config.hasPrefix("playwright") ? "npx playwright test -c \(up)\(config)" : "npx cypress run --project \(up.isEmpty ? "." : String(up.dropLast()))"
+            return TestPlan(folder: (s.folder.isEmpty ? "" : s.folder + "/") + e2e, command: cmd, tool: .other)
+        }
+        // An app whose own scripts already run Playwright or Cypress covers a config kept in one of its folders.
+        let covering = apps.filter { a in
+            let j = (try? String(contentsOfFile: (a.folder.isEmpty ? root : root + "/" + a.folder) + "/package.json", encoding: .utf8)) ?? ""
+            return j.contains("playwright test") || j.contains("cypress run")
+        }.map(\.folder)
+        let standalone = suites.filter { s in !taken.contains(s.folder) && !covering.contains { c in c.isEmpty || s.folder.hasPrefix(c + "/") } }
+        return (apps + standalone).map { p in
             var p = p
             if p.note == nil, !ports.isEmpty { p.note = clash(root, p, ports: ports) }
             return p
@@ -321,6 +339,20 @@ public enum TestDetect {
         }
         var seen = Set<String>()
         return out.filter { seen.insert($0.folder).inserted }.sorted { $0.folder < $1.folder }
+    }
+
+    /// Test files (*.test.*, *.spec.*, or a __tests__ folder) in an app, outside its dependencies.
+    static func hasTestFiles(_ dir: String) -> Bool {
+        guard let e = FileManager.default.enumerator(atPath: dir) else { return false }
+        let skip: Set<String> = ["node_modules", ".git", "dist", "build", ".next", ".turbo", "coverage", "vendor"]
+        var seen = 0
+        while let f = e.nextObject() as? String, seen < 20_000 {
+            seen += 1
+            let name = (f as NSString).lastPathComponent
+            if skip.contains(name) || name.hasPrefix(".") { e.skipDescendants(); continue }
+            if name == "__tests__" || name.range(of: #"\.(test|spec)\.[cm]?[jt]sx?$"#, options: .regularExpression) != nil { return true }
+        }
+        return false
     }
 
     /// A suite whose script starts servers on ports the project's parts use can't run beside them.
@@ -368,12 +400,22 @@ public enum TestDetect {
         }
 
         // JavaScript: the package's test script, unless it's npm's placeholder.
-        if let script = StackSuggest.script(dir, "test"), !script.contains("no test specified") {
-            let pm = exists("pnpm-lock.yaml") ? "pnpm test" : exists("bun.lockb") || exists("bun.lock") ? "bun run test" : exists("yarn.lock") ? "yarn test" : "npm test"
+        if var script = StackSuggest.script(dir, "test"), !script.contains("no test specified") {
+            // The workspace's package manager: an app in a pnpm monorepo has no lock file of its own.
+            let r = StackSuggest.runner(dir)
+            var pm = r == "bun" ? "bun run test" : r + " test"
+            // A test script that runs everything (lint, types, every suite) has a quicker unit run beside it.
+            if TestPlan.compound(script) || script.contains("run-s") || script.contains("npm-run-all"), let unit = StackSuggest.script(dir, "test:unit") {
+                script = unit; pm = r + " run test:unit"
+            }
             let s = script.lowercased()
             let tool: TestTool = s.contains("vitest") ? .vitest : s.contains("jest") || s.contains("react-scripts test") ? .jest : .npm
+            // A runner set up with nothing to run yet isn't a test suite.
+            if tool == .vitest || tool == .jest, !hasTestFiles(dir) { return nil }
             return TestPlan(command: pm, tool: tool, structured: !TestPlan.compound(script))
         }
+        // Bun's own runner needs no script: a bun project with test files.
+        if exists("bun.lock") || exists("bun.lockb"), hasTestFiles(dir) { return TestPlan(command: "bun test", tool: .other) }
 
         // Python
         let pyproject = text("pyproject.toml"), setup = text("setup.cfg"), tox = text("tox.ini")

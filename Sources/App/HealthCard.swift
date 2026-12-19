@@ -51,7 +51,7 @@ struct HealthCard: View {
             }
         } content: {
             VStack(spacing: 0) {
-                if !loaded { Spinner().padding(Metrics.cardPadding) }
+                if !loaded { HStack(spacing: 8) { Spinner(); Text("Checking the project…").foregroundStyle(.secondary) }.padding(Metrics.cardPadding) }
                 if loaded && bad == 0 && !checks.isEmpty && !expanded {
                     HStack(spacing: 10) {
                         Image(systemName: "checkmark.circle.fill").foregroundStyle(Color(nsColor: Tone.good.color))
@@ -103,7 +103,8 @@ struct HealthCard: View {
             // Wider when a monorepo's app names lead the titles ("portal-backend · Laravel app key").
             Text(c.title).fontWeight(.medium).frame(width: checks.contains { !$0.folder.isEmpty } ? 300 : 170, alignment: .leading)
                 .lineLimit(1).truncationMode(.middle).help(c.title)
-            Text(c.detail).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail).help(c.detail)
+            // A problem's whole explanation shows (it says what to do); a passing check stays on one line.
+            Text(c.detail).foregroundStyle(.secondary).lineLimit(c.ok ? 1 : 4).truncationMode(.tail).fixedSize(horizontal: false, vertical: !c.ok).help(c.detail)
             Spacer(minLength: 8)
             if c.id == "packages", Demo.on || !(Self.audits[root]?.audit?.packages.isEmpty ?? true) {
                 Button("Packages…") { showingPackages = true }.secondaryAction().smallControls().help("Each outdated package, with its newest version and an Update button")
@@ -126,6 +127,7 @@ struct HealthCard: View {
         case .file(.addKeys(_, let k)): "Add \(k.count)"
         case .file(.fillSecrets): "Fill from 1Password"
         case .file(.importSecrets): "Import…"
+        case .file(.moveOldBackups): "Move"
         case .file(.command(let c)): c.hasPrefix("php artisan key") ? "Generate" : c.contains("audit fix") ? "Fix" : c.contains("venv") ? "Set Up" : c.contains("install") || c.contains("sync") ? "Install" : "Run"
         case .createDatabase: "Create Database"
         case .movePort: "Use Another Port"
@@ -139,6 +141,7 @@ struct HealthCard: View {
         case .file(.addKeys(let ex, _)): "Add the missing settings with \(ex)'s values"
         case .file(.fillSecrets(let k)): "Shows which 1Password items \(k.joined(separator: ", ")) would be read from, then reads them with the 1Password CLI (op read) and writes them into .env once you confirm. The values aren't shown"
         case .file(.importSecrets(let f)): "Open \(f) with the team's passphrase and choose which settings to add"
+        case .file(.moveOldBackups(let f)): "Moves \(f.joined(separator: ", ")) into Devtop's own backups (Settings › Data), out of the project"
         case .file(.command(let c)): "Runs in the project folder: \(c)"
         case .createDatabase(let s, let n): "Create \(n) on \(s.type) :\(s.port)"
         case .movePort: "Move it to a free port, updating .env and scripts after you confirm"
@@ -212,6 +215,7 @@ struct HealthCard: View {
                 case .file(.command(let c)): return Self.shell(c, in: r)
                 case .file(.fillSecrets(let keys)): return Self.fillFromOnePassword(r, keys: keys, root: project)
                 case .file(.importSecrets): return nil
+                case .file(.moveOldBackups(let f)): return ProjectHealth.moveOldBackups(r, f)
                 case .createDatabase(let s, let n): return DBTools.create(s, n)
                 case .movePort, .addDomains: return nil
                 case .addPart(let m): StackReview.apply([m], to: project); return nil
@@ -267,6 +271,8 @@ struct HealthCard: View {
 
     private func load() async {
         let r = root
+        // What the last look found shows at once (Overview's line ran the same checks); then it's read again.
+        if !loaded, let last = Self.last[r] { checks = last; loaded = true }
         checks = await Self.gather(r, model: model, stacks: stacks) { [r] in if r == root { Task { await load() } } }
         loaded = true
     }
@@ -369,9 +375,12 @@ struct HealthCard: View {
         }
         let sorted = items.sorted { (!$0.check.ok ? 0 : 1) < (!$1.check.ok ? 0 : 1) }
         model.healthSummary.record(r, sorted.filter { !$0.check.ok }.count)
+        last[r] = sorted
         return sorted
     }
 
+    /// Each project's checks as last gathered, so the Health tab opens on them instead of a spinner.
+    @MainActor static var last: [String: [Item]] = [:]
     @MainActor static var audits: [String: (at: Date, audit: PackageAudit?)] = [:]
     @MainActor static var auditing: Set<String> = []
     static func packageItem(_ a: PackageAudit) -> Item {

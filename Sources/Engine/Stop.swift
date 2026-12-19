@@ -21,7 +21,8 @@ public enum Stop {
     /// git and gh, and whatever they started: they look at a project or sync it and are gone, so a project isn't running
     /// because of them. Devtop's own checks are among these.
     public static func passing(_ procs: [Proc]) -> Set<Int32> {
-        var out = Set(procs.filter { $0.name == "git" || $0.name == "gh" || $0.name.hasPrefix("git-") }.map(\.pid))
+        // git and gh come and go, and so do Devtop's own checks, with whatever they start.
+        var out = Set(procs.filter { $0.name == "git" || $0.name == "gh" || $0.name.hasPrefix("git-") || $0.command.contains(": " + Shell.checkMark + ";") }.map(\.pid))
         guard !out.isEmpty else { return out }
         let children = Dictionary(grouping: procs, by: \.ppid)
         var next = Array(out)

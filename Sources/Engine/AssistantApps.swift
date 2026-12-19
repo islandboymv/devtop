@@ -113,6 +113,8 @@ public enum AssistantLink {
             text += "[mcp_servers.\(AssistantApp.server)]\ncommand = \"\(quoted)\"\nargs = [\"mcp\"]\n"
             try write(text, to: path)
         }
+        // Apps that read skills get the one on working through Devtop.
+        DevtopSkill.install(app.id, home: home)
     }
 
     public static func disconnect(_ app: AssistantApp, home: String = NSHomeDirectory(),
@@ -134,6 +136,7 @@ public enum AssistantLink {
             guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { return }
             try write(removeTOML(text), to: path)
         }
+        DevtopSkill.remove(app.id, home: home)
     }
 
     /// The settings without Devtop's table (and any of its sub-tables, such as its env).

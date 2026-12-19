@@ -195,7 +195,7 @@ final class StartOrderTests: XCTestCase {
         let parts = [StackPart(name: "web", command: "PORT=4100 kioskserve --dev"), StackPart(name: "worker", command: "cd . && kiosknotthere run")]
         let checks = DevtopTools.commandChecks(parts, root: root, env: base)
         XCTAssertEqual(checks.map(\.ok), [true, false], "\(checks)")
-        XCTAssertTrue(checks[1].detail.contains("kiosknotthere isn't on Devtop's PATH"), checks[1].detail)
+        XCTAssertTrue(checks[1].detail.contains("kiosknotthere isn't installed on this Mac"), checks[1].detail)
         XCTAssertTrue(PartCommand.fix("pnpm").contains("corepack enable"))
         // A path is checked as a file.
         XCTAssertFalse(DevtopTools.commandChecks([StackPart(name: "x", command: "./nothere")], root: root, env: base)[0].ok)
@@ -221,7 +221,7 @@ final class StartOrderTests: XCTestCase {
         _ = try DevtopTools.addProject(["path": root, "parts": [["name": "web", "command": "kiosknotthere serve", "port": 4410]]], env())
         var e = env(); e.partEnv = { ["HOME": self.dir + "/home", "PATH": "/usr/bin:/bin"] }
         let reply = try DevtopTools.projectHealth(["project": "kiosk"], e)
-        XCTAssertTrue(reply.contains("✗ web command: kiosknotthere isn't on Devtop's PATH"), reply)
+        XCTAssertTrue(reply.contains("✗ web command: kiosknotthere isn't installed on this Mac"), reply)
         XCTAssertTrue(reply.contains("✗ MySQL on :\(closed)"), reply)
         XCTAssertFalse(reply.contains("hunter2"), reply)
     }

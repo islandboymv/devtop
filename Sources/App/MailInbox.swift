@@ -25,7 +25,12 @@ import WebKit
             Task { @MainActor in self?.save(raw, to: to, pid: pid, cwd: folder) }
         }
         c.failed = { [weak self] e in
-            Task { @MainActor in self?.problem = "Port \(Self.port) is in use, so mail can't be caught. \(e)"; self?.catcher = nil }
+            // Who has the port, in words, rather than the system's error code.
+            Task { @MainActor in
+                let who = Delegate.current?.model.live.snapshot?.procs.first { p in p.listeners.contains { $0.port == Self.port } }
+                self?.problem = "Port \(Self.port) is in use\(who.map { " by \($0.project ?? $0.label) (PID \($0.key.pid))" } ?? ""), so mail can't be caught here. Quit it and open Mail again."
+                self?.catcher = nil
+            }
         }
         do { try c.start(); catcher = c; problem = nil } catch { problem = "Mail can't be caught on port \(Self.port): \(error.localizedDescription)" }
     }

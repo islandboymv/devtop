@@ -9,6 +9,7 @@ public enum ProjectHealth {
         case addKeys(example: String, keys: [String])
         case fillSecrets(keys: [String])   // read from 1Password with `op read`
         case importSecrets(file: String)   // decrypt a team secrets file, after the person picks what to write
+        case moveOldBackups(files: [String]) // copies of .env earlier Devtop versions left in the project
     }
     public struct Check: Sendable, Equatable, Identifiable {
         public let id: String
@@ -88,7 +89,16 @@ public enum ProjectHealth {
             let here = parts.filter { $0.folder == f }
             // Settings a saved part gives its command count as set: Devtop passes them when it starts the part.
             var env = EnvCheck.check(dir) { EnvCheck.installed($0, in: dir) }
-            let given = Set(here.flatMap { $0.env?.keys.map { $0 } ?? [] })
+            var given = Set(here.flatMap { $0.env?.keys.map { $0 } ?? [] })
+            // A workspace's example at the root lists what all its apps need, and each app keeps its own share in its
+            // own .env or .env.local: a key set there isn't missing.
+            if f.isEmpty {
+                for app in ProjectPart.read(root).map(\.folder) where !app.isEmpty {
+                    for file in [".env", ".env.local", ".env.development", ".env.development.local"] {
+                        if let t = try? String(contentsOfFile: root + "/" + app + "/" + file, encoding: .utf8) { given.formUnion(EnvCheck.keys(t)) }
+                    }
+                }
+            }
             var covered: String?
             if !given.isEmpty, let ex = env.example {
                 env.missing.removeAll(where: given.contains)
@@ -103,13 +113,53 @@ public enum ProjectHealth {
             if !here.isEmpty, here.allSatisfy({ $0.command.hasPrefix("docker ") || $0.command.hasPrefix("docker-compose ") }) {
                 checks.removeAll { ["node", "composer", "python", "ruby"].contains($0.id) || $0.id.hasPrefix("version-") }
             }
+            checks += partChecks(dir, here)
             return checks.map { ($0, f) }
         }
     }
+    /// Saved parts whose command won't do what it seems to.
+    static func partChecks(_ dir: String, _ parts: [StackPart]) -> [Check] {
+        var out: [Check] = []
+        let fm = FileManager.default
+        for p in parts {
+            let c = p.command
+            // `npm run dev` that also starts a database server of its own, which fails beside the one this Mac runs.
+            if let name = c.range(of: #"(?:npm|pnpm|yarn|bun) run ([\w:.-]+)"#, options: .regularExpression).map({ String(c[$0]).split(separator: " ").last.map(String.init) ?? "" }),
+               let script = StackSuggest.script(dir, name), let web = StackSuggest.webOnly(dir, script) {
+                out.append(Check(id: "devdb-" + p.name, title: "\(p.name)'s command", detail: "`\(name)` also starts a database server of its own, which stops the app when that port is taken. Its web server alone is `run \(web)`: change the part's command in Edit", ok: false))
+            }
+            // The port twice: the script pins it and the command adds it again.
+            if let r = c.range(of: #" -- (?:-p|--port)[ =]?(\d+)"#, options: .regularExpression), let port = UInt16(String(c[r]).filter(\.isNumber)),
+               let name = c.range(of: #"run ([\w:.-]+)"#, options: .regularExpression).map({ String(c[$0]).dropFirst(4) }),
+               let script = StackSuggest.script(dir, String(name)), StackSuggest.pinned(script) == port {
+                out.append(Check(id: "port2-" + p.name, title: "\(p.name)'s command", detail: "The script already sets port \(port); the command gives it again (\(c)). It works, but `\(c.components(separatedBy: " -- ").first ?? c)` is enough", ok: true))
+            }
+            // Containers from a published image don't run the code checked out here.
+            if c.hasPrefix("docker compose up") || c.hasPrefix("docker-compose up"), fm.fileExists(atPath: dir + "/Dockerfile") {
+                let compose = ["compose.yaml", "compose.yml", "docker-compose.yml", "docker-compose.yaml"].compactMap { try? String(contentsOfFile: dir + "/" + $0, encoding: .utf8) }.first ?? ""
+                if !compose.isEmpty, !compose.contains("build:") {
+                    out.append(Check(id: "image-" + p.name, title: "\(p.name) runs a published image", detail: "The compose file pulls a ready-made image and has no build:, so changes to the code here don't run. Add build: . to run this checkout", ok: false))
+                }
+            }
+            // Vercel Functions in api/ are served by `vercel dev`, not by the framework's own dev server.
+            if fm.fileExists(atPath: dir + "/vercel.json") || fm.fileExists(atPath: dir + "/.vercel/project.json"),
+               (((try? fm.contentsOfDirectory(atPath: dir + "/api")) ?? []).contains { $0.hasSuffix(".ts") || $0.hasSuffix(".js") }),
+               !c.contains("vercel dev"), p.port != nil {
+                out.append(Check(id: "vercelapi-" + p.name, title: "Functions in api/", detail: "api/ holds Vercel Functions, which \(c) doesn't serve, so those routes fail here. `npx vercel dev --listen \(p.port.map(String.init) ?? "")` serves the site and them", ok: false))
+            }
+        }
+        return out
+    }
+
     /// package.json names something to install, or a workspace whose packages do.
     static func needsPackages(_ dir: String) -> Bool {
         guard let j = (try? JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: dir + "/package.json")))) as? [String: Any] else { return true }
         return ["dependencies", "devDependencies", "optionalDependencies"].contains { !((j[$0] as? [String: Any]) ?? [:]).isEmpty } || isWorkspace(dir)
+    }
+    /// package.json lists packages the app itself loads while it runs (puppeteer for PDFs, say), not only build tools.
+    static func runtimePackages(_ dir: String) -> Bool {
+        guard let j = (try? JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: dir + "/package.json")))) as? [String: Any] else { return false }
+        return !((j["dependencies"] as? [String: Any]) ?? [:]).isEmpty
     }
     static func isWorkspace(_ dir: String) -> Bool {
         if FileManager.default.fileExists(atPath: dir + "/pnpm-workspace.yaml") { return true }
@@ -128,6 +178,20 @@ public enum ProjectHealth {
         return false
     }
 
+    /// ".env.devtop-backup", ".env.local.bak.pre-devtop-mail": names only earlier Devtop versions used.
+    public static func isOldBackup(_ name: String) -> Bool {
+        name.hasPrefix(".env") && (name.hasSuffix(".devtop-backup") || name.contains(".bak.pre-devtop"))
+    }
+    /// Moves them into Devtop's backup folder (beside the .env they copied), then removes them from the project.
+    public static func moveOldBackups(_ dir: String, _ files: [String]) -> String? {
+        for f in files where isOldBackup(f) {
+            let path = dir + "/" + f
+            guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { continue }
+            let original = dir + "/" + (f.components(separatedBy: ".bak.").first ?? f).replacingOccurrences(of: ".devtop-backup", with: "")
+            do { try EnvSecrets.backup(text, of: original); try FileManager.default.removeItem(atPath: path) } catch { return error.localizedDescription }
+        }
+        return nil
+    }
     public static func files(_ root: String, env: EnvCheck.Report, project: String? = nil) -> [Check] {
         let fm = FileManager.default
         func has(_ p: String) -> Bool { fm.fileExists(atPath: root + "/" + p) }
@@ -172,10 +236,12 @@ public enum ProjectHealth {
         }
 
         // A Laravel API keeps the stock package.json even when no page loads its assets: only count it when a view does.
-        if has("package.json"), !has("artisan") || usesAssets(root), needsPackages(root), !inWorkspace(root, project: project ?? root) {
-            let tool = has("pnpm-lock.yaml") ? "pnpm" : has("yarn.lock") ? "yarn" : has("bun.lockb") || has("bun.lock") ? "bun" : "npm"
+        if has("package.json"), !has("artisan") || usesAssets(root) || runtimePackages(root), needsPackages(root), !inWorkspace(root, project: project ?? root) {
+            let tool = StackSuggest.runner(root)
             let ok = has("node_modules")
-            out.append(Check(id: "node", title: "JavaScript packages", detail: ok ? "Installed" : "node_modules is missing", ok: ok, fix: ok ? nil : .command("\(tool) install")))
+            // A setup step the project documents in its scripts runs right after the install.
+            let prep = ["dev:prepare", "prepare:dev", "setup:dev"].first { StackSuggest.script(root, $0) != nil }.map { " && \(tool) run \($0)" } ?? ""
+            out.append(Check(id: "node", title: "JavaScript packages", detail: ok ? "Installed" : "node_modules is missing", ok: ok, fix: ok ? nil : .command("\(tool) install" + prep)))
         }
         if has("composer.json") {
             let ok = has("vendor/autoload.php")
@@ -197,10 +263,16 @@ public enum ProjectHealth {
             let ok = !key.isEmpty
             out.append(Check(id: "appkey", title: "Laravel app key", detail: ok ? "Set" : "APP_KEY is empty, so every request fails", ok: ok, fix: ok ? nil : .command("php artisan key:generate")))
         }
+        // Copies of .env that earlier versions of Devtop kept beside it. Git sees them, and they hold the same secrets.
+        let old = ((try? FileManager.default.contentsOfDirectory(atPath: root)) ?? []).filter(Self.isOldBackup).sorted()
+        if !old.isEmpty {
+            out.append(Check(id: "oldbackups", title: "Old .env copies", detail: "\(old.joined(separator: ", ")) \(old.count == 1 ? "was" : "were") left here by an earlier Devtop. Moving \(old.count == 1 ? "it" : "them") to Devtop's own backups keeps secrets out of the repository",
+                             ok: false, fix: .moveOldBackups(files: old)))
+        }
         for v in env.versions {
             let fix = v.ok ? nil : Runtimes.installCommand(v.tool, v.wanted).map(Fix.command)
             out.append(Check(id: "version-" + v.tool, title: (["php": "PHP", "node": "Node.js", "python": "Python", "ruby": "Ruby", "go": "Go", "java": "Java"][v.tool.lowercased()] ?? v.tool.capitalized) + " version",
-                             detail: v.ok ? "\(v.found ?? "?") matches \(v.file)\(Runtimes.best(v.tool, v.wanted) != nil ? ", used for this project" : "")"
+                             detail: v.ok ? "\(v.found ?? "The version installed") matches \(v.file)\(Runtimes.best(v.tool, v.wanted) != nil ? ", used for this project" : "")"
                                           : "\(v.file) wants \(v.wanted), found \(v.found ?? "none")", ok: v.ok, fix: fix))
         }
         return out
