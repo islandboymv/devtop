@@ -107,8 +107,8 @@ const demo = (n, f) => { const el = $(`[data-demo=${n}]`); if (el) f(el); };
 
 demo('stack', el => {
   const li = $$('.stk li', el), state = (i, k) => { li[i].className = k; };
-  const off = () => { el.classList.add('off'); li.forEach((_, i) => state(i, '')); };
-  const up = async wait => { el.classList.remove('off'); $('.shp', el).parentElement.classList.add('off'); for (let i = 0; i < li.length; i++) { state(i, 'go1'); await wait(still ? 0 : 620); state(i, 'on'); await wait(still ? 0 : 140); } $('.pg', el).classList.remove('off'); };
+  const off = () => { el.classList.remove('go'); el.classList.add('off'); li.forEach((_, i) => state(i, '')); };
+  const up = async wait => { el.classList.remove('off'); el.classList.add('go'); $('.shp', el).parentElement.classList.add('off'); for (let i = 0; i < li.length; i++) { state(i, 'go1'); await wait(still ? 0 : 620); state(i, 'on'); await wait(still ? 0 : 140); } el.classList.remove('go'); $('.pg', el).classList.remove('off'); };
   const l = live(el, async wait => { off(); await wait(1500); await up(wait); await wait(2600); });
   $('.stopb', el).addEventListener('click', () => l.take(el.classList.contains('off') ? up : async () => off()));
 });
