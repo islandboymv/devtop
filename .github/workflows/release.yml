@@ -94,7 +94,15 @@ jobs:
           V="$(cat VERSION)"
           {
             # What changed comes first: it's what people following the repo see in their feed.
-            awk -v v="[${V}]" 'index($0, "## " v) == 1 {f=1; next} /^## \[/ {f=0} f' CHANGELOG.md | sed '/./,$!d'
+            # A version with a Highlights list gets only that here, and the full list stays in the changelog.
+            awk -v v="[${V}]" 'index($0, "## " v) == 1 {f=1; next} /^## \[/ {f=0} f' CHANGELOG.md | sed '/./,$!d' > section.md
+            if grep -q '^### Highlights' section.md; then
+              awk '/^### / && seen {exit} /^### Highlights/ {seen=1; print "## What'"'"'s new"; next} {print}' section.md
+              echo
+              echo "Everything else is in the [changelog](https://devtop.islandboy.xyz/changelog.html)."
+            else
+              cat section.md
+            fi
             echo
             echo "## Install"
             echo

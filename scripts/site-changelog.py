@@ -60,7 +60,7 @@ def nice(d):
 sections = "\n".join(
     f'<section id="v{v["v"]}"><h2><a href="#v{v["v"]}">Devtop {v["v"]}</a></h2>'
     f'<p class="when">{nice(v["date"])}</p>{body(v["lines"])}</section>' for v in versions)
-page = sitepage.shell("changelog.html", "What’s new in Devtop · Changelog", "Every Devtop release and what changed in it, newest first. Devtop updates itself, so each one reaches you when it is out.",
+page = sitepage.shell("changelog.html", "What’s new in Devtop · Changelog", "Every Devtop release and what changed in it, newest first. Devtop offers each update when it’s out and installs it when you say so.",
     f"""<h1>What’s new in Devtop</h1>
 <p class="lead">Every release, newest first. Devtop offers each update when it’s out, and installs it when you say so.</p>
 {sections}""", main_class="doc rel")

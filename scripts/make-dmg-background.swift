@@ -64,7 +64,7 @@ func draw(scale: CGFloat, to path: String) {
     // First-launch help, since the app isn't notarised yet.
     text("First launch: if macOS stops Devtop, click Done, then System Settings › Privacy & Security › Open Anyway.",
          size: 11, weight: .regular, color: color(0x9aa4b8), y: 352)
-    text("Devtop updates itself after that.", size: 11, weight: .regular, color: color(0x9aa4b8), y: 370)
+    text("After that, Devtop offers each update and installs it when you say so.", size: 11, weight: .regular, color: color(0x9aa4b8), y: 370)
 
     NSGraphicsContext.restoreGraphicsState()
     try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: path))
