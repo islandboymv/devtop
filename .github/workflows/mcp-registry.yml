@@ -1,0 +1,93 @@
+name: MCP Registry
+
+# Publishing a release lists its MCP server in the official MCP Registry (registry.modelcontextprotocol.io), which
+# directories such as PulseMCP read from. The server is `devtop mcp`, the command-line tool of that release, wrapped as an
+# MCP bundle (devtop-mcp-<version>.mcpb) and attached to the release. Run it by hand to list a release published earlier.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag, for example v1.0.1
+        required: true
+
+permissions:
+  contents: write   # attach the bundle to the release
+  id-token: write   # sign in to the registry as this repository's owner
+
+concurrency:
+  group: mcp-registry
+  cancel-in-progress: false
+
+env:
+  MCP_PUBLISHER_VERSION: v1.8.28
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Bundle the release's MCP server
+        id: bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          V="${TAG#v}"
+          MCPB="devtop-mcp-$V.mcpb"
+          mkdir -p work/bundle/server && cd work
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p "devtop-cli-$V.tar.gz"
+          tar -xzf "devtop-cli-$V.tar.gz" devtop
+          mv devtop bundle/server/devtop
+          jq -n --arg v "$V" '{
+            manifest_version: "0.3",
+            name: "devtop",
+            display_name: "Devtop",
+            version: $v,
+            description: "Run local dev projects on a Mac: start them, read logs, mail and CI, and catch crashes.",
+            author: { name: "IslandBoyMv", url: "https://github.com/islandboymv" },
+            homepage: "https://devtop.islandboy.xyz",
+            documentation: "https://devtop.islandboy.xyz/mcp.html",
+            repository: { type: "git", url: "https://github.com/islandboymv/devtop" },
+            license: "MIT",
+            server: {
+              type: "binary",
+              entry_point: "server/devtop",
+              mcp_config: { command: "${__dirname}/server/devtop", args: ["mcp"] }
+            },
+            compatibility: { platforms: ["darwin"] }
+          }' > bundle/manifest.json
+          (cd bundle && zip -qr -X "../$MCPB" manifest.json server)
+          SHA="$(sha256sum "$MCPB" | cut -d' ' -f1)"
+          gh release upload "$TAG" "$MCPB" -R "$GITHUB_REPOSITORY" --clobber
+          URL="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$MCPB"
+          jq -n --arg v "$V" --arg url "$URL" --arg sha "$SHA" '{
+            "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+            name: "io.github.islandboymv/devtop",
+            title: "Devtop",
+            description: "Run local dev projects on a Mac: start them, read logs, mail and CI, and catch crashes.",
+            repository: { url: "https://github.com/islandboymv/devtop", source: "github" },
+            websiteUrl: "https://devtop.islandboy.xyz",
+            version: $v,
+            packages: [{ registryType: "mcpb", identifier: $url, fileSha256: $sha, transport: { type: "stdio" } }]
+          }' > ../server.json
+          cat ../server.json
+
+      - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+
+      - name: Install mcp-publisher (signature checked)
+        run: |
+          A="mcp-publisher_linux_amd64.tar.gz"
+          B="https://github.com/modelcontextprotocol/registry/releases/download/$MCP_PUBLISHER_VERSION"
+          curl -fsSLO "$B/$A" && curl -fsSLO "$B/$A.sigstore.json"
+          cosign verify-blob "$A" --bundle "$A.sigstore.json" \
+            --certificate-identity "https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/$MCP_PUBLISHER_VERSION" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com"
+          tar -xzf "$A" mcp-publisher && rm -f "$A" "$A.sigstore.json"
+
+      - name: Publish to the MCP Registry
+        run: |
+          ./mcp-publisher login github-oidc
+          ./mcp-publisher publish --skip-existing
