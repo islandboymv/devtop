@@ -5,7 +5,7 @@ import SwiftUI
 // since the one last run, newest first; Help › What's New in Devtop shows them any time. A first install never sees
 // it (the welcome covers the same ground), and demo and test runs leave the real settings alone.
 //
-// Every release needs an entry here: WhatsNewTests fails when the version in VERSION has none.
+// Every release needs an entry here, or a place in `fixesOnly`: WhatsNewTests fails when the version in VERSION has neither.
 
 /// One thing worth knowing about a release.
 struct WhatsNewHighlight: Identifiable {
@@ -40,8 +40,12 @@ struct WhatsNewRequest: Identifiable {
 
 enum WhatsNew {
     /// Newest first.
+    /// Releases that only fix things. They open no sheet: someone updating to one sees nothing, and someone
+    /// skipping past one sees the releases around it.
+    static let fixesOnly: Set<String> = ["1.0.1"]
+
     static let entries: [WhatsNewEntry] = [
-        WhatsNewEntry(version: "1.0.0", date: "2026-12-07", highlights: [
+        WhatsNewEntry(version: "1.0.0", date: "2026-12-19", highlights: [
             WhatsNewHighlight(symbol: "link", tint: Theme.network2, title: "Connect your coding agent with MCP",
                               text: "Devtop has its own MCP server, the way agents use other apps. Press Connect beside Claude Code, Codex, Cursor, Gemini CLI, Windsurf or VS Code, then start a new session in it.",
                               scene: .mcp, guide: (.agents, "Connect an Agent…")),
@@ -105,7 +109,7 @@ enum WhatsNew {
     /// last time. Someone welcomed before Devtop kept the version sees the current release's highlights.
     static func atLaunch(current: String, last: String?, welcomed: Bool) -> [WhatsNewEntry] {
         guard welcomed, !current.isEmpty else { return [] }
-        guard let last, !last.isEmpty else { return entry(current).map { [$0] } ?? [] }
+        guard let last, !last.isEmpty else { return entries.first { !precedes(current, $0.version) }.map { [$0] } ?? [] }
         return last == current ? [] : since(last, upTo: current)
     }
 

@@ -13,7 +13,11 @@ final class WhatsNewTests: XCTestCase {
     func testTheVersionBeingBuiltHasAnEntry() throws {
         let v = bundleVersion
         XCTAssertFalse(v.isEmpty, "VERSION is missing or empty")
-        let entry = try XCTUnwrap(WhatsNew.entry(v), "VERSION is \(v), but WhatsNew.entries in Sources/App/WhatsNew.swift has no entry for it. Add its highlights before releasing.")
+        if WhatsNew.fixesOnly.contains(v) {
+            XCTAssertNil(WhatsNew.entry(v), "\(v) is in fixesOnly and in entries: pick one")
+            return
+        }
+        let entry = try XCTUnwrap(WhatsNew.entry(v), "VERSION is \(v), but WhatsNew.entries in Sources/App/WhatsNew.swift has no entry for it. Add its highlights, or add it to fixesOnly if it only fixes things, before releasing.")
         XCTAssertTrue((1...10).contains(entry.highlights.count), "\(v) should have one to ten highlights")
     }
 
@@ -65,6 +69,9 @@ final class WhatsNewTests: XCTestCase {
         let shown = WhatsNew.atLaunch(current: "1.0.0", last: "0.5.6", welcomed: true).map(\.version)
         XCTAssertEqual(shown, ["1.0.0", "0.5.8", "0.5.7"])
         XCTAssertEqual(WhatsNew.since("0.5.7", upTo: "0.5.8").map(\.version), ["0.5.8"])
+        // A release that only fixes things opens nothing, and one skipped past it shows the releases around it.
+        XCTAssertTrue(WhatsNew.atLaunch(current: "1.0.1", last: "1.0.0", welcomed: true).isEmpty)
+        XCTAssertEqual(WhatsNew.atLaunch(current: "1.0.1", last: "0.5.8", welcomed: true).map(\.version), ["1.0.0"])
         // Going back to an older copy shows nothing.
         XCTAssertTrue(WhatsNew.atLaunch(current: "0.5.8", last: "1.0.0", welcomed: true).isEmpty)
     }
