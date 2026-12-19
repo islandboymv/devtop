@@ -151,7 +151,7 @@ public enum StackSuggest {
     public static func parts(root: String, registry: PortRegistry?, taken: Set<UInt16> = [], own: [UInt16] = []) -> [StackPart] {
         var own = own.sorted()
         let project = (root as NSString).lastPathComponent
-        // The registry may name the project by its own folder or by an enclosing one (scoutsmv-portal/portal).
+        // The registry may name the project by its own folder or by an enclosing one (members/portal).
         let names = [project] + (root as NSString).pathComponents.dropLast().reversed().prefix(2)
         var ports = names.lazy.compactMap { n in registry?.ports(for: n) }.first { !$0.isEmpty } ?? []
         var used = taken.union(registry?.entries.keys.map { $0 } ?? [])

@@ -887,7 +887,7 @@ enum Format {
     }
 }
 
-/// What to call a project folder in a list. An app inside a bigger project (drm/api, scoutsmv-portal/portal) is
+/// What to call a project folder in a list. An app inside a bigger project (shop/api, members/portal) is
 /// named with the project it belongs to, "drm › api", so two folders called api or web can be told apart: by its
 /// place in the projects folder, or failing that by the git repository around it.
 enum ProjectName {
