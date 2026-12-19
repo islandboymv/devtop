@@ -66,6 +66,12 @@ wait_for_mail "Welcome"   caught "Welcome to the shop", with its confirmation li
 
 Database queries are read-only, it can't stop Docker, and your agent's own settings decide what it asks you first. When something crashes, **Fix with Agent** hands over the log and shows every file that changed, with one click to undo.
 
+In Claude Code you can also add Devtop as a plugin, which brings the MCP server and the skill together (use it instead of **Connect**, not as well):
+
+```text
+/plugin install devtop --marketplace islandboymv/devtop
+```
+
 [All 45 tools, and how to connect any other MCP client](docs/mcp.md)
 
 [![Devtop MCP server on Glama](https://glama.ai/mcp/servers/islandboymv/devtop/badges/score.svg)](https://glama.ai/mcp/servers/islandboymv/devtop) Devtop's MCP server is also listed on [Glama](https://glama.ai/mcp/servers/islandboymv/devtop), where you can browse its tools and quality score.

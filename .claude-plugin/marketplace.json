@@ -1,0 +1,14 @@
+{
+  "name": "devtop",
+  "owner": { "name": "islandboymv", "url": "https://github.com/islandboymv" },
+  "metadata": { "description": "Devtop's plugin for Claude Code" },
+  "plugins": [
+    {
+      "name": "devtop",
+      "source": "./plugins/devtop",
+      "description": "Lets Claude Code run your local dev projects through Devtop, the free Mac app: start and stop each part on its fixed port, read logs and crashes, check caught email, query databases, run tests and follow CI.",
+      "category": "development",
+      "homepage": "https://devtop.islandboy.xyz"
+    }
+  ]
+}

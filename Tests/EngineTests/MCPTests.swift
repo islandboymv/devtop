@@ -244,6 +244,17 @@ final class AssistantLinkTests: XCTestCase {
         XCTAssertNotNil(((try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: path))) as! [String: Any])["mcpServers"] as? [String: Any])?["db"])
     }
 
+    /// The Claude Code plugin in plugins/devtop carries the same skill the app installs, and the app's version.
+    func testClaudeCodePluginMatchesTheApp() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let skill = try String(contentsOf: root.appendingPathComponent("plugins/devtop/skills/devtop/SKILL.md"), encoding: .utf8)
+        let expected = DevtopSkill.text.replacingOccurrences(of: DevtopSkill.mark + "\n", with: "") + "\n"
+        XCTAssertEqual(skill, expected, "plugins/devtop/skills/devtop/SKILL.md differs from DevtopSkill.text: copy it over, without the mark line")
+        let manifest = try JSONSerialization.jsonObject(with: Data(contentsOf: root.appendingPathComponent("plugins/devtop/.claude-plugin/plugin.json"))) as! [String: Any]
+        let version = try String(contentsOf: root.appendingPathComponent("VERSION"), encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+        XCTAssertEqual(manifest["version"] as? String, version, "plugins/devtop/.claude-plugin/plugin.json version should match VERSION")
+    }
+
     func testCodexGetsTheSkillAndYourOwnSkillIsKept() throws {
         let codex = app("codex"), skill = home + "/.codex/skills/devtop/SKILL.md"
         try FileManager.default.createDirectory(atPath: home + "/.codex", withIntermediateDirectories: true)

@@ -23,6 +23,16 @@ For any other MCP client, use this entry:
 
 The server speaks MCP over stdio. When Devtop is updated, connected agents move to the new version by themselves.
 
+### As a Claude Code plugin
+
+Instead of **Connect**, you can add Devtop to Claude Code as a plugin. It brings the MCP server and the devtop skill (below) in one step, and the Devtop app still has to be installed:
+
+```text
+/plugin install devtop --marketplace islandboymv/devtop
+```
+
+Use one or the other: with both, Claude Code sees Devtop's tools twice.
+
 ## The devtop skill
 
 Tools alone don't make an agent reach for them: asked to "run the app", it will often type `npm run dev` in its own shell. So Claude Code and Codex also get a **devtop skill** when you connect them, in `~/.claude/skills/devtop` and `~/.codex/skills/devtop`. It tells the agent to:

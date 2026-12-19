@@ -1,0 +1,24 @@
+{
+  "name": "devtop",
+  "version": "1.0.1",
+  "displayName": "Devtop",
+  "description": "Lets Claude Code run your local dev projects through Devtop, the free Mac app: start and stop each part on its fixed port, read logs and crashes, check caught email, query databases, run tests and follow CI.",
+  "author": {
+    "name": "islandboymv",
+    "url": "https://github.com/islandboymv"
+  },
+  "homepage": "https://devtop.islandboy.xyz",
+  "repository": "https://github.com/islandboymv/devtop",
+  "license": "MIT",
+  "keywords": [
+    "local-development",
+    "dev-server",
+    "ports",
+    "https",
+    "mcp",
+    "macos",
+    "laravel",
+    "nextjs"
+  ],
+  "icon": ".claude-plugin/icon.png"
+}
