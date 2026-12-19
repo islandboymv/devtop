@@ -20,12 +20,16 @@ on:
       - 'scripts/sitepage.py'
       - '.github/workflows/pages.yml'
 
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+# Two jobs side by side: the tests (debug build) and the app bundle (optimised build) don't wait for each other.
 jobs:
-  build-and-test:
+  test:
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
@@ -33,11 +37,32 @@ jobs:
       - name: Toolchain
         # Also warms the /usr/bin/git shim, whose first run on a fresh runner can exceed the tests' 4-second git timeout.
         run: swift --version && xcodebuild -version && git --version
-      - name: Build
+      - name: Packages
+        # Only what's downloaded: a fresh checkout gives every source a new date, so compiled files can't be reused.
+        uses: actions/cache@v6
+        with:
+          path: |
+            .build/repositories
+            .build/artifacts
+          key: spm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}
+      - name: Build and test
         # Flags expressions that are slow to type-check, which older compilers may reject.
-        run: swift build -Xswiftc -Xfrontend -Xswiftc -warn-long-expression-type-checking=200
-      - name: Unit tests
-        run: swift test --parallel
+        run: swift test --parallel -Xswiftc -Xfrontend -Xswiftc -warn-long-expression-type-checking=200
+
+  bundle:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Toolchain
+        run: swift --version && xcodebuild -version
+      - name: Packages
+        uses: actions/cache@v6
+        with:
+          path: |
+            .build/repositories
+            .build/artifacts
+          key: spm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}
       - name: App bundle
         run: scripts/bundle.sh
       - name: Command-line tool runs

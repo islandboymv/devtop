@@ -12,6 +12,11 @@ on:
 
 permissions:
   contents: write
+  actions: read   # to see whether CI already passed on this commit
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   release:
@@ -29,7 +34,16 @@ jobs:
       - name: Toolchain
         # Also warms the /usr/bin/git shim, whose first run on a fresh runner can exceed the tests' 4-second git timeout.
         run: swift --version && xcodebuild -version && git --version
+      - name: Did CI pass on this commit?
+        # CI runs the same tests on every push to main. When it passed on this exact commit, don't spend eight minutes again.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          n=$(gh run list -R "$GITHUB_REPOSITORY" -w ci.yml -c "$GITHUB_SHA" -s success --json databaseId --jq length 2>/dev/null || echo 0)
+          echo "TESTED=$([ "${n:-0}" -gt 0 ] && echo true || echo false)" >> "$GITHUB_ENV"
+          echo "CI passes on $GITHUB_SHA: ${n:-0}"
       - name: Test
+        if: env.TESTED != 'true'
         run: swift test --parallel
       - name: Import the Developer ID certificate
         if: env.SIGNED == 'true'
@@ -84,15 +98,15 @@ jobs:
             echo
             echo "## Install"
             echo
-            echo "[Download Devtop-${V}.dmg](https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/Devtop-${V}.dmg), open it and drag Devtop to Applications, or use Homebrew: \`brew install --cask islandboymv/tap/devtop\`. Installed copies update themselves."
+            echo "[Download Devtop-${V}.dmg](https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/Devtop-${V}.dmg), open it and drag Devtop to Applications, or use Homebrew: \`brew tap islandboymv/tap\`, \`brew trust islandboymv/tap\`, then \`brew install --cask devtop\`. Installed copies offer the update and install it when you say so."
             if [ "$SIGNED" != "true" ]; then
               echo
               echo "Devtop isn't notarised yet, so the first time macOS asks: click **Done**, then **System Settings › Privacy & Security › Open Anyway**. [Install guide](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/docs/install.md)."
             fi
             echo
-            echo "Only want the \`devtop\` command-line tool? \`brew install islandboymv/tap/devtop-cli\`."
+            echo "Only want the \`devtop\` command-line tool? \`brew install devtop-cli\` after tapping."
             echo
-            echo "macOS 14 or later, Apple silicon and Intel."
+            echo "One download, native on Apple silicon and Intel. macOS 14 or later."
             echo
             echo "## Checksums (SHA-256)"
             echo
