@@ -135,6 +135,7 @@ final class DevtopToolsTests: XCTestCase {
         var e = DevtopTools.Env()
         let s = shop
         e.stacks = { [s] }; e.procs = { procs }; e.routes = { [] }; e.registry = { nil }; e.running = { [] }; e.wait = 0.2
+        e.ask = { _ in true } // never the real Devtop app on this Mac
         var w = ProblemWatch.Sources(support: NSTemporaryDirectory() + "no-devtop-\(UUID().uuidString)")
         w.stacks = { [s] }; w.running = { [] }; w.logPath = { "/nonexistent/\(($0 as NSString).lastPathComponent)/\($1).log" }
         e.problems = ProblemWatch(w)

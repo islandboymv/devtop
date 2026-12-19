@@ -17,7 +17,9 @@ import XCTest
         }
     }
 
-    func testOneClickFlipsOnce() {
+    func testOneClickFlipsOnce() throws {
+        // Clicks made up in code reach SwiftUI only in a window that is in front but not key, which CI runners don't give.
+        try XCTSkipIf(ProcessInfo.processInfo.environment["CI"] != nil, "needs a logged-in window server")
         let count = Count(), w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 50), styleMask: [.borderless], backing: .buffered, defer: false)
         w.isReleasedWhenClosed = false
         w.contentView = NSHostingView(rootView: Row(c: count))

@@ -510,6 +510,9 @@ final class TestRunsTests: XCTestCase {
     func testOnlyJestAndVitestAreToldTheyRunInCI() {
         // "Tests: 1 passed" when CI is true, "Tests: 0 passed" when it isn't set.
         let probe = "echo \"Tests: ${CI:-0} passed\" | sed 's/true/1/'"
+        // CI runners set CI themselves; take it away so only what Devtop adds is seen.
+        let had = ProcessInfo.processInfo.environment["CI"]
+        unsetenv("CI"); defer { if let had { setenv("CI", had, 1) } }
         XCTAssertEqual(TestJob(plan: TestPlan(command: probe, tool: .jest, structured: false), root: dir).run().report?.passed, 1)
         XCTAssertEqual(TestJob(plan: TestPlan(command: probe, tool: .vitest, structured: false), root: dir).run().report?.passed, 1)
         XCTAssertEqual(TestJob(plan: TestPlan(command: probe, tool: .other), root: dir).run().report?.passed ?? 0, 0)
