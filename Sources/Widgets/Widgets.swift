@@ -799,7 +799,8 @@ enum Replaced {
     nonisolated(unsafe) private static var sources: [DispatchSourceFileSystemObject] = []
     static func watch() {
         let ext = Bundle.main.bundleURL, app = ext.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        for path in [app.path, ext.path, Bundle.main.executablePath].compactMap({ $0 }) {
+        let paths: [String] = [app.path, ext.path] + [Bundle.main.executablePath].compactMap { $0 }
+        for path in paths {
             let f = open(path, O_EVTONLY)
             guard f >= 0 else { continue }
             let s = DispatchSource.makeFileSystemObjectSource(fileDescriptor: f, eventMask: [.delete, .rename, .revoke], queue: .global(qos: .userInitiated))
