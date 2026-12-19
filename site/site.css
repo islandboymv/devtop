@@ -302,3 +302,5 @@ html:not(.js) .bar .btn { background: #fff; color: #111; } html:not(.js) .bar { 
 :root:not([data-theme=dark]) .say > p { color: var(--fg2); }
 :root:not([data-theme=dark]) .acts span { color: var(--fg2); }
 :root:not([data-theme=dark]) .slab::after { opacity: 0; }
+
+.acts .got { text-wrap: balance; }
