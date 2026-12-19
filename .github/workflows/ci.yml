@@ -3,7 +3,22 @@ name: CI
 on:
   push:
     branches: [main]
+    # The website and the docs don't change the app: the Website workflow builds and deploys those.
+    paths-ignore:
+      - 'site/**'
+      - 'docs/**'
+      - '**.md'
+      - 'scripts/site-*'
+      - 'scripts/sitepage.py'
+      - '.github/workflows/pages.yml'
   pull_request:
+    paths-ignore:
+      - 'site/**'
+      - 'docs/**'
+      - '**.md'
+      - 'scripts/site-*'
+      - 'scripts/sitepage.py'
+      - '.github/workflows/pages.yml'
 
 concurrency:
   group: ci-${{ github.ref }}
