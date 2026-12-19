@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<base href="/">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Local HTTPS .test domains on a Mac, instead of localhost · Devtop</title>
+<meta name="description" content="Use https://shop.test instead of localhost:3000 on macOS: a trusted local certificate, DNS for .test and a reverse proxy, plus the Vite and Next.js settings that block unknown hosts.">
+<link rel="canonical" href="https://devtop.islandboy.xyz/guides/https-test-domains">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Local HTTPS .test domains on a Mac, instead of localhost">
+<meta property="og:description" content="https://shop.test for your dev server: certificate, DNS and proxy, step by step.">
+<meta property="og:image" content="https://devtop.islandboy.xyz/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/png" href="https://devtop.islandboy.xyz/images/icon-256.png">
+<link rel="stylesheet" href="guide.css">
+<script>try{if(localStorage.theme==="dark")document.documentElement.dataset.theme="dark"}catch{}</script>
+</head>
+<body>
+<nav><div class="in">
+  <a class="brand" href="./"><img src="images/icon-256.png" alt="">Devtop</a>
+  <a class="lk" href="changelog.html">What’s new</a>
+  <a class="get" href="https://github.com/islandboymv/devtop/releases/latest">Download</a>
+</div></nav>
+<main>
+<h1>Local HTTPS .test domains on a Mac, instead of localhost</h1>
+<p class="lead">Give your dev server a real address such as <code>https://shop.test</code>, with a certificate your browser trusts. It takes three pieces: a certificate, a name that points at your Mac, and a proxy in front of the server.</p>
+
+<p>Why bother? Some things only behave like production on a proper host name over HTTPS: secure cookies, OAuth and SSO callbacks, subdomains such as <code>api.shop.test</code>, service workers and payment or maps SDKs that refuse <code>http://</code>. It also ends the guessing over which project is on <code>localhost:3000</code> today.</p>
+<p>Use <code>.test</code>. It is reserved for testing (RFC 6761), so it never clashes with a real website. Avoid <code>.dev</code>, which is a real top-level domain that browsers force onto HTTPS, and <code>.local</code>, which macOS uses for Bonjour and resolves slowly.</p>
+
+<h2>1. A name that points at your Mac</h2>
+<p>For a handful of names, add them to <code>/etc/hosts</code>:</p>
+<pre tabindex="0"><code>sudo sh -c 'echo "127.0.0.1 shop.test api.shop.test" &gt;&gt; /etc/hosts'</code></pre>
+<p><code>/etc/hosts</code> has no wildcards, so every subdomain needs its own line. For all of <code>*.test</code> at once, run a small DNS server such as dnsmasq and tell macOS to ask it about <code>.test</code>:</p>
+<pre tabindex="0"><code>brew install dnsmasq
+echo 'address=/.test/127.0.0.1' &gt;&gt; "$(brew --prefix)/etc/dnsmasq.conf"
+sudo brew services start dnsmasq
+sudo mkdir -p /etc/resolver
+echo 'nameserver 127.0.0.1' | sudo tee /etc/resolver/test</code></pre>
+<p>Check it with <code>ping -c1 shop.test</code>. Use <code>ping</code>, not <code>dig</code> or <code>nslookup</code>, which skip the files in <code>/etc/resolver</code>.</p>
+
+<h2>2. A proxy with a trusted certificate</h2>
+<p>Caddy does both: it makes a local certificate authority, trusts it on your Mac, and forwards each name to a port.</p>
+<pre tabindex="0"><code>brew install caddy</code></pre>
+<p>Save this as <code>Caddyfile</code>:</p>
+<pre tabindex="0"><code>{
+	local_certs
+}
+
+shop.test {
+	reverse_proxy localhost:3000
+}
+
+api.shop.test {
+	reverse_proxy localhost:8000
+}</code></pre>
+<p>Then, in the same folder:</p>
+<pre tabindex="0"><code>caddy trust     # adds Caddy's certificate authority to your keychain (asks for your password)
+caddy run       # serves https://shop.test and https://api.shop.test</code></pre>
+<p>Open <code>https://shop.test</code>. Safari and Chrome trust it straight away; Firefox has its own certificate store, so set <code>security.enterprise_roots.enabled</code> to true in <code>about:config</code>.</p>
+<p class="note">Your dev server keeps running on its own port. Start it as usual; the proxy only sits in front of it.</p>
+
+<h2>3. Tell your framework about the new address</h2>
+<p>Most dev servers check the host name, and links and redirects need the new address.</p>
+<p><strong>Vite</strong> (Vue, React, Svelte, Laravel's front end) answers an unknown name with <em>"Blocked request. This host is not allowed."</em> Allow it in <code>vite.config.js</code>, and point hot reload at the proxy:</p>
+<pre tabindex="0"><code>export default {
+  server: {
+    allowedHosts: ['shop.test'],
+    hmr: { host: 'shop.test', protocol: 'wss', clientPort: 443 },
+  },
+}</code></pre>
+<p><strong>Next.js</strong> warns about <em>cross-origin requests</em> to its dev resources from another host. Add the name in <code>next.config.js</code>:</p>
+<pre tabindex="0"><code>module.exports = {
+  allowedDevOrigins: ['shop.test', '*.shop.test'],
+}</code></pre>
+<p><strong>Laravel</strong>: set <code>APP_URL=https://shop.test</code> in <code>.env</code>, and add the name to <code>SANCTUM_STATEFUL_DOMAINS</code> if you use Sanctum's cookie sign-in. Behind a proxy, trust it so Laravel builds <code>https://</code> links: in Laravel 11 and later, <code>-&gt;withMiddleware(fn ($m) =&gt; $m-&gt;trustProxies(at: '*'))</code> in <code>bootstrap/app.php</code>.</p>
+<p><strong>OAuth and SSO</strong>: add <code>https://shop.test/…/callback</code> to the provider's allowed redirect URLs. A redirect URL that still says <code>localhost</code> is the usual cause of <em>invalid redirect URI</em> errors after the switch.</p>
+
+<h2>If it doesn't work</h2>
+<ul>
+<li><strong>"This site can't be reached"</strong>: the name doesn't resolve. Check step 1 with <code>ping shop.test</code>.</li>
+<li><strong>"Your connection is not private"</strong>: the certificate authority isn't trusted. Run <code>caddy trust</code> again, then quit and reopen the browser.</li>
+<li><strong>502 Bad Gateway</strong>: the proxy works, but nothing is listening on the port behind it. Start the dev server, or check its port with <code>lsof -nP -iTCP:3000 -sTCP:LISTEN</code>.</li>
+<li><strong>Port 443 already in use</strong>: another proxy holds it, often Laravel Herd, Valet, MAMP or Docker. Use one proxy for all your names.</li>
+</ul>
+
+<div class="devtop">
+<h2>Or let Devtop do it</h2>
+<p>Devtop is a free, open-source Mac app that runs your local projects. It has the certificate authority, the <code>.test</code> names and the proxy built in, sets them up once, and works beside Laravel Herd, Valet and Caddy. Give a project a domain in its stack, or from the terminal:</p>
+<pre tabindex="0"><code>devtop domains setup                  # once: the proxy, DNS for .test and a trusted certificate authority
+devtop domains add shop.test 3000     # https://shop.test → localhost:3000
+devtop domains test shop.test         # checks DNS, certificate, your app and the proxy</code></pre>
+<p>It also shows each domain's recent requests, and coding agents such as Claude Code can add domains through its MCP server. Get it with <code>brew tap islandboymv/tap &amp;&amp; brew trust islandboymv/tap &amp;&amp; brew install --cask devtop</code>, or <a href="install.html">download it</a>.</p>
+<img src="images/domains.png" alt="Devtop's Domains screen listing local HTTPS addresses and the ports behind them" loading="lazy" width="1600" height="1050">
+</div>
+
+<p class="more"><a href="guides/">All guides</a> · <a href="local-domains.html">Local domains in Devtop</a> · <a href="guides/port-already-in-use">"Port 3000 is already in use"</a> · <a href="guides/stop-leftover-dev-servers">Find and stop dev servers you forgot</a></p>
+</main>
+<footer><div class="in"><span><a href="./">Devtop</a> runs your local projects from one Mac app. Free and open source on <a href="https://github.com/islandboymv/devtop">GitHub</a>.</span><a class="lg" href="legal.html">Copyright and trademarks</a></div></footer>
+</body>
+</html>

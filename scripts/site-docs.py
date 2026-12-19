@@ -60,9 +60,10 @@ notices = sitepage.markdown((repo / "THIRD_PARTY_NOTICES.md").read_text(), "THIR
 # Every page but the home page wears the home page's bar and footer.
 index = (site / "index.html").read_text()
 bar, foot = sitepage.chrome(index)
-for page in site.glob("*.html"):
-    if page.name != "index.html" and 'href="guide.css' in page.read_text():
-        page.write_text(sitepage.dress(page.read_text(), bar, foot))
+for page in sitepage.pages_of(site):
+    name = sitepage.rel(site, page)
+    if name != "index.html" and 'href="guide.css' in page.read_text():
+        page.write_text(sitepage.crumbs(sitepage.dress(page.read_text(), bar, foot), name))
 # A page for addresses that don't exist. GitHub Pages serves it for any path, so it names its files from the top.
 (site / "404.html").write_text(sitepage.dress(sitepage.shell("404.html", "Page not found · Devtop", "This page doesn't exist.",
     '<h1>Nothing here</h1>\n<p class="lead">This page doesn\u2019t exist, or it moved.</p>\n'
@@ -70,11 +71,11 @@ for page in site.glob("*.html"):
     '<a href="install.html">install Devtop</a>.</p>'), bar, foot).replace("<head>", '<head>\n<base href="/">', 1))
 
 # Search and share tags on every page, then the sitemap that lists them.
-for page in site.glob("*.html"):
-    if page.name != "icons.html":
-        page.write_text(sitepage.seo(page.read_text(), page.name))
+for page in sitepage.pages_of(site):
+    if page.name != "icons.html" and not sitepage.moved(page.read_text()):
+        page.write_text(sitepage.seo(page.read_text(), sitepage.rel(site, page)))
 sitepage.sitemap(site, repo)
 sitepage.llms(site)
 
 print("pages: install, privacy, roadmap, mcp, local-domains, port-registry, modules, zh, licences; bar and footer on",
-      ", ".join(sorted(p.name for p in site.glob("*.html") if p.name != "index.html")))
+      ", ".join(sitepage.rel(site, p) for p in sitepage.pages_of(site) if p.name != "index.html"))

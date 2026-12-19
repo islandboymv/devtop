@@ -35,3 +35,13 @@ main.doc { max-width: 780px; margin: 0 auto; padding: clamp(56px, 9vw, 120px) cl
 .doc .box { display: inline-block; width: .9em; height: .9em; border: 1.5px solid var(--fg2); border-radius: 4px; margin-right: .55em; vertical-align: -.08em; }
 .doc .box.on { background: var(--run, #1b8a47); border-color: transparent; }
 .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+/* The trail back at the top of a reading page */
+.doc .crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 22px; font-size: 15px; color: var(--fg2); }
+.doc .crumbs a { color: var(--fg2); text-decoration: none; } .doc .crumbs a:hover { color: var(--fg); }
+/* The guides page: one card per guide */
+.doc .guides { display: grid; gap: 14px; margin: 0 0 44px; }
+.doc .guides .g { display: block; color: inherit; text-decoration: none; background: var(--panel); border-radius: 24px; padding: clamp(20px, 3vw, 30px); box-shadow: 0 0 0 1px var(--line); transition: box-shadow .2s, transform .2s; }
+.doc .guides .g:hover { box-shadow: 0 0 0 1px var(--line), 0 18px 40px rgb(20 30 80 / .12); transform: translateY(-2px); }
+.doc .guides .g:focus-visible { outline: 2px solid #2563d9; outline-offset: 3px; }
+.doc .guides h2 { margin: 0 0 8px; font-size: clamp(22px, 2.4vw, 28px); } .doc .guides p { margin: 0; color: var(--fg2); }
+@media (prefers-reduced-motion: reduce) { .doc .guides .g { transition: none; } .doc .guides .g:hover { transform: none; } }

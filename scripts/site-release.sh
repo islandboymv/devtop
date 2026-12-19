@@ -15,7 +15,7 @@ python3 "$(dirname "$0")/site-changelog.py" "$SITE" "$(dirname "$0")/../CHANGELO
 python3 "$(dirname "$0")/site-docs.py" "$SITE" "$(dirname "$0")/.."
 # Visits are counted with Cloudflare Web Analytics: no cookies, nothing that identifies a visitor. Every page, once.
 BEACON='<script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='"'"'{"token": "c781bdaf339b4f31be61b3c1a6b6f306"}'"'"'></script>'
-for f in "$SITE"/*.html; do
+for f in "$SITE"/*.html "$SITE"/guides/*.html; do
   grep -q cloudflareinsights "$f" || { awk -v b="$BEACON" '/<\/body>/ && !d { print b; d = 1 } { print }' "$f" > "$f.new" && mv "$f.new" "$f"; }
 done
 # Each page names the exact version of every file it uses (site.css?v=1a2b3c4d). Caches between here and the visitor keep
@@ -26,7 +26,7 @@ site = pathlib.Path(sys.argv[1])
 def stamp(m):
     f = site / m[2]
     return f'{m[1]}{m[2]}?v={hashlib.sha256(f.read_bytes()).hexdigest()[:8]}"' if f.is_file() else m[0]
-for page in site.glob("*.html"):
+for page in [*site.glob("*.html"), *site.glob("guides/*.html")]:
     t = page.read_text()
     page.write_text(re.sub(r'((?:href|src|poster)=")([\w./-]+\.(?:css|js|png|jpg|webp|svg|mp4))"', stamp, t))
 PY
@@ -41,7 +41,7 @@ COUNT="$(gh api "repos/$REPO/releases" --paginate --jq '.[].assets[] | select(.n
 FACTS="<span>Version $VERSION</span>"
 # Shown from 1,000 on: a small count says less about the app than no count at all.
 [ "${COUNT:-0}" -ge 1000 ] && FACTS="$FACTS<span>$(python3 -c "print(f'{$COUNT:,}')") downloads</span>"
-for f in "$SITE"/*.html; do
+for f in "$SITE"/*.html "$SITE"/guides/*.html; do
   sed -e "s|href=\"$LATEST\"|href=\"$URL\"|g" -e "s|<!--version-->|Version $VERSION. |g" -e "s|<!--facts-->|$FACTS|g" \
       -e "s|\"operatingSystem\"|\"softwareVersion\": \"$VERSION\", \"operatingSystem\"|" "$f" > "$f.new" && mv "$f.new" "$f"
 done

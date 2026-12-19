@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<base href="/">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Guides to local development on a Mac · Devtop</title>
+<meta name="description" content="Step-by-step fixes for local development on macOS: HTTPS .test domains instead of localhost, a port that's already in use, forgotten dev servers, and which project a process belongs to.">
+<link rel="stylesheet" href="guide.css">
+</head>
+<body>
+<nav></nav>
+<main>
+<h1>Guides to local development on a Mac</h1>
+<p class="lead">Fixes for the problems every web developer meets on macOS, with the Terminal commands to do it yourself.</p>
+
+<div class="guides">
+<a class="g" href="guides/https-test-domains"><h2>Local HTTPS .test domains, instead of localhost</h2><p>Use <code>https://shop.test</code> for your dev server: a trusted local certificate, DNS for <code>.test</code> and a reverse proxy, plus the Vite, Next.js and Laravel settings that go with them.</p></a>
+<a class="g" href="guides/port-already-in-use"><h2>"Port 3000 is already in use"</h2><p>Find what holds a port with <code>lsof</code>, check what it is, and stop it safely. Why AirPlay takes ports 5000 and 7000, and what to do when the port belongs to Docker.</p></a>
+<a class="g" href="guides/stop-leftover-dev-servers"><h2>Find and stop the dev servers you forgot</h2><p>Every server still running on your Mac, from old terminal tabs, closed editors and coding agents, and how to stop them.</p></a>
+<a class="g" href="guides/which-project-is-this-process"><h2>Which project is this process?</h2><p>Find the project behind a <code>node</code>, <code>php</code> or <code>python</code> process from its folder and command.</p></a>
+</div>
+
+<p class="more">Using Devtop? <a href="install.html">Install it</a>, give projects <a href="local-domains.html">local domains</a>, or let <a href="mcp.html">coding agents</a> run them.</p>
+</main>
+<footer></footer>
+</body>
+</html>

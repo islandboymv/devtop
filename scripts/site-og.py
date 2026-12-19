@@ -34,10 +34,11 @@ PAGES = {
     "zh": ("Devtop", "按下 Start，整个项目就跑起来。", "projects.png"),
     "licences": ("Licences", "MIT, and the software Devtop includes.", None),
     "legal": ("Copyright and trademarks", "What you may do with Devtop, and whose names appear on the site.", None),
-    "https-test-domains-mac": ("Local HTTPS .test domains", "https://shop.test instead of localhost:3000, on your Mac.", "domains.png"),
-    "port-already-in-use-mac": ("“Port 3000 is already in use”", "Find what holds a port on your Mac and stop it safely.", "servers.png"),
-    "stop-leftover-dev-servers-mac": ("Stop the dev servers you forgot", "Every server still running on your Mac, and how to stop it.", "processes.png"),
-    "which-project-is-this-process-mac": ("Which project is this process?", "Find the project behind a “node” or “php” process on your Mac.", "processes.png"),
+    "guides/index": ("Guides", "Fixes for local development on a Mac.", "servers.png"),
+    "guides/https-test-domains": ("Local HTTPS .test domains", "https://shop.test instead of localhost:3000, on your Mac.", "domains.png"),
+    "guides/port-already-in-use": ("“Port 3000 is already in use”", "Find what holds a port on your Mac and stop it safely.", "servers.png"),
+    "guides/stop-leftover-dev-servers": ("Stop the dev servers you forgot", "Every server still running on your Mac, and how to stop it.", "processes.png"),
+    "guides/which-project-is-this-process": ("Which project is this process?", "Find the project behind a “node” or “php” process on your Mac.", "processes.png"),
 }
 
 BASE = """<!doctype html><meta charset="utf-8"><style>
@@ -125,7 +126,7 @@ def main():
         sys.exit(f"Missing {ICON_SRC}")
     icons()
     icon = data(SITE / "icon.png")
-    (SITE / "og").mkdir(exist_ok=True)
+    (SITE / "og" / "guides").mkdir(parents=True, exist_ok=True)
     render(home(icon), SITE / "og.png")
     for name, (title, line, shot) in PAGES.items():
         render(card(icon, title, line, shot), SITE / "og" / f"{name}.png")

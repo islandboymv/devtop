@@ -205,7 +205,31 @@ TAGS = re.compile(r'\s*<(?:meta (?:property="og:[^"]*"|name="(?:twitter:[^"]*|ro
 
 
 def url(name):
-    return f"{SITE}/" if name == "index.html" else f"{SITE}/{name}"
+    """A page's address. Guides have clean ones: /guides/ and /guides/port-already-in-use."""
+    if name == "index.html":
+        return f"{SITE}/"
+    if name.startswith("guides/"):
+        return f"{SITE}/{name.removesuffix('.html').removesuffix('index')}"
+    return f"{SITE}/{name}"
+
+
+def moved(page):
+    """A page left at an old address that sends visitors to the new one."""
+    return 'http-equiv="refresh"' in page
+
+
+GUIDES = ["guides/https-test-domains.html", "guides/port-already-in-use.html", "guides/stop-leftover-dev-servers.html",
+          "guides/which-project-is-this-process.html"]
+
+
+def crumbs(page, name):
+    """The trail back at the top of a guide: Devtop › Guides. Safe to run again."""
+    if 'class="crumbs"' in page or not name.startswith("guides/"):
+        return page
+    here = name == "guides/index.html"
+    trail = '<a href="./">Devtop</a><span aria-hidden="true">›</span>' + (
+        '<span aria-current="page">Guides</span>' if here else '<a href="guides/">Guides</a>')
+    return re.sub(r"(<main[^>]*>\n?)", lambda m: m[1] + f'<nav class="crumbs" aria-label="Breadcrumb">{trail}</nav>\n', page, count=1)
 
 
 def seo(page, name, ld=True):
@@ -266,7 +290,8 @@ def seo(page, name, ld=True):
                        "applicationCategory": "DeveloperApplication", "operatingSystem": "macOS 14 or later"}},
             {"@type": "BreadcrumbList", "itemListElement": [
                 {"@type": "ListItem", "position": 1, "name": "Devtop", "item": f"{SITE}/"},
-                {"@type": "ListItem", "position": 2, "name": short, "item": url(name)}]}]}
+                *([{"@type": "ListItem", "position": 2, "name": "Guides", "item": url("guides/index.html")}] if name in GUIDES else []),
+                {"@type": "ListItem", "position": 3 if name in GUIDES else 2, "name": short, "item": url(name)}]}]}
         script = '<script type="application/ld+json">' + json.dumps(data, ensure_ascii=False).replace("</", "<\\/") + "</script>"
         page = page.replace("</head>", script + "\n</head>", 1)
     return page
@@ -280,15 +305,23 @@ OG_DESC = {"index.html": "A free Mac app that runs your local projects, with HTT
 
 # The pages a sitemap lists first, in this order; any other page follows by name.
 ORDER = ["index.html", "install.html", "mcp.html", "local-domains.html", "port-registry.html", "modules.html",
-         "https-test-domains-mac.html", "port-already-in-use-mac.html", "stop-leftover-dev-servers-mac.html",
-         "which-project-is-this-process-mac.html", "changelog.html", "roadmap.html", "privacy.html", "zh.html", "licences.html", "legal.html"]
+         "guides/index.html", *GUIDES, "changelog.html", "roadmap.html", "privacy.html", "zh.html", "licences.html", "legal.html"]
 
 
 def listed(site):
     """The pages search engines should know about: not the 404 page, previews, or anything marked noindex."""
-    pages = [p for p in site.glob("*.html") if p.name not in ("404.html", "icons.html")
+    pages = [p for p in pages_of(site) if rel(site, p) not in ("404.html", "icons.html")
              and 'name="robots" content="noindex' not in p.read_text()]
-    return sorted(pages, key=lambda p: (ORDER.index(p.name) if p.name in ORDER else len(ORDER), p.name))
+    return sorted(pages, key=lambda p: (ORDER.index(rel(site, p)) if rel(site, p) in ORDER else len(ORDER), rel(site, p)))
+
+
+def pages_of(site):
+    """Every page of the site: the top folder and guides/."""
+    return sorted(site.glob("*.html")) + sorted(site.glob("guides/*.html"))
+
+
+def rel(site, p):
+    return p.relative_to(site).as_posix()
 
 
 def changed(repo, name):
@@ -303,13 +336,14 @@ def changed(repo, name):
 def sitemap(site, repo):
     rows = []
     for p in listed(site):
-        when = changed(repo, p.name)
+        name = rel(site, p)
+        when = changed(repo, name)
         alt = ""
-        if p.name in ("index.html", "zh.html"):
+        if name in ("index.html", "zh.html"):
             alt = "".join(f'\n    <xhtml:link rel="alternate" hreflang="{lang}" href="{url(page)}"/>'
                           for lang, page in (("en", "index.html"), ("zh-Hans", "zh.html"), ("x-default", "index.html")))
-        image = f"{SITE}/og.png" if p.name == "index.html" else f"{SITE}/og/{p.stem}.png"
-        rows.append(f"  <url>\n    <loc>{url(p.name)}</loc>" + (f"\n    <lastmod>{when}</lastmod>" if when else "") + alt +
+        image = f"{SITE}/og.png" if name == "index.html" else f"{SITE}/og/{name.removesuffix('.html')}.png"
+        rows.append(f"  <url>\n    <loc>{url(name)}</loc>" + (f"\n    <lastmod>{when}</lastmod>" if when else "") + alt +
                     f"\n    <image:image><image:loc>{image}</image:loc></image:image>\n  </url>")
     (site / "sitemap.xml").write_text(
         '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" '
@@ -324,8 +358,7 @@ def llms(site):
         title = html.unescape(re.search(r"<title>(.*?)</title>", t, re.S)[1])
         return re.sub(r"\s+·\s+Devtop$", "", title), html.unescape(re.search(r'<meta name="description" content="([^"]*)"', t)[1])
     groups = {"Guides": ["install.html", "mcp.html", "local-domains.html", "port-registry.html", "modules.html"],
-              "Fixing common problems on a Mac": ["https-test-domains-mac.html", "port-already-in-use-mac.html", "stop-leftover-dev-servers-mac.html",
-                                                  "which-project-is-this-process-mac.html"],
+              "Guides to local development on a Mac": GUIDES,
               "Optional": ["changelog.html", "roadmap.html", "privacy.html", "zh.html", "licences.html", "legal.html"]}
     out = ["# Devtop", "",
            "> " + meta(site / "index.html")[1], "",
