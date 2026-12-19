@@ -280,8 +280,8 @@ OG_DESC = {"index.html": "A free Mac app that runs your local projects, with HTT
 
 # The pages a sitemap lists first, in this order; any other page follows by name.
 ORDER = ["index.html", "install.html", "mcp.html", "local-domains.html", "port-registry.html", "modules.html",
-         "port-already-in-use-mac.html", "stop-leftover-dev-servers-mac.html", "which-project-is-this-process-mac.html",
-         "changelog.html", "roadmap.html", "privacy.html", "zh.html", "licences.html", "legal.html"]
+         "https-test-domains-mac.html", "port-already-in-use-mac.html", "stop-leftover-dev-servers-mac.html",
+         "which-project-is-this-process-mac.html", "changelog.html", "roadmap.html", "privacy.html", "zh.html", "licences.html", "legal.html"]
 
 
 def listed(site):
@@ -324,7 +324,7 @@ def llms(site):
         title = html.unescape(re.search(r"<title>(.*?)</title>", t, re.S)[1])
         return re.sub(r"\s+·\s+Devtop$", "", title), html.unescape(re.search(r'<meta name="description" content="([^"]*)"', t)[1])
     groups = {"Guides": ["install.html", "mcp.html", "local-domains.html", "port-registry.html", "modules.html"],
-              "Fixing common problems on a Mac": ["port-already-in-use-mac.html", "stop-leftover-dev-servers-mac.html",
+              "Fixing common problems on a Mac": ["https-test-domains-mac.html", "port-already-in-use-mac.html", "stop-leftover-dev-servers-mac.html",
                                                   "which-project-is-this-process-mac.html"],
               "Optional": ["changelog.html", "roadmap.html", "privacy.html", "zh.html", "licences.html", "legal.html"]}
     out = ["# Devtop", "",
