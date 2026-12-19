@@ -13,6 +13,11 @@ python3 "$(dirname "$0")/site-changelog.py" "$SITE" "$(dirname "$0")/../CHANGELO
 # Install guide, privacy, roadmap, the Chinese page and the licences, as pages; and the home page's bar and footer on every
 # reading page.
 python3 "$(dirname "$0")/site-docs.py" "$SITE" "$(dirname "$0")/.."
+# Visits are counted with Cloudflare Web Analytics: no cookies, nothing that identifies a visitor. Every page, once.
+BEACON='<script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='"'"'{"token": "c781bdaf339b4f31be61b3c1a6b6f306"}'"'"'></script>'
+for f in "$SITE"/*.html; do
+  grep -q cloudflareinsights "$f" || { awk -v b="$BEACON" '/<\/body>/ && !d { print b; d = 1 } { print }' "$f" > "$f.new" && mv "$f.new" "$f"; }
+done
 # Each page names the exact version of every file it uses (site.css?v=1a2b3c4d). Caches between here and the visitor keep
 # files for hours but ask for pages anew, so without this a new page could meet an old stylesheet.
 python3 - "$SITE" <<'PY'
