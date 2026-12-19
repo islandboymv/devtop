@@ -1,5 +1,5 @@
 {
-  "originHash" : "96bcfec50ccdad2743e59eae9b84d802c86aa983d404d4d80247956d898429bf",
+  "originHash" : "f4496afa89a4ce9ce6fd167aba8c8c41987d41c5442e76a04b76f5053ff8e809",
   "pins" : [
     {
       "identity" : "sparkle",
@@ -51,8 +51,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/apple/swift-crypto.git",
       "state" : {
-        "revision" : "da9d28d69ebe3894b18376c8f2395c2f37b8448f",
-        "version" : "4.5.2"
+        "revision" : "c6588776c40292b7f35e58d98dd38366e5585a04",
+        "version" : "5.3.0"
       }
     },
     {
