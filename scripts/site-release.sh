@@ -28,7 +28,9 @@ def stamp(m):
     return f'{m[1]}{m[2]}?v={hashlib.sha256(f.read_bytes()).hexdigest()[:8]}"' if f.is_file() else m[0]
 for page in [*site.glob("*.html"), *site.glob("guides/*.html")]:
     t = page.read_text()
-    page.write_text(re.sub(r'((?:href|src|poster)=")([\w./-]+\.(?:css|js|png|jpg|webp|svg|mp4))"', stamp, t))
+    t = re.sub(r'((?:href|src|poster)=")([\w./-]+\.(?:css|js|png|jpg|webp|svg|mp4))"', stamp, t)
+    # Share pictures too: apps such as Telegram and WhatsApp keep a picture by its address, so a new one needs a new address.
+    page.write_text(re.sub(r'(content="https://devtop\.islandboy\.xyz/)(og[\w./-]*\.png)"', stamp, t))
 PY
 LINE="$(gh release view -R "$REPO" --json tagName,assets --jq '[.tagName, (.assets[] | select(.name | endswith(".dmg")) | .url)] | join(" ")' || true)"
 TAG="${LINE%% *}" URL="${LINE#* }" VERSION="${LINE%% *}"; VERSION="${VERSION#v}"

@@ -218,7 +218,8 @@ def moved(page):
     return 'http-equiv="refresh"' in page
 
 
-GUIDES = ["guides/https-test-domains.html", "guides/port-already-in-use.html", "guides/stop-leftover-dev-servers.html",
+GUIDES = ["guides/https-test-domains.html", "guides/laravel-and-nextjs.html", "guides/catch-email-locally.html",
+          "guides/claude-code-dev-servers.html", "guides/port-already-in-use.html", "guides/stop-leftover-dev-servers.html",
           "guides/which-project-is-this-process.html"]
 
 

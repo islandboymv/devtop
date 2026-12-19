@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<base href="/">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Let Claude Code run your dev servers · Devtop</title>
+<meta name="description" content="Stop Claude Code and other coding agents from losing track of npm run dev: fixed ports, logs the agent can read, and an MCP server that starts, stops and watches your projects.">
+<link rel="stylesheet" href="guide.css">
+</head>
+<body>
+<nav></nav>
+<main>
+<h1>Let Claude Code run your dev servers</h1>
+<p class="lead">Ask a coding agent to "run the app" and it types <code>npm run dev</code> in its own shell. Then it can't see the server's output, starts a second copy on port 3001 next time, and misses the crash that explains the bug. A few changes fix that.</p>
+
+<h2>1. Write the facts down for it</h2>
+<p>Agents read a project file at the start of each session: <code>CLAUDE.md</code> for Claude Code, <code>AGENTS.md</code> for Codex and others. Put the ports, commands and addresses there, and a rule about servers that are already running:</p>
+<pre tabindex="0"><code>## Running the app
+- API: `php artisan serve --port=8000`, http://localhost:8000
+- Web: `npm run dev` (port 3000), http://localhost:3000
+- Before starting a server, check whether it already runs:
+  `lsof -nP -iTCP:3000 -sTCP:LISTEN`. Don't start a second copy.
+- Never stop a process you didn't start without asking.</code></pre>
+
+<h2>2. Keep servers running where it can read them</h2>
+<p>A server started inside the agent's shell lives and dies with that command. Start it yourself in a terminal instead, and write its output to a file the agent can read:</p>
+<pre tabindex="0"><code>mkdir -p .logs
+npm run dev 2&gt;&amp;1 | tee .logs/web.log</code></pre>
+<p>Add <code>.logs/</code> to <code>.gitignore</code>, and a line to <code>CLAUDE.md</code>: <em>"The web server's output is in .logs/web.log; read the end of it after a change."</em> The agent can now check for errors with <code>tail -n 80 .logs/web.log</code> instead of guessing.</p>
+
+<h2>3. Give it real tools through MCP</h2>
+<p>The Model Context Protocol lets an agent call tools that an app on your Mac provides. A local development tool with an MCP server can start and stop projects on their own ports, return the recent log lines, and tell the agent the moment a process crashes. Add one to Claude Code with:</p>
+<pre tabindex="0"><code>claude mcp add --scope user &lt;name&gt; -- &lt;command&gt; [args…]</code></pre>
+<p>Then ask for whole jobs rather than single commands: <em>"Start the shop, sign up a test user, and check that the welcome email arrives."</em></p>
+
+<div class="devtop">
+<h2>Devtop does this for every project</h2>
+<p>Devtop is a free, open-source Mac app that runs your local projects, and its built-in MCP server gives Claude Code, Codex, Cursor, Gemini CLI and other agents 45 tools for them: start, stop and restart a project, read its logs, wait for a crash, read caught email, run tests and follow CI. Click <strong>Connect</strong> beside your agent on Devtop's Agents screen, or add it yourself:</p>
+<pre tabindex="0"><code>claude mcp add --scope user devtop -- /Applications/Devtop.app/Contents/Helpers/devtop mcp</code></pre>
+<p>Asked to <em>"start the shop and check that sign-up works"</em>, the agent does:</p>
+<pre tabindex="0"><code>start_project shop        database, api, queue and web are running, at https://shop.test
+wait_for_problem shop     no crash and no new errors
+wait_for_mail "Welcome"   caught "Welcome to the shop", with its confirmation link</code></pre>
+<p>Connecting also adds a short devtop skill that tells Claude Code and Codex to use these tools instead of their own shell, and to take new ports from Devtop so they never clash. Get Devtop with <code>brew tap islandboymv/tap &amp;&amp; brew trust islandboymv/tap &amp;&amp; brew install --cask devtop</code>, or <a href="install.html">download it</a>. More in <a href="mcp.html">Devtop for coding agents</a>.</p>
+<img src="images/agents.png" alt="Devtop's Agents screen showing connected coding agents and what they started" loading="lazy" width="1600" height="1050">
+</div>
+
+<p class="more"><a href="guides/">All guides</a> · <a href="guides/stop-leftover-dev-servers">Find and stop dev servers you forgot</a> · <a href="guides/port-already-in-use">"Port 3000 is already in use"</a></p>
+</main>
+<footer></footer>
+</body>
+</html>

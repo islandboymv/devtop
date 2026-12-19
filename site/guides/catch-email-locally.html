@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<base href="/">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Catch the emails your app sends, on a Mac · Devtop</title>
+<meta name="description" content="Test sign-up and password-reset email on macOS without sending to real inboxes: run Mailpit, and point Laravel, Rails, Django, Symfony or Node at it.">
+<link rel="stylesheet" href="guide.css">
+</head>
+<body>
+<nav></nav>
+<main>
+<h1>Catch the emails your app sends, on a Mac</h1>
+<p class="lead">Sign-up confirmations, password resets and invoices need testing too. Send them to a mail catcher on your Mac instead: every email is kept and shown, and nothing reaches a real inbox.</p>
+
+<h2>1. Run a mail catcher</h2>
+<p>Mailpit is free, small and fast. Install it and leave it running in the background:</p>
+<pre tabindex="0"><code>brew install mailpit
+brew services start mailpit</code></pre>
+<p>It takes mail over SMTP on <code>127.0.0.1:1025</code> and shows it at <code>http://localhost:8025</code>. With Docker instead:</p>
+<pre tabindex="0"><code>docker run -d --name mailpit -p 1025:1025 -p 8025:8025 axllent/mailpit</code></pre>
+
+<h2>2. Point your app at it</h2>
+<p><strong>Laravel</strong>, in <code>.env</code> (then <code>php artisan config:clear</code>):</p>
+<pre tabindex="0"><code>MAIL_MAILER=smtp
+MAIL_HOST=127.0.0.1
+MAIL_PORT=1025
+MAIL_USERNAME=null
+MAIL_PASSWORD=null</code></pre>
+<p><strong>Rails</strong>, in <code>config/environments/development.rb</code>:</p>
+<pre tabindex="0"><code>config.action_mailer.delivery_method = :smtp
+config.action_mailer.smtp_settings = { address: "127.0.0.1", port: 1025 }</code></pre>
+<p><strong>Django</strong>, in your development settings:</p>
+<pre tabindex="0"><code>EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
+EMAIL_HOST = "127.0.0.1"
+EMAIL_PORT = 1025
+EMAIL_USE_TLS = False</code></pre>
+<p><strong>Symfony</strong>: <code>MAILER_DSN=smtp://127.0.0.1:1025</code> in <code>.env.local</code>.</p>
+<p><strong>Node</strong> with Nodemailer:</p>
+<pre tabindex="0"><code>const transport = nodemailer.createTransport({ host: '127.0.0.1', port: 1025, secure: false })</code></pre>
+
+<h2>If nothing arrives</h2>
+<ul>
+<li><strong>The mail is queued.</strong> In Laravel, a mailable that implements <code>ShouldQueue</code> (or is sent with <code>Mail::queue</code>) waits until a worker runs: start <code>php artisan queue:work</code>. Other frameworks' background jobs work the same way.</li>
+<li><strong>Old settings are cached.</strong> Laravel keeps a cached config after <code>config:cache</code>; restart the dev server after changing <code>.env</code> in any framework.</li>
+<li><strong>The app doesn't use SMTP.</strong> If it sends through a provider's HTTP API (Resend, Postmark, SendGrid, Mailgun, SES), changing SMTP settings does nothing. Switch the transport to SMTP in development, or use the provider's test mode.</li>
+<li><strong>Nothing is listening.</strong> Check with <code>lsof -nP -iTCP:1025 -sTCP:LISTEN</code>.</li>
+</ul>
+<p class="note">Before a real send, look at the HTML too: Outlook, Gmail and Apple Mail each support different CSS, and a layout that looks right in a browser can fall apart in an inbox.</p>
+
+<div class="devtop">
+<h2>Or let Devtop do it</h2>
+<p>Devtop is a free, open-source Mac app that runs your local projects, with a mail catcher built in. Click <strong>Send Its Mail to Devtop</strong> on a project and it writes the SMTP settings into that project's <code>.env</code> (keeping a copy of the old file). Every email shows up as it would arrive, and its Check tab lists the HTML and CSS that real mail apps don't support, using caniemail.com's tests, on your Mac. Coding agents can read the inbox too, to check a sign-up email end to end.</p>
+<p>Get it with <code>brew tap islandboymv/tap &amp;&amp; brew trust islandboymv/tap &amp;&amp; brew install --cask devtop</code>, or <a href="install.html">download it</a>.</p>
+<img src="images/mail.png" alt="Devtop's Mail screen showing a caught email" loading="lazy" width="1600" height="1050">
+</div>
+
+<p class="more"><a href="guides/">All guides</a> · <a href="guides/laravel-and-nextjs">Run Laravel and Next.js together</a> · <a href="guides/claude-code-dev-servers">Let Claude Code run your dev servers</a></p>
+</main>
+<footer></footer>
+</body>
+</html>

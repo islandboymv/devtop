@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<base href="/">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Run Laravel and Next.js together on a Mac · Devtop</title>
+<meta name="description" content="Run a Laravel API and a Next.js front end side by side on macOS: fixed ports, one command to start both, Sanctum cookies and CORS that work, and the queue worker and scheduler.">
+<link rel="stylesheet" href="guide.css">
+</head>
+<body>
+<nav></nav>
+<main>
+<h1>Run Laravel and Next.js together on a Mac</h1>
+<p class="lead">A Laravel API with a Next.js front end is a common pair, and the first hour usually goes on ports, CORS and a 419 error. Here's a setup that works from the start.</p>
+
+<h2>1. Give each one a fixed port</h2>
+<p>Both quietly move to another port when theirs is taken: <code>artisan serve</code> goes from 8000 to 8001, Next.js from 3000 to 3001. Then the front end calls the wrong address, and the cookie and CORS settings stop matching. Pin both:</p>
+<pre tabindex="0"><code># the Laravel folder: a port that is taken now fails loudly instead of moving
+php artisan serve --port=8000
+
+# the Next.js folder, package.json
+"scripts": { "dev": "next dev -p 3000" }</code></pre>
+<p>Write the same numbers into the settings that name them: <code>APP_URL=http://localhost:8000</code> and <code>FRONTEND_URL=http://localhost:3000</code> in Laravel's <code>.env</code>, and <code>NEXT_PUBLIC_API_URL=http://localhost:8000</code> in Next.js's <code>.env.local</code>.</p>
+
+<h2>2. Start everything with one command</h2>
+<p>A Laravel app usually needs more than the web server: a queue worker for mail and jobs, and the scheduler. <code>concurrently</code> starts them all in one terminal, each with its own name and colour:</p>
+<pre tabindex="0"><code>npx concurrently -n api,queue,schedule,web -c blue,magenta,yellow,green \
+  "php artisan serve --port=8000" \
+  "php artisan queue:listen --tries=1" \
+  "php artisan schedule:work" \
+  "npm --prefix ../web run dev"</code></pre>
+<p class="note">Forgetting the queue worker is the usual reason mail "never arrives" in development: anything that implements <code>ShouldQueue</code> waits in the queue until a worker runs.</p>
+
+<h2>3. Let Next.js call Laravel</h2>
+<p><strong>With API tokens</strong>, CORS is all you need. In Laravel 11 and later, publish the file with <code>php artisan config:publish cors</code>, then allow the front end in <code>config/cors.php</code>:</p>
+<pre tabindex="0"><code>'paths' =&gt; ['api/*', 'sanctum/csrf-cookie'],
+'allowed_origins' =&gt; [env('FRONTEND_URL', 'http://localhost:3000')],
+'supports_credentials' =&gt; true,</code></pre>
+<p><strong>With Sanctum's cookie sign-in</strong>, the browser keeps a session like any Laravel page. Cookies don't care about ports, so <code>localhost:3000</code> and <code>localhost:8000</code> share them. Add to <code>.env</code>:</p>
+<pre tabindex="0"><code>SANCTUM_STATEFUL_DOMAINS=localhost:3000</code></pre>
+<p>In Laravel 11 and later, turn on stateful API requests in <code>bootstrap/app.php</code> with <code>-&gt;withMiddleware(fn ($m) =&gt; $m-&gt;statefulApi())</code>. In the front end, ask for the CSRF cookie before signing in, and send cookies with every request:</p>
+<pre tabindex="0"><code>import axios from 'axios'
+
+const api = axios.create({
+  baseURL: process.env.NEXT_PUBLIC_API_URL,
+  withCredentials: true,   // send the session cookie
+  withXSRFToken: true,     // send the XSRF-TOKEN cookie back as a header
+})
+
+await api.get('/sanctum/csrf-cookie')
+await api.post('/login', { email, password })</code></pre>
+<p>With <a href="guides/https-test-domains">local domains</a> instead of ports, such as <code>https://shop.test</code> and <code>https://api.shop.test</code>, set <code>SESSION_DOMAIN=.shop.test</code>, <code>SANCTUM_STATEFUL_DOMAINS=shop.test</code> and <code>FRONTEND_URL=https://shop.test</code>.</p>
+
+<h2>If it doesn't work</h2>
+<ul>
+<li><strong>"blocked by CORS policy"</strong>: the front end's address isn't in <code>allowed_origins</code>. A Laravel error also shows up as a CORS error in the browser, because the error page has no CORS headers, so check <code>storage/logs/laravel.log</code> too.</li>
+<li><strong>419 "CSRF token mismatch"</strong>: the request skipped <code>/sanctum/csrf-cookie</code>, wasn't sent with credentials, or came from an address missing from <code>SANCTUM_STATEFUL_DOMAINS</code>. Run <code>php artisan config:clear</code> after changing <code>.env</code>.</li>
+<li><strong>401 after a successful sign-in</strong>: <code>statefulApi()</code> is missing, or <code>SESSION_DOMAIN</code> doesn't cover both addresses.</li>
+<li><strong>Signed in in the browser, but not in a server component</strong>: <code>fetch</code> in a Next.js server component runs in Node, which has no browser cookies. Forward them from <code>cookies()</code>, or call the API from the browser.</li>
+</ul>
+
+<div class="devtop">
+<h2>Or let Devtop do it</h2>
+<p>Devtop is a free, open-source Mac app that runs your local projects. Add the folder and it finds the Laravel API, the Next.js app, the queue worker and the scheduler, gives each a port that stays put, and starts them in the right order with one Start button. Their logs share one view, the API and the app get addresses such as <code>https://api.shop.test</code> and <code>https://shop.test</code>, and the mail they send lands in Devtop's inbox.</p>
+<p>Get it with <code>brew tap islandboymv/tap &amp;&amp; brew trust islandboymv/tap &amp;&amp; brew install --cask devtop</code>, or <a href="install.html">download it</a>.</p>
+<img src="images/project.png" alt="A project in Devtop with its Laravel API, Next.js app, queue worker and scheduler" loading="lazy" width="1600" height="1050">
+</div>
+
+<p class="more"><a href="guides/">All guides</a> · <a href="guides/https-test-domains">Local HTTPS .test domains</a> · <a href="guides/catch-email-locally">Catch the emails your app sends</a></p>
+</main>
+<footer></footer>
+</body>
+</html>
