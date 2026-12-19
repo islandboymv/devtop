@@ -248,8 +248,10 @@ enum Demo {
     }
     /// Sample backups for the project page.
     static func backups(_ db: String) -> [DBTools.Backup] {
-        [(2, 412 << 20), (26, 405 << 20), (170, 388 << 20)].map { h, b in
-            DBTools.Backup(path: "\(home)/Library/Application Support/Devtop/Backups/\(db)-\(h).dump", database: db, date: Date(timeIntervalSinceNow: Double(-h * 3600)), bytes: UInt64(b))
+        let ages: [(hours: Int, megabytes: UInt64)] = [(2, 412), (26, 405), (170, 388)]
+        return ages.map { a -> DBTools.Backup in
+            let path = home + "/Library/Application Support/Devtop/Backups/" + db + "-" + String(a.hours) + ".dump"
+            return DBTools.Backup(path: path, database: db, date: Date(timeIntervalSinceNow: Double(-a.hours * 3600)), bytes: a.megabytes << 20)
         }
     }
     static let storage = [

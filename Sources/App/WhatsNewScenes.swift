@@ -114,6 +114,13 @@ extension View { func arrives(_ order: Int = 0) -> some View { modifier(Arrives(
 struct WhatsNewStage: View {
     let highlight: WhatsNewHighlight
     let clock: SceneClock
+    /// A server's dot beating, one after another, settling once the scene has played. Split out so the compiler
+    /// doesn't have to type-check it inside the view.
+    static func pulse(_ clock: SceneClock, _ i: Int) -> CGFloat {
+        let beat: Double = max(0, sin(clock.t * 4 - Double(i)))
+        let left: Double = 1 - clock.line(3.6, 1)
+        return CGFloat(1 + 0.5 * beat * left)
+    }
     /// The scenes are drawn at this size; `size` and `scale` fit them to where they play.
     static let drawn = CGSize(width: 470, height: 270)
     var size = Self.drawn
@@ -491,7 +498,7 @@ struct WhatsNewStage: View {
                 Text("Servers").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                 ForEach(0..<3) { i in
                     HStack(spacing: 8) {
-                        Circle().fill(Color(nsColor: Tone.good.color)).frame(width: 8, height: 8).scaleEffect(1 + 0.5 * max(0, sin(clock.t * 4 - Double(i))) * (1 - clock.line(3.6, 1)))
+                        Circle().fill(Color(nsColor: Tone.good.color)).frame(width: 8, height: 8).scaleEffect(Self.pulse(clock, i))
                         Text(["bakery", "orchard", "kiln"][i]).font(.callout.weight(.medium)); Spacer(); PortTag(port: [4000, 4001, 8100][i])
                     }.enter(clock.ease(1.0 + Double(i) * 0.25), y: 8)
                 }
