@@ -1,5 +1,5 @@
 {
-  "originHash" : "96bcfec50ccdad2743e59eae9b84d802c86aa983d404d4d80247956d898429bf",
+  "originHash" : "93a2a4a6f1b14c24de03c7ed874c9e5705b26e9548ca5900a072effd96610a93",
   "pins" : [
     {
       "identity" : "sparkle",
@@ -69,8 +69,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/apple/swift-nio-ssl.git",
       "state" : {
-        "revision" : "e6f8ff479955f619238063b7897269997e739fa6",
-        "version" : "2.37.8"
+        "revision" : "60ba4e90a958fdb873995f768304f698eb6b5709",
+        "version" : "2.39.0"
       }
     },
     {
