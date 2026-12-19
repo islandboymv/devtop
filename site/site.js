@@ -44,7 +44,7 @@ start.addEventListener('click', () => {
 });
 
 // ---------- Bar ----------
-const agents = $('.agents'), links = $$('.lks a'), lks = $('.lks'), menu = $('.mn-b'), theme = $('.thm'), parts = links.map(a => $(a.hash));
+const agents = $('.agents'), links = $$('.lks a[href^="#"]'), lks = $('.lks'), menu = $('.mn-b'), theme = $('.thm'), parts = links.map(a => $(a.hash));
 function tint() {
   const a = agents.getBoundingClientRect(), h = hero.getBoundingClientRect(), inHero = h.bottom > 40;
   // It steps aside while the light crosses it.
