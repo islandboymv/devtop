@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<!-- Widgets must be sandboxed. This one may read only the summary Devtop writes for it. -->
+<!-- Widgets must be sandboxed. This one may read only the summary Devtop writes for it and its logos: nothing else in
+     Devtop's folder (certificates, keys, settings, history). -->
 <key>com.apple.security.app-sandbox</key><true/>
 <key>com.apple.security.temporary-exception.files.home-relative-path.read-only</key>
-<array><string>/Library/Application Support/Devtop/</string></array>
+<array><string>/Library/Application Support/Devtop/widget.json</string><string>/Library/Application Support/Devtop/widget-icons/</string></array>
 </dict></plist>

@@ -136,7 +136,7 @@ import SwiftUI
 
     /// Keeps the menu panel and the Builds widget honest: every saved project's repositories are asked about now and
     /// then, a few at a time and briefly, so a failed deploy shows without opening its page first. Off with Git, and
-    /// with "Show CI/CD on a project's Overview".
+    /// with "Check CI/CD for my projects".
     func keepUp(_ model: Model) {
         guard !Demo.on, keeping == nil else { return }
         keeping = Task { [weak self] in

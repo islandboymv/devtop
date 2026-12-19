@@ -104,7 +104,7 @@ def inline(t, here):
     codes = []
     t = re.sub(r"`([^`]+)`", lambda m: codes.append(m[1]) or f"\0{len(codes) - 1}\0", t)
     t = html.escape(t, quote=False)
-    t = re.sub(r"!\[([^\]]*)\]\(([^)\s]+)\)", lambda m: f'<img src="{href(m[2], here)}" alt="{m[1]}">', t)
+    t = re.sub(r"!\[([^\]]*)\]\(([^)\s]+)\)", lambda m: f'<img src="{href(m[2], here)}" alt="{m[1]}" width="1600" height="1050" loading="lazy">', t)
     t = re.sub(r"\[([^\]]+)\]\(([^)\s]+)\)", lambda m: f'<a href="{href(m[2], here)}">{m[1]}</a>', t)
     t = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", t)
     t = re.sub(r"(?<![\w*])\*(?!\s)(.+?)(?<!\s)\*(?![\w*])", r"<em>\1</em>", t)
@@ -127,7 +127,7 @@ def markdown(text, here, skip_title=False):
             j = i + 1
             while j < len(lines) and not lines[j].startswith("```"):
                 j += 1
-            out.append("<pre><code>" + html.escape("\n".join(lines[i + 1:j])) + "</code></pre>")
+            out.append('<pre tabindex="0"><code>' + html.escape("\n".join(lines[i + 1:j])) + "</code></pre>")
             i = j + 1
         elif m := re.match(r"(#{1,6}) (.+)", line):
             level, title = len(m[1]), inline(m[2], here)
@@ -171,7 +171,15 @@ def markdown(text, here, skip_title=False):
                 else:
                     stack.append(tag)
                     html_list.append(f"<{tag}><li>")
-                html_list.append(inline(m[3], here))
+                # A task list item ("[ ] To do", "[x] Done") gets a box, not the brackets.
+                item = m[3]
+                if t := re.match(r"\[([ xX])\] (.*)", item):
+                    box = '<span class="box' + (' on' if t[1] != " " else "") + '" aria-hidden="true"></span>'
+                    state = "Done: " if t[1] != " " else "To do: "
+                    item_html = box + f'<span class="vh">{state}</span>' + inline(t[2], here)
+                else:
+                    item_html = inline(item, here)
+                html_list.append(item_html)
                 i += 1
             while stack:
                 html_list.append(f"</li></{stack.pop()}>")
@@ -191,7 +199,7 @@ def markdown(text, here, skip_title=False):
 
 AUTHOR = {"@type": "Person", "name": "IslandBoyMv", "url": "https://github.com/islandboymv"}
 # The share picture's description, for people who can't see it.
-OG_ALT = {"index.html": "Press Start. Devtop's Projects window, with six projects running."}
+OG_ALT = {"index.html": "Press Start. Devtop's Projects window, with its sample projects running."}
 TAGS = re.compile(r'\s*<(?:meta (?:property="og:[^"]*"|name="(?:twitter:[^"]*|robots|theme-color|color-scheme|author)")'
                   r'|link rel="(?:icon|apple-touch-icon|manifest|canonical|sitemap|alternate" hreflang="[^"]*)")[^>]*>')
 
@@ -208,7 +216,7 @@ def seo(page, name, ld=True):
     short = re.sub(r"\s+·\s+Devtop$", "", title)
     stem = name.removesuffix(".html")
     image = f"{SITE}/og.png" if name == "index.html" else f"{SITE}/og/{stem}.png"
-    alt = OG_ALT.get(name, f"{short}, on the Devtop website")
+    alt = OG_ALT.get(name, f"“{short}” beside Devtop's Projects window")
     found = name == "404.html"
     e = lambda s: html.escape(s, quote=True)
     tags = [
@@ -325,7 +333,7 @@ def llms(site):
            "It starts each project's parts together (web, API, queue, database), gives them HTTPS addresses such as "
            "https://shop.test, catches the email they send, and shows their logs, tests, git status and CI runs. "
            "A built-in MCP server lets coding agents such as Claude Code, Codex, Cursor and Gemini CLI do the same. "
-           "Install it with Homebrew (`brew tap islandboymv/tap`, then `brew install --cask devtop`) or the disk image from GitHub Releases. "
+           "Install it with Homebrew (`brew tap islandboymv/tap`, `brew trust islandboymv/tap`, then `brew install --cask devtop`) or the disk image from GitHub Releases. "
            "There is no account and no telemetry.", "",
            f"- [Website]({SITE}/)", f"- [Source code]({GH})", f"- [Download]({GH}/releases/latest)", ""]
     for heading, names in groups.items():

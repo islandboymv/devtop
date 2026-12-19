@@ -18,9 +18,9 @@ This also puts the `devtop` command-line tool on your PATH. You still need the o
 
 ## "Devtop can't be opened" the first time
 
-Devtop isn't notarised by Apple yet (that needs a paid Apple Developer ID, which [sponsorship](https://github.com/sponsors/islandboymv) will pay for). So the first time you open it, macOS stops it. To allow it once:
+Devtop isn't notarised by Apple yet (that needs a paid Apple Developer ID). So the first time you open it, macOS stops it. To allow it once:
 
-1. When macOS says it can't verify Devtop, click **Done** (not Move to Bin).
+1. When macOS says it can't verify Devtop, click **Done** (not Move to Trash).
 2. Open **System Settings › Privacy & Security**.
 3. Scroll down to the message about Devtop and click **Open Anyway**, then confirm with your password or Touch ID.
 
@@ -48,7 +48,7 @@ shasum -a 256 ~/Downloads/Devtop-*.dmg
 
 ## The command-line tool
 
-In Devtop, open **Settings › Integrations › Copy Install Command** and paste it into Terminal. It links `devtop` into `/usr/local/bin`.
+In Devtop, open **Settings › Integrations › Copy Install Command** and paste it into Terminal. It links `devtop` into `/usr/local/bin`, which needs your password (it runs `sudo ln -sf`).
 
 It runs your saved projects too:
 
@@ -68,4 +68,11 @@ macOS 14 or later, on Apple silicon or Intel.
 
 ## Uninstalling
 
-Quit Devtop, move it to the Bin, and optionally delete `~/Library/Application Support/Devtop` and `~/Library/Logs/Devtop`.
+Devtop sets a few things up outside the app only when you ask. Undo them before deleting it:
+
+1. **Local domains**, if you set them up: open **Domains › Setup › Remove Local Domains** (or run `devtop domains remove --all`). This removes the network helper, the `/etc/resolver` files, the loopback address and pf rules, and Devtop's certificate authority from your keychain.
+2. **Coding agents**, if you connected any: press **Disconnect** beside each on **Agents**. That takes Devtop out of their MCP settings and removes the devtop skill it added.
+3. **Database servers** you made on Services: delete the ones you no longer want there (their data goes to the Trash).
+4. Quit Devtop, then `brew uninstall --cask devtop`, or move Devtop to the Trash.
+5. If you installed the command-line tool: `sudo rm /usr/local/bin/devtop`.
+6. Optionally delete `~/Library/Application Support/Devtop` and `~/Library/Logs/Devtop`.

@@ -80,7 +80,7 @@ enum Demo {
             (api, "queue", ["── php artisan queue:work ──", "  \(t(12)) App\\Jobs\\SendReceipt ................. RUNNING", "  \(t(12)) App\\Jobs\\SendReceipt ........... 210ms DONE",
                             "  \(t(6)) App\\Jobs\\SyncStock ................... RUNNING", "  \(t(6)) App\\Jobs\\SyncStock .................... FAIL",
                             "  Warning: stock feed answered slowly (4.2s) in app/Jobs/SyncStock.php:31"]),
-            (api, "vite", ["── npm run dev ──", "  VITE v7.1.4  ready in 412 ms", "  ➜  Local:   http://localhost:5173/", "  ➜  LARAVEL v12.4.0  plugin v2.0.1",
+            (api, "vite", ["── npm run dev ──", "  VITE v7.1.4  ready in 412 ms", "  ➜  Local:   http://localhost:4101/", "  ➜  LARAVEL v12.4.0  plugin v2.0.1",
                            "\(t(5)) [vite] hmr update /resources/js/pages/Cart.vue", "\(t(4)) [vite] Internal server error: resources/js/pages/Cart.vue:27:14: Unexpected token",
                            "\(t(2)) [vite] hmr update /resources/js/pages/Cart.vue (x2)"]),
             (ml, "worker", ["── celery -A app.worker worker ──", "celery worker starting", "Traceback (most recent call last):",
@@ -154,7 +154,7 @@ enum Demo {
         P(pid: 2101, ppid: 1300, name: "zsh", label: "zsh", command: "-zsh", path: "/bin/zsh", cwd: api, root: api, ports: [], address: "", cpu: 0, mem: 3, minutes: 140),
         P(pid: 2102, ppid: 2101, name: "php", label: "artisan serve", command: "php artisan serve --port=8100", path: "/opt/homebrew/bin/php", cwd: api, root: api, ports: [8100], address: "127.0.0.1", cpu: 1.2, mem: 96, minutes: 136),
         P(pid: 2103, ppid: 2101, name: "php", label: "artisan queue:work", command: "php artisan queue:work --tries=3", path: "/opt/homebrew/bin/php", cwd: api, root: api, ports: [], address: "", cpu: 0.5, mem: 72, minutes: 136),
-        P(pid: 2104, ppid: 2101, name: "node", label: "vite", command: "node \(api)/node_modules/.bin/vite", path: "/opt/homebrew/bin/node", cwd: api, root: api, ports: [5173], address: "127.0.0.1", cpu: 0.8, mem: 150, minutes: 135),
+        P(pid: 2104, ppid: 2101, name: "node", label: "vite", command: "node \(api)/node_modules/.bin/vite --port 4101 --strictPort", path: "/opt/homebrew/bin/node", cwd: api, root: api, ports: [4101], address: "127.0.0.1", cpu: 0.8, mem: 150, minutes: 135),
         // blog: Astro, reachable from the network
         P(pid: 2201, ppid: 1300, name: "node", label: "astro dev", command: "node \(blog)/node_modules/.bin/astro dev --host", path: "/opt/homebrew/bin/node", cwd: blog, root: blog, ports: [4001], address: "*", cpu: 1.4, mem: 230, minutes: 52),
         // billing: Go service
@@ -306,7 +306,7 @@ enum Demo {
     }
     private static let savedStacks = [
         Stack(root: shop, parts: [StackPart(name: "web", command: "npx next dev -p 4000", port: 4000), StackPart(name: "search", command: "docker compose up meilisearch")]),
-        Stack(root: api, parts: [StackPart(name: "app", command: "php artisan serve --port=8100", port: 8100), StackPart(name: "queue", command: "php artisan queue:work"), StackPart(name: "vite", command: "npm run dev")]),
+        Stack(root: api, parts: [StackPart(name: "app", command: "php artisan serve --port=8100", port: 8100), StackPart(name: "queue", command: "php artisan queue:work"), StackPart(name: "vite", command: "npm run dev -- --port 4101 --strictPort", port: 4101)]),
         Stack(root: billing, parts: [StackPart(name: "api", command: "go run ./cmd/billing serve --addr :8101", port: 8101)]),
         Stack(root: ml, parts: [StackPart(name: "api", command: "uvicorn app.main:app --reload --port 8103", port: 8103), StackPart(name: "worker", command: "celery -A app.worker worker"), StackPart(name: "vectors", command: "docker compose up qdrant")]),
         // Saved but not running, so Projects shows a stack ready to start.

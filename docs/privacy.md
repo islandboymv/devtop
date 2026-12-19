@@ -1,6 +1,6 @@
 # Privacy
 
-Devtop runs entirely on your Mac. It has no accounts, analytics or telemetry. It goes online only for the things listed under [Network access](#network-access).
+Devtop runs entirely on your Mac. It has no accounts, analytics or telemetry. It goes online for things you start, to check CI/CD (which Settings can turn off) and known security problems in your projects' packages, and once a day for updates: every case is listed under [Network access](#network-access).
 
 ## What it reads
 
@@ -10,11 +10,12 @@ Devtop runs entirely on your Mac. It has no accounts, analytics or telemetry. It
 | Command line and working folder of **your own** processes | Friendly names and which project a process belongs to. |
 | Listening sockets and open files of a process you select | Ports, the inspector, and finding log files. |
 | `.git` folders of your projects: running ones, saved ones and, while Git is open, those in your projects folder | Branch, changed files, commits and branches (Git module), read with git on this Mac. |
-| `PORTS.md` | Port ownership (Port registry module). |
-| `DB_CONNECTION`, `DB_PORT`, `DB_DATABASE`, `DATABASE_URL` (password removed), `REDIS_PORT` and similar keys from a project's `.env` | Which projects use which database (Databases module). All other keys, including passwords, are skipped. |
+| `PORTS.md`, if you keep one | Port ownership, imported into Devtop's own list. |
+| A saved project's own files: manifests (`package.json`, `composer.json`, `pyproject.toml`, `go.mod`…), Procfiles, compose files, workflow files and the code that declares its jobs, routes and mail settings | Working out its parts, ports, jobs, tests, mail and where it goes live. |
+| Keys in a project's `.env` that say how it runs: database, queue, cache, session, mail and `*_URL` settings (`DATABASE_URL` and mail URLs with the password removed) | Its database, jobs, mail and addresses. Password values are skipped, except when you ask Devtop to fill, copy or share `.env` (Fill from Example, `devtop env share`, Fix with Agent's undo copy). |
 | Docker socket, DBngin's helper, Herd's config files | Their modules. |
 
-It **never** reads other processes' environment variables, keychains, browser data or file contents beyond the above.
+It **never** reads other processes' environment variables, keychains or browser data.
 
 ## What it stores
 
@@ -26,7 +27,7 @@ All under `~/Library/Application Support/Devtop` and `~/Library/Logs/Devtop`, re
 - `stacks.json`, `running.json`: your saved stacks and what Devtop started.
 - Logs of stack parts you start.
 - `Domains/`: your local domains (`routes.json`), their settings, and Devtop's certificate authority and certificates (`Certificates/`, private keys readable only by you). devtopd's log is `~/Library/Logs/Devtop/devtopd.log`. Requests through your domains are kept in memory only (the last 1,000), for Domains › Activity.
-- `widget.json` and `widget-icons/`: the small summary the desktop widgets show (CPU, memory, disk and network figures; your projects, running servers, coding agents and alerts by name, address and port; the sender and subject of the newest caught mail; the latest builds, the branches with uncommitted work and the open public links; framework logos). Rewritten every few seconds while Devtop runs. The widgets can only read this folder; they have no network access.
+- `widget.json` and `widget-icons/`: the small summary the desktop widgets show (CPU, memory, disk and network figures; your projects, running servers, coding agents and alerts by name, address and port; the sender and subject of the newest caught mail; the latest builds, the branches with uncommitted work and the open public links; framework logos). Rewritten every few seconds while Devtop runs. The widgets can read only these two, nothing else in the folder, and have no network access.
 
 ### What local domains change outside that folder
 
@@ -75,8 +76,12 @@ Devtop makes network requests only:
 - to the local Docker socket,
 - while a tunnel (ngrok or cloudflared) is running, to that tunnel's own API on `127.0.0.1`, to read its public address. Nothing leaves your Mac,
 - to a repository's own remotes, when you press Fetch, Pull, Push or Publish,
-- to GitHub, through its `gh` command, while a project's Overview or CI/CD page is open (Settings turns it off for Overview), when you press Check CI/CD, and after a push made in Devtop until its runs have finished (at most an hour),
+- to GitHub, through its `gh` command, while a project's Overview or CI/CD page is open, when you press Check CI/CD, after a push made in Devtop until its runs have finished (at most an hour), and every 15 minutes in the background for your saved projects' repositories, so a failed build shows in the menu panel and widgets. Settings › General › "Check CI/CD for my projects" turns off both the Overview and the background checks; turning off the Git module stops all of it,
+- to your package registries, when a project's Overview or Health tab is open, at most every 6 hours per project: its package manager's own audit and outdated commands (`npm`, `pnpm`, `composer`), which send the project's dependency list to that registry, as they do when you run them yourself,
 - for reverse DNS on the Network screen, to show host names,
 - while SSH is open, to each server in your SSH config on its SSH port, to see whether it answers (no login); when you open a server, press Check or try a key, it signs in with ssh,
 - when you click **Share** on a part: Devtop runs Cloudflare's `cloudflared` quick tunnel, which connects to Cloudflare and gives that one server a temporary public address until you stop it or quit Devtop. Anyone with the address can reach the server meanwhile. Nothing is shared until you click,
+- for a **permanent** public link, which you set up with your own Cloudflare account: `cloudflared` and Cloudflare's API, with the domain-scoped token `cloudflared login` saved in `~/.cloudflared/cert.pem`, to create and later remove the link's DNS record. Nothing is sent anywhere but Cloudflare,
+- when you choose **ngrok** for a link: the `ngrok` program you installed, with its own sign-in,
+- when you ask for it: `brew install` (Homebrew), installing Xdebug (pecl.php.net), and agents you start with Fix with Agent (the service that agent uses),
 - once a day, to fetch the update feed (`appcast.xml`) from the project website. Sparkle sends no personal data or system profile; you can turn checks off in Settings › General.

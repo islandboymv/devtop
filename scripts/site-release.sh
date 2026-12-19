@@ -34,7 +34,8 @@ esac
 # Downloads of the app itself (disk images, update archives and the command-line tool; not update checks or checksums) across every release, said only when GitHub answers.
 COUNT="$(gh api "repos/$REPO/releases" --paginate --jq '.[].assets[] | select(.name | test("\\.(dmg|zip|tar\\.gz)$")) | .download_count' 2>/dev/null | awk '{ n += $1 } END { print n + 0 }')"
 FACTS="<span>Version $VERSION</span>"
-[ "${COUNT:-0}" -gt 0 ] && FACTS="$FACTS<span>$(python3 -c "print(f'{$COUNT:,}')") downloads</span>"
+# Shown from 1,000 on: a small count says less about the app than no count at all.
+[ "${COUNT:-0}" -ge 1000 ] && FACTS="$FACTS<span>$(python3 -c "print(f'{$COUNT:,}')") downloads</span>"
 for f in "$SITE"/*.html; do
   sed -e "s|href=\"$LATEST\"|href=\"$URL\"|g" -e "s|<!--version-->|Version $VERSION. |g" -e "s|<!--facts-->|$FACTS|g" \
       -e "s|\"operatingSystem\"|\"softwareVersion\": \"$VERSION\", \"operatingSystem\"|" "$f" > "$f.new" && mv "$f.new" "$f"

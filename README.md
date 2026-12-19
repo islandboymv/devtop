@@ -11,7 +11,6 @@ Devtop is a free, native Mac app for local development. It runs your projects, g
 [![CI](https://github.com/islandboymv/devtop/actions/workflows/ci.yml/badge.svg)](https://github.com/islandboymv/devtop/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B-black)
-[![Sponsor](https://img.shields.io/badge/sponsor-%E2%9D%A4-pink)](https://github.com/sponsors/islandboymv)
 <a href="https://alternativeto.net/software/devtop/about/?utm_source=badge&utm_medium=referral"><img src="https://alternativeto.net/static/badges/badge-compact-color.svg" height="20" alt="Devtop on AlternativeTo"></a>
 
 [Website](https://devtop.islandboy.xyz/) · [Install](#install) · [For coding agents](#for-coding-agents) · [Docs](#docs) · [中文](README.zh-CN.md)
@@ -47,8 +46,8 @@ It works with what you already have: Next.js, Nuxt, SvelteKit, Astro, React, Vue
 | **Why is my Mac slow?** | Diagnose explains it in plain words. Usage by project, 30 days of history, network traffic and caches that are safe to clear. |
 
 <table>
-<tr><td><img src="docs/images/project.png" alt="A project's page"><br><b>A project</b>: its parts, runs, health and everything at a glance</td><td><img src="docs/images/domains.png" alt="Domains"><br><b>Domains</b>: a real address with HTTPS for each project</td></tr>
-<tr><td><img src="docs/images/mail.png" alt="Mail"><br><b>Mail</b>: every email your projects send, caught and checked</td><td><img src="docs/images/services.png" alt="Services"><br><b>Services</b>: databases, and the projects that use them</td></tr>
+<tr><td><img src="docs/images/project.png" alt="A project's page in Devtop: its parts, ports, health checks and recent runs" width="1600" height="1050"><br><b>A project</b>: its parts, runs, health and everything at a glance</td><td><img src="docs/images/domains.png" alt="Devtop's Domains screen: shop.test, api.test and other local addresses, each with HTTPS and its status" width="1600" height="1050"><br><b>Domains</b>: a real address with HTTPS for each project</td></tr>
+<tr><td><img src="docs/images/mail.png" alt="Devtop's Mail screen: a caught order confirmation email with its sender and subject" width="1600" height="1050"><br><b>Mail</b>: every email your projects send, caught and checked</td><td><img src="docs/images/services.png" alt="Devtop's Services screen: PostgreSQL, MySQL and Redis servers and the projects using them" width="1600" height="1050"><br><b>Services</b>: databases, and the projects that use them</td></tr>
 </table>
 
 Also in the app: scheduled tasks, PHP `dump()` and Xdebug without setup, SSH servers and tunnels, desktop widgets, and a menu bar panel. Most of it is made of [modules](docs/modules.md): one that is off has no screen and does no background work.
@@ -85,7 +84,7 @@ devtop skill           # the skill that tells agents to work through Devtop (ins
 
 Devtop is written in Swift and reads process data straight from the kernel. On an M1 Pro, version 1.0 with its window open used about **2% of one processor core and 80 MB of memory**. Run [`scripts/perf.sh`](scripts/perf.sh) to measure it on your Mac.
 
-There is no account and no telemetry. Devtop never reads other processes' environment variables. It goes online when you ask it to, and once a day to look for an update. [What it reads and stores](docs/privacy.md).
+There is no account and no telemetry. Devtop never reads other processes' environment variables. It goes online for things you start, to check your projects' CI/CD and package advisories, and once a day to look for an update. [What it reads and stores](docs/privacy.md).
 
 ## Install
 
@@ -137,10 +136,8 @@ The [roadmap](docs/ROADMAP.md) lists what's planned and where help is most usefu
 
 ## Support Devtop
 
-Devtop is free and open source. If it saves you time, you can support its development through [GitHub Sponsors](https://github.com/sponsors/islandboymv), monthly or one-off.
-
-Sponsorship pays for an Apple Developer ID, so releases can be signed and notarised, and for time spent on the roadmap.
+Devtop is free and open source. If it saves you time, star the repository, tell a friend, or [report what could be better](https://github.com/islandboymv/devtop/issues). Ideas are welcome in [Discussions](https://github.com/islandboymv/devtop/discussions).
 
 ## License
 
-[MIT](LICENSE) © 2026 Mifzaal Abdul Bari (islandboymv) and Devtop contributors. Local domains are based on [LocalDock](https://github.com/aseelsharyf/localdock) by Aseel Shareef. Devtop includes [Sparkle](https://sparkle-project.org) for updates and Apple's SwiftNIO packages for local domains; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Devtop is not affiliated with Apple.
+[MIT](LICENSE) © 2026 Mifzaal Abdul Bari (islandboymv) and Devtop contributors. Local domains are based on LocalDock by Aseel Shareef. Devtop includes [Sparkle](https://sparkle-project.org) for updates and Apple's SwiftNIO packages for local domains; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Devtop is not affiliated with Apple.

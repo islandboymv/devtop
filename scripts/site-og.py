@@ -115,7 +115,6 @@ def icons():
     solid.resize((192, 192), Image.LANCZOS).save(SITE / "icon-192.png", optimize=True)
     # Tabs show the icon as it is in the Dock, margin and all, which reads best at 16 and 32 pixels.
     tight = src.crop((box[0] - 8, box[1] - 8, box[2] + 8, box[3] + 8))
-    tight.resize((32, 32), Image.LANCZOS).save(SITE / "favicon-32.png", optimize=True)
     tight.save(SITE / "favicon.ico", sizes=[(16, 16), (32, 32), (48, 48)])
     tight.resize((256, 256), Image.LANCZOS).save(SITE / "icon.png", optimize=True)
 

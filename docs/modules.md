@@ -15,7 +15,7 @@ A module that is off:
 - does **no background work**: no polling, no tracking, no files read,
 - clears what it had loaded.
 
-Modules for tools that aren't installed (Docker, Laravel Herd, a port registry) start off and say why.
+Modules for tools that aren't installed (Docker, Laravel Herd, Homebrew, Ollama, Xcode's simulators), and SSH without an `~/.ssh/config`, start off and say why.
 
 ## Adding a module
 

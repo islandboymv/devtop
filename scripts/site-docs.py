@@ -45,7 +45,7 @@ doc("docs/port-registry.md", "port-registry.html", "A port registry for local de
 doc("docs/modules.md", "modules.html", "Modules: switch on only what you use · Devtop",
     "Devtop's core is always on. Docker, databases, mail, local domains, Git, agents and more are modules you turn on or off.",
     until="## Adding a module")
-doc("README.zh-CN.md", "zh.html", "Devtop：在 Mac 上运行你所有的本地项目", "Devtop 是一个免费、开源的原生 Mac 应用，用于本地开发：一键启动整个项目，提供 HTTPS 本地域名、日志、邮件和数据库，并内置 MCP 服务器供编程代理使用。", lang="zh-CN")
+doc("README.zh-CN.md", "zh.html", "Devtop：在 Mac 上运行你所有的本地项目", "Devtop 是一个免费、开源的原生 Mac 应用，用于本地开发：一键启动整个项目，提供 HTTPS 本地域名、日志、邮件和数据库，并内置 MCP 服务器供编程代理使用。", lang="zh-Hans")
 
 # Licences: Devtop's own, then the notices for what it includes.
 mit = "".join(f"<p>{html.escape(' '.join(par.split()))}</p>" for par in (repo / "LICENSE").read_text().strip().split("\n\n"))

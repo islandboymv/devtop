@@ -372,6 +372,10 @@ struct SetupCheck: Identifiable, Equatable {
                 DomainRoute(domain: "*.shop.test", target: "http://127.0.0.1:4000", preserveHost: true, project: Demo.shop, part: "web"),
                 DomainRoute(domain: "api.test", target: "http://127.0.0.1:8100", paths: [PathRoute(prefix: "/billing", target: "http://127.0.0.1:8101")], preserveHost: true, project: Demo.api, part: "app"),
                 DomainRoute(domain: "admin.test", target: "http://127.0.0.1:4003", preserveHost: true, project: Demo.admin, part: "web"),
+                DomainRoute(domain: "blog.test", target: "http://127.0.0.1:4001", preserveHost: true, project: Demo.blog, part: "web"),
+                DomainRoute(domain: "mobile.test", target: "http://127.0.0.1:4002", preserveHost: true, project: Demo.mobile, part: "metro"),
+                DomainRoute(domain: "billing.test", target: "http://127.0.0.1:8101", preserveHost: true, project: Demo.billing, part: "api"),
+                DomainRoute(domain: "ml.test", target: "http://127.0.0.1:8103", preserveHost: true, project: Demo.ml, part: "api"),
                 DomainRoute(domain: "staging.example.com", target: "https://staging.example.com", tls: .local, insecureUpstream: true),
                 DomainRoute(domain: "docs.test", target: "http://127.0.0.1:4004", tls: .none, preserveHost: true, project: Demo.dev + "/docs", part: "site"),
             ]

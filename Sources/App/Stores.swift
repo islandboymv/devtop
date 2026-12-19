@@ -152,15 +152,15 @@ import UserNotifications
         }
     }
 
-    /// Every project folder in the list to the Bin at once, after one question with the total.
+    /// Every project folder in the list to the Trash at once, after one question with the total.
     func trashAllFolders(ask: (NSAlert) -> Bool) {
         let items = (cleanup ?? []).filter { if case .trash = $0.action { true } else { false } }
         guard !items.isEmpty else { return }
         let total = items.compactMap(\.bytes).reduce(0, +)
         let a = NSAlert()
-        a.messageText = "Move \(items.count) folders (\(Format.bytes(total))) to the Bin?"
-        a.informativeText = "Dependency and build folders in projects you haven't touched for a while. They come back with the project's install command, and you can put them back from the Bin."
-        a.addButton(withTitle: "Move to Bin"); a.addButton(withTitle: "Cancel")
+        a.messageText = "Move \(items.count) folders (\(Format.bytes(total))) to the Trash?"
+        a.informativeText = "Dependency and build folders in projects you haven't touched for a while. They come back with the project's install command, and you can put them back from the Trash."
+        a.addButton(withTitle: "Move to Trash"); a.addButton(withTitle: "Cancel")
         guard ask(a) else { return }
         if Demo.on { cleanupNote = "Demo mode: nothing was removed."; return }
         removing.formUnion(items.map(\.id))
@@ -174,16 +174,16 @@ import UserNotifications
             DispatchQueue.main.async { MainActor.assumeIsolated {
                 self.removing.subtract(items.map(\.id))
                 self.cleanup?.removeAll { done.contains($0.id) }
-                self.cleanupNote = "Moved \(done.count) folders (\(Format.bytes(freed))) to the Bin." + (done.count < items.count ? " \(items.count - done.count) couldn't be moved." : "")
+                self.cleanupNote = "Moved \(done.count) folders (\(Format.bytes(freed))) to the Trash." + (done.count < items.count ? " \(items.count - done.count) couldn't be moved." : "")
             } }
         }
     }
 
-    /// Folders go to the Bin, so they can be put back. Docker only removes stopped containers and untagged images.
+    /// Folders go to the Trash, so they can be put back. Docker only removes stopped containers and untagged images.
     func remove(_ i: CleanupItem, docker: DockerClient, ask: (NSAlert) -> Bool) {
         let a = NSAlert()
         switch i.action {
-        case .trash(let p): a.messageText = "Move \((p as NSString).lastPathComponent) to the Bin?"; a.informativeText = "\(p)\n\n\(i.detail)"
+        case .trash(let p): a.messageText = "Move \((p as NSString).lastPathComponent) to the Trash?"; a.informativeText = "\(p)\n\n\(i.detail)"
         case .command(let c, let args): a.messageText = "Run “\(([c] + args).map { ($0 as NSString).lastPathComponent }.joined(separator: " "))”?"; a.informativeText = i.detail
         case .container: a.messageText = "Remove \(i.title)?"; a.informativeText = "It is stopped. Its volumes are kept."
         case .image: a.messageText = "Remove \(i.title)?"; a.informativeText = "Docker can rebuild or pull it again."

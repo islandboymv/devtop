@@ -690,11 +690,11 @@ struct StorageScreen: View {
                     MenuPicker(options: [30, 60, 90], selection: Binding(get: { days }, set: { days = $0; model.storage.cleanup = nil; model.storage.findCleanup(projects: projects, docker: model.docker.available == true ? model.docker.client : nil) })) {
                         "Untouched for \($0) days"
                     }
-                    .help("Dependency and build folders in projects untouched this long, plus old device files, simulators and Docker leftovers. Nothing goes without asking; folders go to the Bin.")
+                    .help("Dependency and build folders in projects untouched this long, plus old device files, simulators and Docker leftovers. Nothing goes without asking; folders go to the Trash.")
                     if folders.count > 1 {
-                        Button("Move All to Bin") { store.trashAllFolders(ask: model.ask) }
+                        Button("Move All to Trash") { store.trashAllFolders(ask: model.ask) }
                             .destructiveAction().disabled(!store.removing.isEmpty)
-                            .help("Moves all \(folders.count) folders (\(Format.bytes(folders.compactMap(\.bytes).reduce(0, +)))) to the Bin")
+                            .help("Moves all \(folders.count) folders (\(Format.bytes(folders.compactMap(\.bytes).reduce(0, +)))) to the Trash")
                     }
                 }
             } content: {

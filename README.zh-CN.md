@@ -27,8 +27,8 @@ Devtop 是一个免费的原生 Mac 应用，用于本地开发。它运行你�
 - **和编程代理一起工作**：它们使用与你相同的项目、端口和日志，你也能看到每个代理启动了什么、留下了什么。
 
 <table>
-<tr><td><img src="docs/images/domains.png" alt="域名"><br><b>域名（Domains）</b>：每个项目都有带 HTTPS 的真实地址</td><td><img src="docs/images/mail.png" alt="邮件"><br><b>邮件（Mail）</b>：截获并检查项目发出的每封邮件</td></tr>
-<tr><td><img src="docs/images/project.png" alt="单个项目"><br><b>单个项目</b>：它的组成部分、运行记录和健康状况</td><td><img src="docs/images/services.png" alt="服务"><br><b>服务（Services）</b>：数据库，以及使用它们的项目</td></tr>
+<tr><td><img src="docs/images/domains.png" alt="Devtop 的域名页面：shop.test、api.test 等本地地址，各自带 HTTPS 证书和状态" width="1600" height="1050" loading="lazy"><br><b>域名（Domains）</b>：每个项目都有带 HTTPS 的真实地址</td><td><img src="docs/images/mail.png" alt="Devtop 的邮件页面：截获的订单确认邮件，按收件人和主题列出" width="1600" height="1050" loading="lazy"><br><b>邮件（Mail）</b>：截获并检查项目发出的每封邮件</td></tr>
+<tr><td><img src="docs/images/project.png" alt="Devtop 中一个项目的页面：各个组成部分、端口、健康检查和运行记录" width="1600" height="1050" loading="lazy"><br><b>单个项目</b>：它的组成部分、运行记录和健康状况</td><td><img src="docs/images/services.png" alt="Devtop 的服务页面：PostgreSQL、MySQL 和 Redis 数据库服务器，以及使用它们的项目" width="1600" height="1050" loading="lazy"><br><b>服务（Services）</b>：数据库，以及使用它们的项目</td></tr>
 </table>
 
 <sub>截图使用 Devtop 自带的演示数据。应用界面目前只有英文。</sub>
@@ -59,7 +59,7 @@ Devtop 是一个免费的原生 Mac 应用，用于本地开发。它运行你�
 
 **模块。**概览、项目、服务器、进程和诊断始终开启。其余都是模块：技术栈、编程代理、Git 状态、端口登记表、Docker、Laravel Herd、数据库、Homebrew 服务、本地模型服务（Ollama）、模拟器、网络、历史、存储和提醒。关闭的模块没有界面，也**不做任何后台工作**。首次启动时选择，之后可在 **Settings › Modules** 里修改。详见 [docs/modules.md](docs/modules.md)（英文）。
 
-**本地域名**：为项目提供真实地址，例如用 `https://shop.test` 代替 `localhost:4000`，HTTPS 证书受 Safari 和 Chrome 信任。支持通配符、按路径转发、WebSocket 和实时请求记录，可与 Herd、Valet 和 Caddy 共存。基于 Aseel Shareef 的 [LocalDock](https://github.com/aseelsharyf/localdock)。详见 [docs/local-domains.md](docs/local-domains.md)。
+**本地域名**：为项目提供真实地址，例如用 `https://shop.test` 代替 `localhost:4000`，HTTPS 证书受 Safari 和 Chrome 信任。支持通配符、按路径转发、WebSocket 和实时请求记录，可与 Herd、Valet 和 Caddy 共存。基于 Aseel Shareef 的 LocalDock。详见 [docs/local-domains.md](docs/local-domains.md)。
 
 **桌面小组件**：把服务器、项目、编程代理、CPU 和内存，以及值得留意的情况放到桌面上，提供各种尺寸；点一下即可在 Devtop 中打开对应页面。
 
@@ -122,9 +122,7 @@ open dist/Devtop.app
 
 ## 支持 Devtop
 
-Devtop 免费且开源。如果它帮你节省了时间，可以通过 [GitHub Sponsors](https://github.com/sponsors/islandboymv) 按月或一次性支持开发。
-
-赞助会用于购买 Apple 开发者账号，让发布的版本能够签名和公证，以及投入到路线图上的开发工作。
+Devtop 免费且开源。如果它帮你节省了时间，欢迎为仓库点星、推荐给朋友，或[告诉我们哪里可以做得更好](https://github.com/islandboymv/devtop/issues)。想法可以在 [Discussions](https://github.com/islandboymv/devtop/discussions) 中分享。
 
 ## 许可证
 

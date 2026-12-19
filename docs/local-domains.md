@@ -4,7 +4,7 @@ Devtop gives your projects real addresses on your Mac, such as `https://shop.tes
 HTTPS certificates that Safari and Chrome trust. Cookies, OAuth callbacks, subdomains and anything else that needs a
 proper host name then work the way they do in production.
 
-Local domains are based on [LocalDock](https://github.com/aseelsharyf/localdock) by Aseel Shareef, which is now part of
+Local domains are based on LocalDock by Aseel Shareef, which is now part of
 Devtop.
 
 ## Set up

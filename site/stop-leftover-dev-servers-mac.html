@@ -29,31 +29,31 @@
 <p>Dev servers outlive the thing that started them more often than you'd think. Closing an editor window, a crashed terminal tab, <code>npm run dev &amp;</code> in a script, or a coding agent that started a server and then finished: each can leave a process running with nobody watching it.</p>
 
 <h2>1. List everything that's listening</h2>
-<pre><code>lsof -nP -iTCP -sTCP:LISTEN</code></pre>
+<pre tabindex="0"><code>lsof -nP -iTCP -sTCP:LISTEN</code></pre>
 <p>Each line is a process holding a port. Dev servers are usually <code>node</code>, <code>python</code>, <code>ruby</code>, <code>php</code>, <code>bun</code>, <code>deno</code> or a language-specific binary, on ports such as 3000, 4000, 5173, 8000 or 8080.</p>
 
 <h2>2. Find dev processes that aren't listening</h2>
 <p>Watchers, bundlers and test runners don't open ports but still use CPU and memory:</p>
-<pre><code>ps -Ao pid,etime,%cpu,rss,command | grep -E 'node|python|ruby|php|bun|deno' | grep -v grep</code></pre>
+<pre tabindex="0"><code>ps -Ao pid,etime,%cpu,rss,command | grep -E 'node|python|ruby|php|bun|deno' | grep -v grep</code></pre>
 <p><code>etime</code> is how long each has run, and <code>rss</code> is memory in kilobytes. Something that has run for days is a good candidate.</p>
 
 <h2>3. Spot the orphans</h2>
 <p>A process whose parent has gone is re-parented to <code>launchd</code>, PID 1. For a dev server, that usually means whatever started it has closed:</p>
-<pre><code>ps -Ao pid,ppid,etime,command | awk '$2 == 1' | grep -E 'node|python|ruby|php|bun|deno'</code></pre>
+<pre tabindex="0"><code>ps -Ao pid,ppid,etime,command | awk '$2 == 1' | grep -E 'node|python|ruby|php|bun|deno'</code></pre>
 
 <h2>4. See which project each one belongs to</h2>
-<pre><code>lsof -a -p &lt;PID&gt; -d cwd -Fn</code></pre>
+<pre tabindex="0"><code>lsof -a -p &lt;PID&gt; -d cwd -Fn</code></pre>
 <p>This prints the folder the process runs from, which is usually its project. If it's idle and you don't need it, stop it:</p>
-<pre><code>kill &lt;PID&gt;</code></pre>
+<pre tabindex="0"><code>kill &lt;PID&gt;</code></pre>
 <p class="note">A dev server often runs as a small tree: a package manager, the server and a file watcher. Stopping the top process often stops the rest; if anything survives, stop it the same way.</p>
 
 <div class="devtop">
 <h2>Or see it all at once in Devtop</h2>
-<p>Devtop groups every process by the project folder it runs from, shows each dev server's port and uptime, and stops a whole project with one click. Its Coding agents screen lists processes a coding-agent session left running after it ended, and marks them <strong>idle</strong> once they've done no work for 10 minutes, so you can tell what's safe to stop.</p>
-<pre><code>devtop projects     # CPU and memory per project
+<p>Devtop groups every process by the project folder it runs from, shows each dev server's port and uptime, and stops a whole project with one click. Its Agents screen lists processes a coding-agent session left running after it ended, and marks them <strong>idle</strong> once they've done no work for 10 minutes, so you can tell what's safe to stop.</p>
+<pre tabindex="0"><code>devtop projects     # CPU and memory per project
 devtop ports        # every listening port, with its process and project</code></pre>
-<p><code>brew install --cask islandboymv/tap/devtop</code> for the app, or <code>brew install islandboymv/tap/devtop-cli</code> for the command-line tool only.</p>
-<img src="images/agents.png" alt="Devtop's Coding agents screen listing sessions and processes left running" loading="lazy">
+<p><code>brew tap islandboymv/tap &amp;&amp; brew trust islandboymv/tap &amp;&amp; brew install --cask devtop</code> for the app, or <code>brew install devtop-cli</code> (after the same tap) for the command-line tool only.</p>
+<img src="images/agents.png" alt="Devtop's Agents screen listing sessions and processes left running" loading="lazy" width="1600" height="1050">
 </div>
 
 <p class="more">More guides: <a href="port-already-in-use-mac.html">"Port 3000 is already in use"</a> · <a href="which-project-is-this-process-mac.html">Which project is that node process?</a></p>

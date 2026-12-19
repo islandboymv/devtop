@@ -14,11 +14,8 @@ site, source, published = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), 
 
 
 def inline(t):
-    t = html.escape(t, quote=False)
-    t = re.sub(r"`([^`]+)`", r"<code>\1</code>", t)
-    t = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", t)
-    t = re.sub(r"\[([^\]]+)\]\((https?://[^)\s]+)\)", r'<a href="\2">\1</a>', t)
-    return t
+    # The site's own reader: repository paths become site pages or GitHub links, not raw Markdown.
+    return sitepage.inline(t, "CHANGELOG.md")
 
 
 versions, cur = [], None
@@ -65,7 +62,7 @@ sections = "\n".join(
     f'<p class="when">{nice(v["date"])}</p>{body(v["lines"])}</section>' for v in versions)
 page = sitepage.shell("changelog.html", "What’s new in Devtop · Changelog", "Every Devtop release and what changed in it, newest first. Devtop updates itself, so each one reaches you when it is out.",
     f"""<h1>What’s new in Devtop</h1>
-<p class="lead">Every release, newest first. Devtop updates itself, so you get each one when it’s out.</p>
+<p class="lead">Every release, newest first. Devtop offers each update when it’s out, and installs it when you say so.</p>
 {sections}""", main_class="doc rel")
 (site / "changelog.html").write_text(page)
 print(f"changelog.html lists {len(versions)} versions")

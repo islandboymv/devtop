@@ -3,7 +3,7 @@ import Engine
 import SwiftUI
 
 /// Every saved copy of a project's databases on one timeline: taken by hand, before migrations, on branch switches and
-/// before restores. Restore any of them, or move old ones to the Bin.
+/// before restores. Restore any of them, or move old ones to the Trash.
 struct SnapshotTimeline: View {
     let root: String
     let model: Model
@@ -38,7 +38,7 @@ struct SnapshotTimeline: View {
                                 Button("Restore…") { restoring = (s, b) }.secondaryAction().disabled(working)
                                 MoreMenu {
                                     Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: b.path)]) }
-                                    Button("Move to Bin") { trash(b) }
+                                    Button("Move to Trash") { trash(b) }
                                 }
                             }
                             .smallControls().padding(.vertical, 6)
@@ -111,7 +111,7 @@ struct SnapshotTimeline: View {
     }
     private func trash(_ b: DBTools.Backup) {
         if Demo.on { note = "Demo mode: nothing is changed."; return }
-        if (try? FileManager.default.trashItem(at: URL(fileURLWithPath: b.path), resultingItemURL: nil)) != nil { note = "Moved to the Bin." }
+        if (try? FileManager.default.trashItem(at: URL(fileURLWithPath: b.path), resultingItemURL: nil)) != nil { note = "Moved to the Trash." }
         Task { await load() }
     }
 }

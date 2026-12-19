@@ -82,7 +82,7 @@ struct SettingsView: View {
                     .onChange(of: appearance) { Appearance.apply() }
                     Toggle("Compact layout", isOn: $compact).help("Tighter cards and table rows, for more on screen. Also View › Compact (⌥⌘0).")
                     LabeledContent("Refresh every") { MenuPicker(options: [1.0, 2.0, 5.0], selection: $interval) { $0 == 1 ? "1 second" : "\(Int($0)) seconds" } }
-                    if Module.git.isOn { Toggle("Show CI/CD on a project's Overview", isOn: $ciOnPages).help("Asks GitHub about its runs while the page is open") }
+                    if Module.git.isOn { Toggle("Check CI/CD for my projects", isOn: $ciOnPages).help("Asks GitHub (through gh) about runs while a project's page is open, and every 15 minutes for saved projects, so a failed build shows in the menu bar and widgets. Off, CI/CD is asked only when you open its tab or press Check.") }
                     Toggle("Show in menu bar", isOn: $menuBar).disabled(!dockIcon)
                         .help(dockIcon ? "Your Mac's figures and projects, a click away" : "With no Dock icon, the menu bar is how you reach Devtop. Show it in the Dock first.")
                     Toggle("Show in Dock", isOn: $dockIcon).disabled(!menuBar)
