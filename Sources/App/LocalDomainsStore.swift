@@ -112,7 +112,7 @@ struct SetupCheck: Identifiable, Equatable {
             if let c = r.5, c != certificates { certificates = c }
             settings = r.0?.settings ?? LocalDomainsSettings.load()
             // After Devtop updated itself, the devtopd still running is the old one: restart it once.
-            if let v = r.0?.version, let mine = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String, v != mine, v != "dev", !restartedForUpdate {
+            if let v = r.0?.version, v != "dev", v != Self.ownVersion, !restartedForUpdate {
                 restartedForUpdate = true
                 restartService()
             }
@@ -121,6 +121,14 @@ struct SetupCheck: Identifiable, Equatable {
             refreshing = false
         }
     }
+
+    /// The same "1.0.0 (189)" form devtopd reports. A devtopd from before builds were reported says only
+    /// "1.0.0", which never matches, so it is restarted once too.
+    static let ownVersion: String = {
+        let i = Bundle.main.infoDictionary ?? [:]
+        let v = i["CFBundleShortVersionString"] as? String ?? "dev"
+        return (i["CFBundleVersion"] as? String).map { "\(v) (\($0))" } ?? v
+    }()
 
     func makeChecks() -> [SetupCheck] {
         var out: [SetupCheck] = []

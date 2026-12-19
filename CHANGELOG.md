@@ -4,6 +4,11 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [1.0.1] – 2026-12-19
+
+### Fixed
+- After Devtop updates, its local domains service now restarts on the new version. Before, the copy from before the update kept running until you logged out.
+
 ## [1.0.0] – 2026-12-19
 
 Devtop 1.0: everything running on your Mac while you code, organised around your work, in one window, and now on your desktop.

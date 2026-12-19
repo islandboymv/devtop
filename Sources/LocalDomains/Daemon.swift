@@ -28,12 +28,15 @@ public final class Daemon: @unchecked Sendable {
         authority = Authority()
     }
 
-    public static var version: String {
+    /// Read once at launch, so a devtopd still running after Devtop updated reports the version it was
+    /// started from, not the one now on disk. "1.0.0 (189)": the build tells two builds of one version apart.
+    public static let version: String = {
         // devtopd sits in Devtop.app/Contents/Helpers; the app's Info.plist has the version.
         let exe = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath()
         let info = exe.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Info.plist")
-        return (NSDictionary(contentsOf: info)?["CFBundleShortVersionString"] as? String) ?? "dev"
-    }
+        guard let d = NSDictionary(contentsOf: info), let v = d["CFBundleShortVersionString"] as? String else { return "dev" }
+        return (d["CFBundleVersion"] as? String).map { "\(v) (\($0))" } ?? v
+    }()
 
     /// Opens a route to the local network over HTTPS, with a certificate for the Mac's addresses, for two hours.
     func lanOpen(_ id: String, ips: [String]) throws -> LanShare {
