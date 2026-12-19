@@ -503,6 +503,20 @@ extension Demo {
                 if let k = key(4201) { model.inspect(k) }
                 await wait(3.5)
                 return done()
+            case "launch": // the 1.0 story for the launch video (~40 s): projects, one project's page, domains, mail, agents, a crash card, ⌘K
+                model.show(.projects); await wait(3.5)
+                model.openProject(Demo.shop, tab: .overview); await wait(4.5)
+                for t in [ProjectTab.health, .git, .mail] { model.openProject(Demo.shop, tab: t); await wait(3.2) }
+                model.show(.domains); await wait(3.5)
+                model.show(.mail); await wait(3.5)
+                model.show(.agents); await wait(3.0)
+                if let k = key(4201) { model.inspect(k) }
+                await wait(3.5)
+                model.inspector = false; model.section = .overview; await wait(1.5)
+                Demo.toasts(); await wait(4.5)
+                model.paletteSeed = "4000"; model.palette = true; await wait(3.5)
+                model.palette = false; await wait(1.5)
+                return done()
             case "homebrew": // brew services with their state, memory and ports
                 model.section = .databases; await wait(5.5)
                 return done()
