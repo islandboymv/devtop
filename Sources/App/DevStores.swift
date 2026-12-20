@@ -155,6 +155,45 @@ final class Watchers: @unchecked Sendable {
         st.autoRestart = on ? true : nil
         save(st)
     }
+    /// Restarts a part when its code changes, or stops doing so. A Laravel queue worker switches to queue:work
+    /// (one boot, faster than queue:listen) while it's watched, and back to queue:listen when it isn't.
+    func setWatch(_ root: String, _ part: String, _ on: Bool, model: Model) {
+        guard var st = stacks.first(where: { $0.root == root }), let i = st.parts.firstIndex(where: { $0.name == part }) else { return }
+        let was = st.parts[i]
+        st.parts[i].watch = on ? true : nil
+        st.parts[i].command = LaravelJobs.watched(was.command, on)
+        save(st)
+        syncWatchers()
+        if st.parts[i].command != was.command, case .ours = state(was, root, procs: model.live.snapshot?.procs ?? []) {
+            relaunch(st, st.parts[i], model: model)
+        }
+    }
+    /// One watcher per part set to restart when its code changes, as "root|part".
+    private var watchers: [String: CodeWatch] = [:]
+    /// How many times each part was restarted for a code change this session, and the files that last did it.
+    @Published var codeRestarts: [String: (count: Int, files: [String])] = [:]
+    /// Starts and stops watchers to match the saved parts. Cheap when nothing changed, so it runs on every tick.
+    func syncWatchers() {
+        var want: [String: String] = [:]
+        if !Demo.on {
+            for st in stacks { for p in st.parts where p.watch == true { want[st.root + "|" + p.name] = p.folder.isEmpty ? st.root : st.root + "/" + p.folder } }
+        }
+        for k in watchers.keys where want[k] != watchers[k]?.path { watchers[k] = nil }
+        for (k, dir) in want where watchers[k] == nil {
+            watchers[k] = CodeWatch(path: dir) { [weak self] files in
+                DispatchQueue.main.async { MainActor.assumeIsolated { self?.codeChanged(k, files) } }
+            }
+        }
+    }
+    private func codeChanged(_ k: String, _ files: [String]) {
+        guard let model = Delegate.current?.model,
+              let st = stacks.first(where: { k.hasPrefix($0.root + "|") }), let p = st.parts.first(where: { st.root + "|" + $0.name == k }), p.watch == true,
+              restarting[k] == nil else { return }
+        // Only a part Devtop started and that is running: a stopped one picks up the code when it's started.
+        guard case .ours = state(p, st.root, procs: model.live.snapshot?.procs ?? []) else { return }
+        codeRestarts[k] = ((codeRestarts[k]?.count ?? 0) + 1, Array(files.prefix(3)))
+        relaunch(st, p, model: model)
+    }
     /// Starts a crashed or stopped part again.
     /// A part Devtop didn't start (devtopd at login) went away: shown and alerted like a crash, with what its log last said.
     func lost(_ stack: Stack, _ part: StackPart, label: String) {

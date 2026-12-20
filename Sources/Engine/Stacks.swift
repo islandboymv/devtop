@@ -18,11 +18,14 @@ public struct StackPart: Codable, Hashable, Sendable, Identifiable {
     public var after: [String]?
     /// Ports that must accept connections before this part starts, such as a database Devtop doesn't run.
     public var waitFor: [UInt16]?
+    /// Restart it when the code in its folder changes, for processes that load the code once and keep it, such as
+    /// Laravel's queue:work or Horizon. Devtop's window does the watching (CodeWatch).
+    public var watch: Bool?
     public var id: String { name }
     public init(name: String, folder: String = "", command: String, port: UInt16? = nil, env: [String: String]? = nil) {
         self.name = name; self.folder = folder; self.command = command; self.port = port; self.env = env?.isEmpty == true ? nil : env
     }
-    private enum CodingKeys: String, CodingKey { case name, folder, command, port, env, health, extraPorts, after, waitFor }
+    private enum CodingKeys: String, CodingKey { case name, folder, command, port, env, health, extraPorts, after, waitFor, watch }
     /// A part written by hand or by an older Devtop may leave out its folder: that is the project's root.
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
@@ -36,6 +39,7 @@ public struct StackPart: Codable, Hashable, Sendable, Identifiable {
         extraPorts = (try? c.decodeIfPresent([UInt16].self, forKey: .extraPorts)).flatMap { $0.isEmpty ? nil : $0 }
         after = (try? c.decodeIfPresent([String].self, forKey: .after)).flatMap { $0.isEmpty ? nil : $0 }
         waitFor = (try? c.decodeIfPresent([UInt16].self, forKey: .waitFor)).flatMap { $0.isEmpty ? nil : $0 }
+        watch = (try? c.decodeIfPresent(Bool.self, forKey: .watch)).flatMap { $0 ? true : nil }
     }
     /// Every port this part serves: its main port first, then its extra ones.
     public var ports: [UInt16] { (port.map { [$0] } ?? []) + (extraPorts ?? []).filter { $0 != port } }

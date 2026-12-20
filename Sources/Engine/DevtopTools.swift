@@ -228,6 +228,7 @@ public enum DevtopTools {
                 else { line += started.contains(p.name) ? " running" : " not running" } // a worker: Devtop started it, or not
                 if let r = routes.first(where: { $0.enabled && $0.localPort == p.port && p.port != nil }) { line += " · \(r.secure ? "https" : "http")://\(r.sampleHost)" }
                 line += " · \(p.folder.isEmpty ? "" : p.folder + ": ")\(p.command)" + order(p)
+                if p.watch == true { line += " · restarts when its code changes" }
                 for a in simApps where p.ports.contains(where: a.ports.contains) {
                     line += " · app \(a.name) is open on the \(sims[a.udid] ?? "booted") simulator, connected to it"
                 }

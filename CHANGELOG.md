@@ -4,6 +4,11 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [1.0.2] – 2026-12-20
+
+### Added
+- **Restart on code changes.** A Laravel queue worker can now run `queue:work`, which boots the app once and is much faster than `queue:listen`, and Devtop restarts it whenever you change a file in the app, so jobs never run old code. Tick **Restart on code changes** beside the queue worker on the project's page. Horizon and other workers can use it too, and coding agents can turn it on with `update_project` (`restart_on_change`). Changes in vendor, node_modules, storage, logs and builds don't count. Thanks to David Balbino for the idea.
+
 ## [1.0.1] – 2026-12-19
 
 ### Fixed

@@ -28,7 +28,7 @@ struct JobsCard: View {
                         if atOnce {
                             HStack(spacing: 6) { Dot(tone: .neutral); Text("Jobs run as they're sent").font(.callout).foregroundStyle(.secondary) }
                                 .help("QUEUE_CONNECTION is sync in this app's .env, so there's no queue and no worker to start.")
-                        } else { runner("Queue worker", words: LaravelJobs.workerWords, name: "queue", command: LaravelJobs.workerCommand(dir)) }
+                        } else { runner("Queue worker", words: LaravelJobs.workerWords, name: "queue", command: LaravelJobs.workerCommand(dir), watchable: true) }
                         runner("Scheduler", words: LaravelJobs.schedulerWords, name: "scheduler", command: "php artisan schedule:work")
                         Spacer()
                         if working { Spinner() }
@@ -77,7 +77,7 @@ struct JobsCard: View {
     }
 
     /// Running, or a button that adds it to the stack and starts it.
-    @ViewBuilder private func runner(_ title: String, words: [String], name: String, command: String) -> some View {
+    @ViewBuilder private func runner(_ title: String, words: [String], name: String, command: String, watchable: Bool = false) -> some View {
         let procs = model.live.snapshot?.procs ?? []
         if let p = LaravelJobs.runner(words, folder: folder, in: stack), let st = stack {
             let up: Bool = { if case .stopped = stacks.state(p, root, procs: procs) { false } else { true } }()
@@ -85,6 +85,21 @@ struct JobsCard: View {
                 Dot(tone: up ? .good : .neutral)
                 Text(title).font(.callout)
                 if !up { Button("Start") { stacks.start(st, parts: [p], procs: procs) }.smallControls().startAction() }
+                if watchable {
+                    // The scheduler needs none: schedule:work runs each task in a new process.
+                    Toggle("Restart on code changes", isOn: Binding(get: { p.watch == true }, set: { on in
+                        if Demo.on { note = "Demo mode: nothing is changed."; return }
+                        stacks.setWatch(root, p.name, on, model: model)
+                    }))
+                    .toggleStyle(.checkbox).smallControls().font(.callout)
+                    .help(p.command.contains("horizon")
+                          ? "Restarts Horizon when a file in the app changes (vendor, node_modules, storage and builds aside), so jobs never run old code."
+                          : "Runs queue:work, which boots Laravel once and is faster than queue:listen, and restarts it when a file in the app changes (vendor, node_modules, storage and builds aside), so jobs never run old code.")
+                    if let n = stacks.codeRestarts[root + "|" + p.name]?.count, n > 0 {
+                        Text("· restarted \(n)×").font(.caption).foregroundStyle(.secondary)
+                            .help("After changes to " + (stacks.codeRestarts[root + "|" + p.name]?.files.joined(separator: ", ") ?? ""))
+                    }
+                }
             }
         } else {
             HStack(spacing: 6) {

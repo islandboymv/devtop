@@ -66,6 +66,12 @@ public enum LaravelJobs {
         let composer = (try? String(contentsOfFile: dir + "/composer.json", encoding: .utf8)) ?? ""
         return composer.contains("\"laravel/horizon\"") ? "php artisan horizon" : "php artisan queue:listen --tries=1"
     }
+    /// A worker's command once it is restarted on code changes (on) or no longer (off): queue:listen boots Laravel for
+    /// every job so it never runs old code, which queue:work only does when it's restarted. Other commands stay.
+    public static func watched(_ command: String, _ on: Bool) -> String {
+        on ? command.replacingOccurrences(of: "artisan queue:listen", with: "artisan queue:work")
+           : command.replacingOccurrences(of: "artisan queue:work", with: "artisan queue:listen")
+    }
     /// artisan can only run once the PHP packages are installed.
     public static func installed(_ dir: String) -> Bool { FileManager.default.fileExists(atPath: dir + "/vendor/autoload.php") }
     public static let notInstalled = "PHP packages aren't installed (no vendor folder), so artisan can't run. composer install fixes it."

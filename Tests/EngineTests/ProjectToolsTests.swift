@@ -88,6 +88,23 @@ final class ProjectToolsTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: root + "/api/artisan"), "files are left alone")
     }
 
+    func testAQueueWorkerCanRestartOnCodeChanges() throws {
+        let root = bakery()
+        _ = try DevtopTools.addProject(["path": root, "parts": [["name": "queue", "folder": "api", "command": "php artisan queue:listen --tries=1"]]], env())
+        _ = try DevtopTools.updateProject(["project": "bakery", "part": "queue", "restart_on_change": true], env())
+        var p = StackFile.load()[0].parts[0]
+        XCTAssertEqual(p.watch, true)
+        XCTAssertEqual(p.command, "php artisan queue:work --tries=1", "watched, the faster queue:work is safe")
+        XCTAssertTrue(DevtopTools.listProjects(env()).contains("restarts when its code changes"))
+        _ = try DevtopTools.updateProject(["project": "bakery", "part": "queue", "restart_on_change": false], env())
+        p = StackFile.load()[0].parts[0]
+        XCTAssertNil(p.watch)
+        XCTAssertEqual(p.command, "php artisan queue:listen --tries=1", "unwatched, back to queue:listen so jobs never run old code")
+        _ = try DevtopTools.updateProject(["project": "bakery", "part": "queue", "command": "php artisan queue:work", "restart_on_change": true], env())
+        XCTAssertEqual(StackFile.load()[0].parts[0].command, "php artisan queue:work", "a command given with it is kept as it is")
+        XCTAssertThrowsError(try DevtopTools.updateProject(["project": "bakery", "part": "queue", "restart_on_change": "yes"], env()))
+    }
+
     func testARunningProjectIsNotRemoved() throws {
         let root = bakery()
         _ = try DevtopTools.addProject(["path": root], env())

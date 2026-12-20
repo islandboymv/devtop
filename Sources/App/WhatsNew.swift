@@ -45,6 +45,11 @@ enum WhatsNew {
     static let fixesOnly: Set<String> = ["1.0.1"]
 
     static let entries: [WhatsNewEntry] = [
+        WhatsNewEntry(version: "1.0.2", date: "2026-12-20", highlights: [
+            WhatsNewHighlight(symbol: "arrow.clockwise", tint: Theme.network, title: "Restart on code changes",
+                              text: "A Laravel queue worker can run the faster queue:work and restart whenever you change the app's code, so jobs never run old code. Tick Restart on code changes beside the queue worker on a project's page.",
+                              screen: .projects),
+        ]),
         WhatsNewEntry(version: "1.0.0", date: "2026-12-19", highlights: [
             WhatsNewHighlight(symbol: "link", tint: Theme.network2, title: "Connect your coding agent with MCP",
                               text: "Devtop has its own MCP server, the way agents use other apps. Press Connect beside Claude Code, Codex, Cursor, Gemini CLI, Windsurf or VS Code, then start a new session in it.",

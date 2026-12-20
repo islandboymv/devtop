@@ -1,6 +1,6 @@
 {
   "name": "devtop",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "displayName": "Devtop",
   "description": "Lets Claude Code run your local dev projects through Devtop, the free Mac app: start and stop each part on its fixed port, read logs and crashes, check caught email, query databases, run tests and follow CI.",
   "author": {

@@ -496,6 +496,7 @@ struct Digest {
         // The digest feeds Overview, Projects, Servers, Agents and the menu panel, and refreshes every other tick.
         tickCount += 1
         stacks.reloadIfChanged() // one stat of stacks.json; reads it only when someone else saved
+        stacks.syncWatchers()
         // Widgets show servers, agents and alerts whatever screen is open, and with the window hidden.
         let widgets = WidgetFeed.installed && -digestRead.timeIntervalSinceNow > 25
         let wantDigest = full || menuOpen || widgets || peek != nil && tickCount % 2 == 0 || (Self.readsDigest.contains(section) && (tickCount % 2 == 0 || tickCount < 4))
