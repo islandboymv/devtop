@@ -18,6 +18,22 @@ final class LogErrorsTests: XCTestCase {
         XCTAssertEqual(LogErrors.scan(log).count, 6)
     }
 
+    /// A queue worker that's up but failing jobs only says so in its own short lines.
+    func testFailedQueueJobsAreProblemsWithTheJobName() {
+        let log = """
+          2026-12-20 10:00:00 App\\Jobs\\SendInvoice ............................ RUNNING
+          2026-12-20 10:00:01 App\\Jobs\\SendInvoice ...................... 12.34ms FAIL
+          2026-12-20 10:00:02 App\\Jobs\\ResizePhoto ...................... 80.10ms DONE
+        [2026-12-20 10:00:03][42] Processing: App\\Jobs\\SendInvoice
+        [2026-12-20 10:00:03][42] Failed:     App\\Jobs\\SendInvoice
+        FAIL  src/cart.test.ts
+        """
+        let found = LogErrors.scan(log)
+        XCTAssertEqual(found.count, 2, "\(found)")
+        XCTAssertEqual(found.map { LogErrors.failedJob($0) }, ["App\\Jobs\\SendInvoice", "App\\Jobs\\SendInvoice"])
+        XCTAssertNil(LogErrors.failedJob("TypeError: boom"))
+    }
+
     func testWatcherReadsOnlyWhatIsNew() throws {
         let path = NSTemporaryDirectory() + "logerr-\(UUID().uuidString).log"
         defer { try? FileManager.default.removeItem(atPath: path) }

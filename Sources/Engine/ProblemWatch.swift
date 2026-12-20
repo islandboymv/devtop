@@ -247,7 +247,8 @@ public final class ProblemWatch: @unchecked Sendable {
             let lines = follow(path)
             guard let errs = Self.errors(in: lines.new, before: lines.before) else { continue }
             let finding = StartDiagnosis.diagnose(errs.map { $0.hasPrefix("> ") ? String($0.dropFirst(2)) : $0 }, root: folder(t.root, t.part))
-            found.append((t.root, t.part, .error, "Logged an error", errs, finding, now, false))
+            let summary = errs.lazy.compactMap { LogErrors.failedJob($0) }.first.map { "A queue job failed: \($0)" } ?? "Logged an error"
+            found.append((t.root, t.part, .error, summary, errs, finding, now, false))
         }
 
         // Exits the app and devtopd noted.

@@ -4,6 +4,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Fixed
+- **A queue worker that fails a job is now a problem.** Laravel's `queue:work` keeps running when a job throws and only prints `… FAIL`, so Devtop missed it. Those lines (and the older `Failed:` form) now count as errors, and `wait_for_problem` returns with "A queue job failed: App\Jobs\SendInvoice".
+
 ## [1.0.2] – 2026-12-20
 
 ### Added
