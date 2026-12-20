@@ -355,6 +355,13 @@ final class WaitForProblemTests: XCTestCase {
         text.components(separatedBy: "cursor: ").last?.split(separator: " ").first.map(String.init)
     }
 
+    /// A worker that stays up but fails a job: the wait returns, naming the job.
+    func testAFailedQueueJobEndsTheWaitWithItsName() throws {
+        appendWhenWaiting("  2026-12-20 10:00:01 App\\Jobs\\SendInvoice .......... 12.34ms FAIL\n")
+        let text = try DevtopTools.waitForProblem(["project": "shop", "timeout_seconds": 10], env, MCPCall())
+        XCTAssertTrue(text.contains("shop · web: A queue job failed: App\\Jobs\\SendInvoice"), text)
+    }
+
     func testWaitsForTheNextErrorAndHandsBackACursor() throws {
         appendWhenWaiting("GET /cart 500 12ms\n")
         let t = Date()
