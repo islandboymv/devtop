@@ -96,6 +96,7 @@ import WidgetKit
         if Module.stacks.isOn {
             let all = MenuFacts.projects(model)
             snap.savedCount = model.stacks.stacks.count; snap.savedUp = all.filter { $0.up > 0 }.count
+            snap.linkKey = LinkKey.current()
             snap.saved = all.prefix(8).map { p in
                 .init(name: p.stack.name, root: p.stack.root, state: p.state, note: p.note, address: p.url.map(MenuFacts.address),
                       icon: ProjectLogo.slug(p.stack.root, stack: p.stack, serving: p.serving).flatMap { saveLogo($0) }, memory: p.memory)

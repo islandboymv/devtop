@@ -1,8 +1,8 @@
 name: CI
 
 on:
-  # Only changes that can change the app or its tests run CI. The website, docs, marketing scripts and the other workflows
-  # don't: the Website, Release and MCP Registry workflows look after those.
+  # On main, only changes that can change the app or its tests run CI. The website, docs, marketing scripts and the other
+  # workflows don't: the Website, Release and MCP Registry workflows look after those.
   push:
     branches: [main]
     paths:
@@ -18,20 +18,9 @@ on:
       - 'scripts/stamp-sdk.sh'
       - 'scripts/e2e/**'
       - '.github/workflows/ci.yml'
+  # Every pull request runs it, whatever it changes, so main's required checks always report.
   pull_request:
-    paths:
-      - 'Sources/**'
-      - 'Tests/**'
-      - 'Package.swift'
-      - 'Package.resolved'
-      - 'Resources/**'
-      - 'VERSION'
-      - 'LICENSE'
-      - 'THIRD_PARTY_NOTICES.md'
-      - 'scripts/bundle.sh'
-      - 'scripts/stamp-sdk.sh'
-      - 'scripts/e2e/**'
-      - '.github/workflows/ci.yml'
+    branches: [main]
 
 permissions:
   contents: read

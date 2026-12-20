@@ -126,6 +126,10 @@ final class MCPLimitTests: XCTestCase {
 }
 
 final class DevtopToolsTests: XCTestCase {
+    // Start and stop links carry a key kept beside Devtop's files: these tests keep theirs apart from the real one.
+    private var support = ""
+    override func setUp() { support = Paths.support; Paths.support = NSTemporaryDirectory() + "devtoptools-\(UUID().uuidString)" }
+    override func tearDown() { try? FileManager.default.removeItem(atPath: Paths.support); Paths.support = support }
     let shop = Stack(root: "/w/shop", parts: [StackPart(name: "web", command: "npm run dev", port: 4100), StackPart(name: "api", folder: "api", command: "php artisan serve", port: 8100)])
     func proc(_ pid: Int32, root: String?, ports: [UInt16]) -> Proc {
         Proc(key: .init(pid: pid, start: 1), ppid: 1, uid: 501, name: "node", label: "Vite dev", cwd: root ?? "/", projectRoot: root,
@@ -165,7 +169,9 @@ final class DevtopToolsTests: XCTestCase {
         let asked = Box()
         e.ask = { asked.urls.append($0); return true }
         XCTAssertEqual(try DevtopTools.control("start", ["project": "shop", "part": "web"], e), "shop · web is running on :4100.")
-        XCTAssertEqual(asked.urls.first?.absoluteString, "devtop://start?root=/w/shop&part=web")
+        // With this Mac's key, so the app doesn't ask the person first.
+        XCTAssertEqual(asked.urls.first?.absoluteString, "devtop://start?root=/w/shop&part=web&key=\(LinkKey.current()!)")
+        XCTAssertFalse(LinkKey.needsConsent(asked.urls[0]))
         // The api never opens its port: the answer says so.
         XCTAssertTrue(try DevtopTools.control("start", ["project": "shop"], e).contains("hasn't opened :8100"))
     }
@@ -287,6 +293,25 @@ final class AssistantLinkTests: XCTestCase {
         XCTAssertEqual(named.subtracting(names), Set<String>(), "the skill names tools Devtop doesn't have")
         XCTAssertTrue(DevtopSkill.text.hasPrefix("---\nname: devtop\ndescription: "))
         XCTAssertTrue(DevtopSkill.text.contains(DevtopSkill.mark))
+    }
+
+    /// Every tool has a title and honest hints, and every argument says what it is: agents pick and fill tools from these.
+    func testEveryToolHasATitleHintsAndDescribedArguments() {
+        let tools = DevtopTools.all(DevtopTools.Env())
+        let titles = tools.compactMap { ToolHints.of($0.name)?.title }
+        XCTAssertEqual(Set(tools.map(\.name)).subtracting(tools.filter { ToolHints.of($0.name) != nil }.map(\.name)), [], "tools without hints")
+        XCTAssertEqual(Set(titles).count, titles.count, "two tools share a title")
+        XCTAssertEqual(Set(ToolHints.table.keys).subtracting(tools.map(\.name)), [], "hints for tools Devtop doesn't have")
+        for t in tools {
+            let a = ToolHints.of(t.name)!.annotations(changes: t.changes)
+            // Tools that change nothing stay read only. run_tests runs the project's own code, which may write.
+            if !t.changes, t.name != "run_tests" { XCTAssertEqual(a["readOnlyHint"] as? Bool, true, t.name) }
+            for (key, p) in (t.schema["properties"] as? [String: [String: any Sendable]]) ?? [:] {
+                XCTAssertFalse((p["description"] as? String ?? "").isEmpty, "\(t.name).\(key) has no description")
+            }
+        }
+        XCTAssertEqual(ToolHints.of("ci_status")!.annotations(changes: false)["openWorldHint"] as? Bool, true)
+        XCTAssertEqual(ToolHints.of("start_project")!.annotations(changes: true)["destructiveHint"] as? Bool, false)
     }
 
     func testVSCodeEntriesAreTyped() throws {
