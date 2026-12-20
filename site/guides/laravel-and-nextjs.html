@@ -31,6 +31,7 @@ php artisan serve --port=8000
   "php artisan schedule:work" \
   "npm --prefix ../web run dev"</code></pre>
 <p class="note">Forgetting the queue worker is the usual reason mail "never arrives" in development: anything that implements <code>ShouldQueue</code> waits in the queue until a worker runs.</p>
+<p><code>queue:listen</code> boots Laravel again for every job, so it always runs your latest code but is slow. <code>queue:work</code> boots once and is much faster, but keeps running the code it started with until you restart it. Pick <code>queue:listen</code> unless something restarts the worker for you.</p>
 
 <h2>3. Let Next.js call Laravel</h2>
 <p><strong>With API tokens</strong>, CORS is all you need. In Laravel 11 and later, publish the file with <code>php artisan config:publish cors</code>, then allow the front end in <code>config/cors.php</code>:</p>
@@ -62,12 +63,12 @@ await api.post('/login', { email, password })</code></pre>
 
 <div class="devtop">
 <h2>Or let Devtop do it</h2>
-<p>Devtop is a free, open-source Mac app that runs your local projects. Add the folder and it finds the Laravel API, the Next.js app, the queue worker and the scheduler, gives each a port that stays put, and starts them in the right order with one Start button. Their logs share one view, the API and the app get addresses such as <code>https://api.shop.test</code> and <code>https://shop.test</code>, and the mail they send lands in Devtop's inbox.</p>
+<p>Devtop is a free, open-source Mac app that runs your local projects. Add the folder and it finds the Laravel API, the Next.js app, the queue worker and the scheduler, gives each a port that stays put, and starts them in the right order with one Start button. Their logs share one view, the API and the app get addresses such as <code>https://api.shop.test</code> and <code>https://shop.test</code>, and the mail they send lands in Devtop's inbox. Tick <strong>Restart on code changes</strong> and the queue worker runs the faster <code>queue:work</code>, restarted whenever you change the code.</p>
 <p>Get it with <code>brew tap islandboymv/tap &amp;&amp; brew trust islandboymv/tap &amp;&amp; brew install --cask devtop</code>, or <a href="install.html">download it</a>.</p>
 <img src="images/project.png" alt="A project in Devtop with its Laravel API, Next.js app, queue worker and scheduler" loading="lazy" width="1600" height="1050">
 </div>
 
-<p class="more"><a href="guides/">All guides</a> · <a href="guides/https-test-domains">Local HTTPS .test domains</a> · <a href="guides/catch-email-locally">Catch the emails your app sends</a></p>
+<p class="more"><a href="guides/">All guides</a> · <a href="guides/laravel-queue-work-vs-listen">Laravel queue:work or queue:listen</a> · <a href="guides/https-test-domains">Local HTTPS .test domains</a> · <a href="guides/catch-email-locally">Catch the emails your app sends</a></p>
 </main>
 <footer></footer>
 </body>

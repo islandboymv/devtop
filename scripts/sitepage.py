@@ -220,7 +220,7 @@ def moved(page):
 
 GUIDES = ["guides/https-test-domains.html", "guides/laravel-and-nextjs.html", "guides/catch-email-locally.html",
           "guides/claude-code-dev-servers.html", "guides/port-already-in-use.html", "guides/stop-leftover-dev-servers.html",
-          "guides/which-project-is-this-process.html"]
+          "guides/which-project-is-this-process.html", "guides/laravel-queue-work-vs-listen.html"]
 
 
 def crumbs(page, name):

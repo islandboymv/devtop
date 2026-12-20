@@ -41,6 +41,7 @@ PAGES = {
     "guides/claude-code-dev-servers": ("Let Claude Code run your dev servers", "Fixed ports, readable logs, and tools through MCP.", "agents.png"),
     "guides/port-already-in-use": ("“Port 3000 is already in use”", "Find what holds a port on your Mac and stop it safely.", "servers.png"),
     "guides/stop-leftover-dev-servers": ("Stop the dev servers you forgot", "Every server still running on your Mac, and how to stop it.", "processes.png"),
+    "guides/laravel-queue-work-vs-listen": ("queue:work or queue:listen?", "Why your Laravel worker runs old code, and how to fix it.", "project.png"),
     "guides/which-project-is-this-process": ("Which project is this process?", "Find the project behind a “node” or “php” process on your Mac.", "processes.png"),
 }
 

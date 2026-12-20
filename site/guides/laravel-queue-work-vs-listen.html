@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<base href="/">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Laravel queue:work or queue:listen in development · Devtop</title>
+<meta name="description" content="Why your Laravel queue worker runs old code after a change, when to use queue:listen or queue:work locally, and how to restart queue:work automatically when the code changes.">
+<link rel="stylesheet" href="guide.css">
+</head>
+<body>
+<nav></nav>
+<main>
+<h1>Laravel queue:work or queue:listen in development</h1>
+<p class="lead">You fix a bug in a job, dispatch it again, and the old bug is still there. The code is right. The worker just hasn't read it yet.</p>
+
+<h2>Why the worker runs old code</h2>
+<p><code>php artisan queue:work</code> boots Laravel once and then keeps the whole app in memory, handling job after job. That's what makes it fast, and it's what you want in production. It also means a change to a job, a mailable, a model or a config file doesn't reach it until the worker is restarted.</p>
+<p><code>php artisan queue:listen</code> starts a fresh PHP process for every job, so each job runs the code as it is on disk right now. Nothing is ever stale, but every job pays for booting the framework again, often a few hundred milliseconds.</p>
+
+<h2>Which one to use locally</h2>
+<ul>
+<li><strong>queue:listen</strong> when you're changing the code that jobs run. It's what Laravel's own <code>composer dev</code> script starts, for exactly this reason.</li>
+<li><strong>queue:work</strong> when you're testing something with lots of jobs (an import, a batch, a flood of notifications) and listen is too slow, or when you want local behaviour to match production. Then restart it after every change.</li>
+</ul>
+<pre tabindex="0"><code># always fresh code, slower
+php artisan queue:listen --tries=1
+
+# fast, but restart it after changing code
+php artisan queue:work --tries=1</code></pre>
+<p class="note"><code>--tries=1</code> stops a failing job from retrying in the background while you debug it. It goes straight to failed jobs, where <code>php artisan queue:retry all</code> sends it back.</p>
+
+<h2>Restarting queue:work</h2>
+<p><code>php artisan queue:restart</code> tells every worker to stop after the job it's on. It works through the cache, so the cache driver must be one the workers share (not <code>array</code>). In production a supervisor starts the worker again. On your Mac nothing does, so the worker is simply gone until you start it yourself.</p>
+<p>In a terminal, the honest way is Ctrl+C and the up arrow. To do it on every save, put a file watcher in front of the worker, for example with <code>nodemon</code>:</p>
+<pre tabindex="0"><code>npx nodemon --watch app --watch config --watch routes --ext php,env \
+  --exec "php artisan queue:work --tries=1"</code></pre>
+<p>Keep <code>vendor</code>, <code>storage</code> and <code>node_modules</code> out of the watch list. Laravel writes logs and caches to <code>storage</code> while it runs, and a watcher that sees those would restart the worker after every job.</p>
+
+<h2>Horizon</h2>
+<p>Horizon's workers behave like <code>queue:work</code>: they keep the code they started with. Restart Horizon after a change (<code>php artisan horizon:terminate</code>, then start it again), or watch the code the same way as above.</p>
+
+<h2>If jobs don't run at all</h2>
+<ul>
+<li><strong>No worker is running.</strong> Anything that implements <code>ShouldQueue</code> waits in the queue until one does. This is the usual reason mail "never arrives" in development.</li>
+<li><strong>QUEUE_CONNECTION is sync.</strong> Then jobs run right away, inside the request, and no worker is needed. Handy for debugging, but it hides problems that only show up on a real queue.</li>
+<li><strong>The worker reads another queue.</strong> A job sent with <code>-&gt;onQueue('emails')</code> needs <code>--queue=emails,default</code>.</li>
+<li><strong>Config is cached.</strong> After <code>config:cache</code>, a change to <code>.env</code> does nothing until <code>php artisan config:clear</code>.</li>
+</ul>
+
+<div class="devtop">
+<h2>Or let Devtop do it</h2>
+<p>Devtop is a free, open-source Mac app that runs your local projects. Add a Laravel app and it adds the queue worker and the scheduler beside the web server, so they start together. Tick <strong>Restart on code changes</strong> beside the queue worker and it runs <code>queue:work</code>, restarted whenever you change a file in the app (vendor, node_modules, storage and builds aside). Failed jobs show on the project's page with Retry, and the mail your jobs send lands in Devtop's inbox.</p>
+<p>Get it with <code>brew tap islandboymv/tap &amp;&amp; brew trust islandboymv/tap &amp;&amp; brew install --cask devtop</code>, or <a href="install.html">download it</a>.</p>
+<img src="images/project.png" alt="A Laravel project in Devtop with its web server, queue worker and scheduler" loading="lazy" width="1600" height="1050">
+</div>
+
+<p class="more"><a href="guides/">All guides</a> · <a href="guides/laravel-and-nextjs">Run Laravel and Next.js together</a> · <a href="guides/catch-email-locally">Catch the emails your app sends</a></p>
+</main>
+<footer></footer>
+</body>
+</html>
