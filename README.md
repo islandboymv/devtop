@@ -12,6 +12,8 @@ Devtop is a free, native Mac app for local development. It runs your projects, g
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B-black)
 <a href="https://alternativeto.net/software/devtop/about/?utm_source=badge&utm_medium=referral"><img src="https://alternativeto.net/static/badges/badge-compact-color.svg" height="20" alt="Devtop on AlternativeTo"></a>
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-islandboymv-devtop-03512b85/badge.svg)](https://www.tensorblock.co/mcp/servers/github-islandboymv-devtop-03512b85)
+
 
 [Website](https://devtop.islandboy.xyz/) · [Install](#install) · [For coding agents](#for-coding-agents) · [Docs](#docs) · [中文](README.zh-CN.md)
 
