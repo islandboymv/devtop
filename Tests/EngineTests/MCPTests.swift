@@ -295,6 +295,25 @@ final class AssistantLinkTests: XCTestCase {
         XCTAssertTrue(DevtopSkill.text.contains(DevtopSkill.mark))
     }
 
+    /// Every tool has a title and honest hints, and every argument says what it is: agents pick and fill tools from these.
+    func testEveryToolHasATitleHintsAndDescribedArguments() {
+        let tools = DevtopTools.all(DevtopTools.Env())
+        let titles = tools.compactMap { ToolHints.of($0.name)?.title }
+        XCTAssertEqual(Set(tools.map(\.name)).subtracting(tools.filter { ToolHints.of($0.name) != nil }.map(\.name)), [], "tools without hints")
+        XCTAssertEqual(Set(titles).count, titles.count, "two tools share a title")
+        XCTAssertEqual(Set(ToolHints.table.keys).subtracting(tools.map(\.name)), [], "hints for tools Devtop doesn't have")
+        for t in tools {
+            let a = ToolHints.of(t.name)!.annotations(changes: t.changes)
+            // Tools that change nothing stay read only. run_tests runs the project's own code, which may write.
+            if !t.changes, t.name != "run_tests" { XCTAssertEqual(a["readOnlyHint"] as? Bool, true, t.name) }
+            for (key, p) in (t.schema["properties"] as? [String: [String: any Sendable]]) ?? [:] {
+                XCTAssertFalse((p["description"] as? String ?? "").isEmpty, "\(t.name).\(key) has no description")
+            }
+        }
+        XCTAssertEqual(ToolHints.of("ci_status")!.annotations(changes: false)["openWorldHint"] as? Bool, true)
+        XCTAssertEqual(ToolHints.of("start_project")!.annotations(changes: true)["destructiveHint"] as? Bool, false)
+    }
+
     func testVSCodeEntriesAreTyped() throws {
         let code = app("vscode")
         try AssistantLink.connect(code, binary: bin, home: home)
