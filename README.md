@@ -12,6 +12,7 @@ Devtop is a free, native Mac app for local development. It runs your projects, g
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B-black)
 <a href="https://alternativeto.net/software/devtop/about/?utm_source=badge&utm_medium=referral"><img src="https://alternativeto.net/static/badges/badge-compact-color.svg" height="20" alt="Devtop on AlternativeTo"></a>
+[![Run with Devtop](https://devtop.islandboy.xyz/badge/run-with-devtop.svg)](https://devtop.islandboy.xyz/run?repo=https://github.com/islandboymv/devtop)
 
 [Website](https://devtop.islandboy.xyz/) · [Install](#install) · [For coding agents](#for-coding-agents) · [Docs](#docs) · [中文](README.zh-CN.md)
 

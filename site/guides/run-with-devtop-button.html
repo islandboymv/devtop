@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<base href="/">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Add a Run with Devtop button to your README · Devtop</title>
+<meta name="description" content="A README button that clones your repository into Devtop on a Mac, with your project's parts and ports from .devtop.yaml, so a new contributor can press Start.">
+<link rel="stylesheet" href="guide.css">
+</head>
+<body>
+<nav></nav>
+<main>
+<h1>Add a Run with Devtop button to your README</h1>
+<p class="lead">A new contributor clicks the button, Devtop clones the repository, and the project shows up with its server, worker and front end already worked out. They press Start.</p>
+
+<p><a href="run?repo=https://github.com/islandboymv/devtop"><img src="badge/run-with-devtop.svg" alt="Run with Devtop" width="150" height="28"></a></p>
+
+<h2>The snippet</h2>
+<p>Put this in your README, with your repository's address in place of <code>OWNER/REPO</code>:</p>
+<pre tabindex="0"><code>[![Run with Devtop](https://devtop.islandboy.xyz/badge/run-with-devtop.svg)](https://devtop.islandboy.xyz/run?repo=https://github.com/OWNER/REPO)</code></pre>
+<p>Or in HTML:</p>
+<pre tabindex="0"><code>&lt;a href="https://devtop.islandboy.xyz/run?repo=https://github.com/OWNER/REPO"&gt;
+  &lt;img src="https://devtop.islandboy.xyz/badge/run-with-devtop.svg" alt="Run with Devtop" width="150" height="28"&gt;
+&lt;/a&gt;</code></pre>
+<p>Repositories on GitHub, GitLab (groups included) and Bitbucket work, by their https address.</p>
+
+<h2>Why the link goes through this site</h2>
+<p>Devtop opens <code>devtop://clone?repo=…</code> links, but GitHub removes links that aren't http or https from READMEs, so a button pointing straight at Devtop would do nothing there. The button points at a small page on this site instead, which checks the address and hands it to Devtop. Visitors who don't have Devtop yet see how to get it.</p>
+
+<h2>What happens when someone clicks it</h2>
+<ol>
+<li>Devtop comes forward and shows the repository and the folder it would clone into (in their projects folder, such as <code>~/dev/your-repo</code>). They can change the folder.</li>
+<li>Nothing is cloned until they click <strong>Clone and Add</strong>. Any web page can open a link, so Devtop always asks.</li>
+<li>Devtop clones it with their own git. A private repository uses whatever access their git already has.</li>
+<li>Devtop shows the parts it found, the way Add Project does, to check and save. It doesn't start anything; the project's Start button does that.</li>
+</ol>
+<p>If they already have a clone of the repository in that place, Devtop opens it instead of cloning again.</p>
+
+<h2>Make it start the same way for everyone</h2>
+<p>Devtop works out the parts from the code: Laravel, Next.js, Vite, Rails, Django, Go, Procfiles and monorepos. To fix the commands and ports for your whole team, commit a <code>.devtop.yaml</code> at the top of the repository:</p>
+<pre tabindex="0"><code>name: shop
+https: true
+parts:
+  api:
+    folder: api
+    command: php artisan serve --port=8100
+    port: 8100
+    domain: api.shop.test
+  worker:
+    folder: api
+    command: php artisan queue:listen --tries=1
+  web:
+    folder: web
+    command: npm run dev
+    port: 4100
+    domain: shop.test
+    after: [api]</code></pre>
+<p>Everyone who clicks the button then gets the same parts, in the same order. Devtop uses the file as it is, so pick ports your team keeps free. Every field is in <a href="local-domains#give-a-project-a-domain">the local domains notes</a>.</p>
+
+<div class="devtop">
+<h2>Devtop</h2>
+<p>Devtop is a free, open-source Mac app that runs your local projects: one Start for every part, fixed ports, real <code>https://name.test</code> addresses, caught email, logs and databases on one page, and an MCP server for coding agents.</p>
+<p>Get it with <code>brew tap islandboymv/tap &amp;&amp; brew trust islandboymv/tap &amp;&amp; brew install --cask devtop</code>, or <a href="install.html">download it</a>.</p>
+</div>
+
+<p class="more"><a href="guides/">All guides</a> · <a href="guides/laravel-and-nextjs">Run Laravel and Next.js together</a> · <a href="guides/https-test-domains">Local HTTPS .test domains</a></p>
+</main>
+<footer></footer>
+</body>
+</html>

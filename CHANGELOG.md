@@ -4,6 +4,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+- **Run with Devtop button.** Put a button in your project's README, and anyone with Devtop can clone the repository and add it in two clicks: Devtop shows the repository and the folder it would use, clones only when you click **Clone and Add**, then shows the parts it found (from your `.devtop.yaml`, or worked out from the code) to check and save. Nothing starts until you press Start. Repositories on GitHub, GitLab and Bitbucket work, by their https address. The snippet is on the website: [A Run with Devtop button](https://devtop.islandboy.xyz/guides/run-with-devtop-button).
+
 ## [1.0.2] – 2026-12-20
 
 ### Added

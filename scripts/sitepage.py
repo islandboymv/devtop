@@ -220,7 +220,8 @@ def moved(page):
 
 GUIDES = ["guides/https-test-domains.html", "guides/laravel-and-nextjs.html", "guides/catch-email-locally.html",
           "guides/claude-code-dev-servers.html", "guides/port-already-in-use.html", "guides/stop-leftover-dev-servers.html",
-          "guides/which-project-is-this-process.html", "guides/laravel-queue-work-vs-listen.html"]
+          "guides/which-project-is-this-process.html", "guides/laravel-queue-work-vs-listen.html",
+          "guides/run-with-devtop-button.html"]
 
 
 def crumbs(page, name):
@@ -243,10 +244,12 @@ def seo(page, name, ld=True):
     image = f"{SITE}/og.png" if name == "index.html" else f"{SITE}/og/{stem}.png"
     alt = OG_ALT.get(name, f"“{short}” beside Devtop's Projects window")
     found = name == "404.html"
+    # A page that only hands something on (run.html opens Devtop) says noindex itself, and keeps it on every run.
+    hidden = found or bool(re.search(r'<meta name="robots" content="noindex', page))
     e = lambda s: html.escape(s, quote=True)
     tags = [
         f'<link rel="canonical" href="{url(name)}">' if not found else "",
-        f'<meta name="robots" content="{"noindex" if found else "index, follow, max-image-preview:large, max-snippet:-1"}">',
+        f'<meta name="robots" content="{"noindex" if hidden else "index, follow, max-image-preview:large, max-snippet:-1"}">',
         '<meta name="color-scheme" content="light dark">',
         '<meta name="theme-color" content="#f4f6fb" media="(prefers-color-scheme: light)">',
         '<meta name="theme-color" content="#0c0d12" media="(prefers-color-scheme: dark)">',
