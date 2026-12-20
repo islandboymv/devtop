@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<base href="/">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A Laravel Herd alternative for Next.js, Rails and Django on Mac · Devtop</title>
+<meta name="description" content="Herd is excellent for PHP. If your Mac also runs Next.js, Rails, Django or Go projects, here is how Devtop compares: what each does, what it costs, and how to use them together.">
+<link rel="stylesheet" href="guide.css">
+</head>
+<body>
+<nav></nav>
+<main>
+<h1>A Laravel Herd alternative for projects that aren't only PHP</h1>
+<p class="lead">Laravel Herd is the easiest way to run PHP sites on a Mac. If your projects also include a Next.js front end, a Rails or Django app, or a Node API, you may want something built around every stack. This page compares the two fairly, and shows how to use both.</p>
+
+<h2>What Herd does well</h2>
+<ul>
+<li><strong>PHP with nothing to install.</strong> Herd ships its own PHP, nginx, dnsmasq and Node.js, with no Homebrew needed, and serves every folder in its directory as a <code>.test</code> site. Switching PHP versions per site is one click.</li>
+<li><strong>Laravel first.</strong> It comes from the Laravel ecosystem, supports Laravel's Rust and Go apps too, and has drivers for Symfony, WordPress, Statamic, Craft, Drupal and other PHP apps.</li>
+<li><strong>A dev server that starts itself.</strong> With Herd Studio on, opening a site starts its Vite server, or the whole <code>php artisan dev</code> stack on recent Laravel versions.</li>
+<li><strong>A free tier that covers the basics,</strong> and Herd Pro ($99 a year at the time of writing) for MySQL, PostgreSQL, Redis and other services, a mail catcher, Tinker and debugging tools.</li>
+</ul>
+<p>If every project you run is PHP, Herd is hard to beat.</p>
+
+<h2>Where Devtop is different</h2>
+<ul>
+<li><strong>Any stack, the way you already run it.</strong> Devtop starts each part of a project with its own command: <code>artisan serve</code> and the queue worker, <code>next dev</code>, <code>rails server</code>, <code>uvicorn</code>, <code>go run</code>, a Procfile or a Docker container. It works with Next.js, Nuxt, SvelteKit, Astro, Laravel, Symfony, Rails, Django, FastAPI, Express, NestJS, Go and more.</li>
+<li><strong>A whole project with one Start.</strong> The site, the API, the queue worker and the scheduler start in the right order and stop together. Each part keeps a fixed port from one list for your whole Mac, so two projects never fight over 3000.</li>
+<li><strong>Everything is free.</strong> Mail catching, PostgreSQL, MySQL, MariaDB and Redis servers, <code>dump()</code> output, logs, test results, Git and CI are part of the free, open-source (MIT) app. There is no paid tier.</li>
+<li><strong>Tools for coding agents.</strong> Devtop has an MCP server with 45 tools, so Claude Code, Codex, Cursor and others can start a project, read its logs, wait for a crash and read the email it sent. Herd also works with agents, through Laravel Boost and the Herd command line.</li>
+<li><strong>Older Macs too.</strong> Devtop runs on macOS 14 or later on Apple silicon and Intel. Herd needs macOS 14.6 or later and Apple silicon.</li>
+</ul>
+<p>What Devtop doesn't do: it doesn't install PHP or switch PHP versions per site. It uses the PHP already on your Mac, from Homebrew or from Herd itself.</p>
+
+<h2>Use both</h2>
+<p>You don't have to choose. Devtop's <code>.test</code> domains are built to sit beside Herd's: they answer on their own loopback address, so Herd keeps ports 80 and 443 on <code>127.0.0.1</code>, and Devtop never writes the <code>/etc/resolver/test</code> file Herd uses. Herd sites also show up in Devtop's Servers list. A common split is to keep PHP sites in Herd and let Devtop run the Next.js front end, the queue worker and everything that isn't PHP.</p>
+
+<h2>Which to pick</h2>
+<ul>
+<li><strong>Pick Herd</strong> if your work is PHP, you want PHP versions managed for you, and you like a site appearing just by creating a folder.</li>
+<li><strong>Pick Devtop</strong> if your projects mix stacks, a project is several servers that should start together, you want mail and databases without a subscription, or your coding agent should run and watch your dev servers.</li>
+</ul>
+
+<div class="devtop">
+<h2>Try Devtop</h2>
+<p>Devtop is a free, open-source Mac app. Add a project folder, check the parts it found, and press Start.</p>
+<p>Get it with <code>brew tap islandboymv/tap &amp;&amp; brew trust islandboymv/tap &amp;&amp; brew install --cask devtop</code>, or <a href="install.html">download it</a>.</p>
+<img src="images/project.png" alt="A project's page in Devtop: its parts, ports, health checks and recent runs" loading="lazy" width="1600" height="1050">
+</div>
+
+<p class="more"><a href="guides/">All guides</a> · <a href="guides/laravel-valet-alternative">A Laravel Valet alternative</a> · <a href="guides/laravel-and-nextjs">Run Laravel and Next.js together</a></p>
+</main>
+<footer></footer>
+</body>
+</html>
