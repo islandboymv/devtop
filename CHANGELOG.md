@@ -4,6 +4,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Changed
+- **Clearer tools for coding agents.** Each of Devtop's 45 MCP tools now has a readable title, every argument is described, and tools that overlap say which one to use instead (for example `read_logs` points to `wait_for_problem`, `list_ports` to `port_owner`). Their hints are more accurate too: `ci_status`, `read_ci_log` and `project_health` say they reach the network, `run_tests` is no longer marked read only, and starting a project or adding a domain is no longer marked destructive.
+
 ## [1.0.2] – 2026-12-20
 
 ### Added

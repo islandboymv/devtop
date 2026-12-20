@@ -314,8 +314,14 @@ public struct MCPServer: Sendable {
         case "ping": result = [:]
         case "tools/list":
             result = ["tools": tools.map { t in
-                ["name": t.name, "description": t.description, "inputSchema": t.schema,
-                 "annotations": ["readOnlyHint": !t.changes, "destructiveHint": t.changes, "openWorldHint": false]] as [String: Any]
+                var d: [String: Any] = ["name": t.name, "description": t.description, "inputSchema": t.schema]
+                if let h = ToolHints.of(t.name) {
+                    d["title"] = h.title
+                    d["annotations"] = h.annotations(changes: t.changes)
+                } else {
+                    d["annotations"] = ["readOnlyHint": !t.changes, "destructiveHint": t.changes, "openWorldHint": false]
+                }
+                return d
             }]
         case "tools/call":
             let name = params["name"] as? String ?? ""

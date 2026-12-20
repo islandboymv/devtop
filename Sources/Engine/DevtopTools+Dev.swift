@@ -14,7 +14,7 @@ extension DevtopTools {
                                                 "timeout_seconds": ["type": "number", "description": "Stop the run after this long. 600 when left out; at most 3600."]]) { a, call in
                 try runTests(a, env, call)
             },
-            MCPTool("last_test_results", "The result of the last test run of each of a project's apps, from Devtop's Tests tab, without running anything.",
+            MCPTool("last_test_results", "The result of the last test run of each of a project's apps, from Devtop's Tests tab, without running anything. To run them again, use run_tests.",
                     properties: ["project": project, "folder": folder]) { a in
                 try lastTestResults(a, env)
             },
@@ -23,7 +23,7 @@ extension DevtopTools {
                                  "count": ["type": "integer", "description": "How many, newest first. 10 when left out; at most 50."]]) { a in
                 try readDumps(a, env)
             },
-            MCPTool("project_health", "Can the project run: its .env against the example, installed packages, the Laravel app key, tool versions, whether each saved part's command is found on the PATH Devtop starts parts with, whether the database servers its .env names accept connections, databases its .env names, pending migrations, ports held by something else, addresses .devtop.yaml asks for and, while the project runs, its smoke checks (set_smoke). Each problem comes with its fix.",
+            MCPTool("project_health", "Can the project run: its .env against the example, installed packages, the Laravel app key, tool versions, whether each saved part's command is found on the PATH Devtop starts parts with, whether the database servers its .env names accept connections, databases its .env names, pending migrations, ports held by something else, addresses .devtop.yaml asks for and, while the project runs, its smoke checks (set_smoke). Each problem comes with its fix. Changes nothing. For problems across every project (port clashes, stuck servers), use find_problems.",
                     properties: ["project": project, "folder": folder,
                                  "audit": ["type": "boolean", "description": "Also audit the packages for known security problems (slower; uses the network)."]]) { a in
                 try projectHealth(a, env)
