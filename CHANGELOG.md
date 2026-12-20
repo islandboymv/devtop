@@ -4,6 +4,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Security
+- **Links can no longer start or stop your projects without asking.** Any web page could open a `devtop://start`, `devtop://stop` or `devtop://visit` link and act on a saved project. Devtop's widgets, command-line tool and MCP server now add a key that only programs on your Mac can read; a link without it asks you first.
+
 ### Changed
 - **Clearer tools for coding agents.** Each of Devtop's 45 MCP tools now has a readable title, every argument is described, and tools that overlap say which one to use instead (for example `read_logs` points to `wait_for_problem`, `list_ports` to `port_owner`). Their hints are more accurate too: `ci_status`, `read_ci_log` and `project_health` say they reach the network, `run_tests` is no longer marked read only, and starting a project or adding a domain is no longer marked destructive.
 

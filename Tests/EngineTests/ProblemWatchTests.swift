@@ -331,8 +331,10 @@ final class WaitForProblemTests: XCTestCase {
         s.logPath = { "\(d)/logs/\(($0 as NSString).lastPathComponent)/\($1).log" }
         env.stacks = { [shop] }; env.running = { [] }; env.procs = { [] }; env.routes = { [] }; env.registry = { nil }
         env.problems = ProblemWatch(s)
+        support = Paths.support; Paths.support = dir + "/support"
     }
-    override func tearDown() { env.problems.stop(); try? FileManager.default.removeItem(atPath: dir) }
+    private var support = ""
+    override func tearDown() { env.problems.stop(); Paths.support = support; try? FileManager.default.removeItem(atPath: dir) }
 
     func append(_ s: String, after delay: TimeInterval) {
         let path = log

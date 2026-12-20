@@ -9,8 +9,10 @@ final class CrossProjectTests: XCTestCase {
         dir = (NSTemporaryDirectory() as NSString).resolvingSymlinksInPath + "/crossproject-\(UUID().uuidString)"
         try? FileManager.default.createDirectory(atPath: dir + "/data", withIntermediateDirectories: true)
         old = StackFile.path; StackFile.path = dir + "/data/stacks.json"
+        support = Paths.support; Paths.support = dir + "/support"
     }
-    override func tearDown() { StackFile.path = old; try? FileManager.default.removeItem(atPath: dir) }
+    private var support = ""
+    override func tearDown() { StackFile.path = old; Paths.support = support; try? FileManager.default.removeItem(atPath: dir) }
 
     final class State: @unchecked Sendable {
         private let lock = NSLock()
@@ -266,7 +268,7 @@ final class CrossProjectTests: XCTestCase {
         var e = env(state)
         e.ask = { url in state.ask(url); if url.host == "stop" { state.running = [] }; return true }
         let reply = try DevtopTools.updateProject(["project": "bakery", "part": "queue", "remove": true, "stop": true], e)
-        XCTAssertEqual(state.asked.last?.query, "root=\(root)&part=queue")
+        XCTAssertEqual(state.asked.last?.query, "root=\(root)&part=queue&key=\(LinkKey.current()!)")
         XCTAssertEqual(state.asked.last?.host, "stop")
         XCTAssertTrue(reply.contains("Stopped bakery · queue.") && reply.contains("Removed queue from bakery."), reply)
         XCTAssertEqual(StackFile.load()[0].parts.map(\.name), ["api"])
