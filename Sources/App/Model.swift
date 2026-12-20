@@ -258,6 +258,8 @@ struct Digest {
     func newProject() { closePeek(); show(.projects); newProjectRequest = true }
     /// A stack to open in the stack editor on Projects (from another screen, such as a domain with nothing to start).
     @Published var stackRequest: Stack?
+    /// A "Run with Devtop" link waiting for the person to agree (or to read why it can't be used).
+    @Published var cloneRequest: CloneRequest?
     /// The What's New sheet: after an update, or from Help › What's New in Devtop.
     @Published var whatsNew: WhatsNewRequest?
     /// The setup steps of the first launch, opened again from Help › Setup Guide.
@@ -304,6 +306,13 @@ struct Digest {
         let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         // devtop://reload: the saved projects changed outside the window (`devtop mcp` added one).
         if url.host == "reload" { stacks.reloadIfChanged(); return }
+        // devtop://clone?repo=https://github.com/owner/name: a "Run with Devtop" button. Any page can open it, so it
+        // only asks; cloning waits for the person's click in the sheet.
+        if url.host == "clone" {
+            openMain(); show(.projects)
+            cloneRequest = CloneRequest(result: RepoLink.parse(link: url))
+            NSApp.activate(); return
+        }
         // A project saved or changed a moment ago from outside (`devtop mcp` add_project, then start_project) may not
         // be read yet: start what is saved now, not what was read before.
         if items.contains(where: { $0.name == "root" }) { stacks.reloadIfChanged() }

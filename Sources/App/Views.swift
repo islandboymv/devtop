@@ -287,6 +287,7 @@ struct RootView: View {
             }
         }
         .sheet(isPresented: $model.diagnoseSheet) { DiagnoseSheet(model: model) }
+        .sheet(item: $model.cloneRequest) { CloneSheet(model: model, request: $0) }
         .sheet(item: $model.domainTarget) { DomainSheet(server: $0, model: model, store: model.domains) }
         .sheet(isPresented: $welcome) { WelcomeSheet(model: model, store: model.modules) }
         .sheet(isPresented: $model.setupGuide) { WelcomeSheet(model: model, store: model.modules, again: !Demo.on) }

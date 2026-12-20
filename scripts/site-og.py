@@ -42,6 +42,8 @@ PAGES = {
     "guides/port-already-in-use": ("“Port 3000 is already in use”", "Find what holds a port on your Mac and stop it safely.", "servers.png"),
     "guides/stop-leftover-dev-servers": ("Stop the dev servers you forgot", "Every server still running on your Mac, and how to stop it.", "processes.png"),
     "guides/laravel-queue-work-vs-listen": ("queue:work or queue:listen?", "Why your Laravel worker runs old code, and how to fix it.", "project.png"),
+    "guides/run-with-devtop-button": ("A Run with Devtop button", "Clone your repository into Devtop from its README.", "projects.png"),
+    "run": ("Open in Devtop", "Devtop asks before it clones anything.", "projects.png"),
     "guides/which-project-is-this-process": ("Which project is this process?", "Find the project behind a “node” or “php” process on your Mac.", "processes.png"),
 }
 

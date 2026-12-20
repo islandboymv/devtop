@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<base href="/">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Open in Devtop · Devtop</title>
+<meta name="description" content="Opens a repository in Devtop, the free Mac app that runs local projects. Devtop asks before it clones anything.">
+<link rel="stylesheet" href="guide.css">
+</head>
+<body>
+<nav></nav>
+<main>
+<h1 id="title">Open in Devtop</h1>
+<p class="lead" id="lead">Opening Devtop…</p>
+<p id="act" hidden><a class="btn" id="open" href="#">Open in Devtop</a></p>
+<p id="what">Devtop shows the repository and the folder it would go in, and clones it only when you click <strong>Clone and Add</strong>. Then it shows the parts it found for you to check and save, like Add Project does. Nothing from the repository runs until you press Start.</p>
+<h2>Don't have Devtop?</h2>
+<p>Devtop is a free, open-source Mac app (macOS 14 or later) that runs every part of a local project with one button, on fixed ports and real HTTPS addresses. <a href="install">Install Devtop</a>, then come back to this page and open the link again.</p>
+<p>Want a button like this in your own README? See <a href="guides/run-with-devtop-button">the Run with Devtop button</a>.</p>
+</main>
+<footer></footer>
+<script>
+// The same checks Devtop makes: an https address of a repository on GitHub, GitLab or Bitbucket, and nothing else.
+(function () {
+  var hosts = { "github.com": [2, 2], "gitlab.com": [2, 4], "bitbucket.org": [2, 2] };
+  var segment = /^[A-Za-z0-9_][A-Za-z0-9._-]*$/;
+  function repo(raw) {
+    var u;
+    try { u = new URL(raw); } catch (e) { return null; }
+    if (u.protocol !== "https:" || u.username || u.password || u.port || u.search || u.hash) return null;
+    var host = u.hostname.toLowerCase().replace(/^www\./, "");
+    if (!hosts[host]) return null;
+    var parts = u.pathname.split("/").filter(function (p, i, a) { return !(p === "" && (i === 0 || i === a.length - 1)); });
+    if (parts.length && /\.git$/i.test(parts[parts.length - 1])) parts[parts.length - 1] = parts[parts.length - 1].slice(0, -4);
+    var n = hosts[host];
+    if (parts.length < n[0] || parts.length > n[1]) return null;
+    for (var i = 0; i < parts.length; i++) if (!segment.test(parts[i]) || parts[i].length > 100) return null;
+    return "https://" + host + "/" + parts.join("/");
+  }
+  var raw = new URLSearchParams(location.search).get("repo") || "";
+  var r = raw && repo(raw);
+  var lead = document.getElementById("lead");
+  if (!r) {
+    document.getElementById("title").textContent = "This link can't be opened";
+    lead.textContent = raw ? "It doesn't name a repository on GitHub, GitLab or Bitbucket by its https address, so Devtop won't open it."
+                           : "It doesn't say which repository to open.";
+    document.getElementById("what").hidden = true;
+    return;
+  }
+  var link = "devtop://clone?repo=" + encodeURIComponent(r);
+  var a = document.getElementById("open");
+  a.href = link;
+  document.getElementById("act").hidden = false;
+  lead.textContent = "";
+  lead.appendChild(document.createTextNode("Devtop should open and ask about "));
+  var b = document.createElement("strong"); b.textContent = r.replace("https://", ""); lead.appendChild(b);
+  lead.appendChild(document.createTextNode(". If nothing happens, click Open in Devtop."));
+  location.href = link;
+})();
+</script>
+</body>
+</html>
