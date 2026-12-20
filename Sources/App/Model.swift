@@ -309,6 +309,9 @@ struct Digest {
         if items.contains(where: { $0.name == "root" }) { stacks.reloadIfChanged() }
         if let root = items.first(where: { $0.name == "root" })?.value, let stack = stacks.stacks.first(where: { $0.root == root }) {
             let parts = items.first { $0.name == "part" }?.value.flatMap { p in stack.parts.filter { $0.name == p } }
+            // Any web page can open a devtop:// link. Devtop's widgets, command-line tool and MCP server add this Mac's
+            // key; without it, the person says yes first.
+            if LinkKey.needsConsent(url), !confirmLink(url.host ?? "", stack, part: items.first { $0.name == "part" }?.value) { return }
             switch url.host {
             case "start": stacks.start(stack, parts: parts, procs: live.snapshot?.procs ?? []); WidgetFeed.soon(self); return // stays in the background
             // From a widget: opens the project's page in the browser.
@@ -330,6 +333,18 @@ struct Digest {
         // A project that isn't saved has a page too.
         else if url.host == "project", let root = items.first(where: { $0.name == "root" })?.value, FileManager.default.fileExists(atPath: root) { openProject(root) }
         NSApp.activate()
+    }
+    /// Asks before a link from outside Devtop starts, stops or opens a project.
+    private func confirmLink(_ verb: String, _ stack: Stack, part: String?) -> Bool {
+        let what = stack.name + (part.map { " (\($0))" } ?? "")
+        let action = ["start": "Start", "stop": "Stop", "visit": "Open"][verb] ?? "Continue"
+        let a = NSAlert()
+        a.messageText = "\(action) \(what)?"
+        a.informativeText = "A link opened outside Devtop asked to \(action.lowercased()) \(what). If you didn't click a Devtop button or run a devtop command just now, choose Cancel."
+        a.addButton(withTitle: action)
+        a.addButton(withTitle: "Cancel")
+        NSApp.activate()
+        return ask(a)
     }
     /// Replaced in end-to-end tests; everywhere else it asks the person.
     var ask: (NSAlert) -> Bool = { $0.runModal() == .alertFirstButtonReturn }

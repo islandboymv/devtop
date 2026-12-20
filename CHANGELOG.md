@@ -4,6 +4,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Security
+- **Links can no longer start or stop your projects without asking.** Any web page could open a `devtop://start`, `devtop://stop` or `devtop://visit` link and act on a saved project. Devtop's widgets, command-line tool and MCP server now add a key that only programs on your Mac can read; a link without it asks you first.
+
 ## [1.0.2] – 2026-12-20
 
 ### Added

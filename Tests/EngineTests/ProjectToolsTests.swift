@@ -153,7 +153,7 @@ final class ProjectToolsTests: XCTestCase {
         e.ask = { asked.urls.append($0); return true }
         e.wait = 0.2
         _ = try DevtopTools.control("stop", ["project": "bakery", "part": "worker"], e)
-        XCTAssertEqual(asked.urls.first?.query, "root=\(root)&part=worker")
+        XCTAssertEqual(asked.urls.first?.query, "root=\(root)&part=worker&key=\(LinkKey.current()!)")
     }
 
     func testALaravelAppThatSchedulesCommandsGetsASchedulerPart() {

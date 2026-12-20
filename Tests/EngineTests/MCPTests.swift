@@ -126,6 +126,10 @@ final class MCPLimitTests: XCTestCase {
 }
 
 final class DevtopToolsTests: XCTestCase {
+    // Start and stop links carry a key kept beside Devtop's files: these tests keep theirs apart from the real one.
+    private var support = ""
+    override func setUp() { support = Paths.support; Paths.support = NSTemporaryDirectory() + "devtoptools-\(UUID().uuidString)" }
+    override func tearDown() { try? FileManager.default.removeItem(atPath: Paths.support); Paths.support = support }
     let shop = Stack(root: "/w/shop", parts: [StackPart(name: "web", command: "npm run dev", port: 4100), StackPart(name: "api", folder: "api", command: "php artisan serve", port: 8100)])
     func proc(_ pid: Int32, root: String?, ports: [UInt16]) -> Proc {
         Proc(key: .init(pid: pid, start: 1), ppid: 1, uid: 501, name: "node", label: "Vite dev", cwd: root ?? "/", projectRoot: root,
@@ -165,7 +169,9 @@ final class DevtopToolsTests: XCTestCase {
         let asked = Box()
         e.ask = { asked.urls.append($0); return true }
         XCTAssertEqual(try DevtopTools.control("start", ["project": "shop", "part": "web"], e), "shop · web is running on :4100.")
-        XCTAssertEqual(asked.urls.first?.absoluteString, "devtop://start?root=/w/shop&part=web")
+        // With this Mac's key, so the app doesn't ask the person first.
+        XCTAssertEqual(asked.urls.first?.absoluteString, "devtop://start?root=/w/shop&part=web&key=\(LinkKey.current()!)")
+        XCTAssertFalse(LinkKey.needsConsent(asked.urls[0]))
         // The api never opens its port: the answer says so.
         XCTAssertTrue(try DevtopTools.control("start", ["project": "shop"], e).contains("hasn't opened :8100"))
     }

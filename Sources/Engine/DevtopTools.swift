@@ -286,7 +286,7 @@ public enum DevtopTools {
         let chosen = try orphan.map { [StackPart(name: $0.part, command: "")] } ?? parts(st, a)
         var c = URLComponents(); c.scheme = "devtop"; c.host = verb
         c.queryItems = [URLQueryItem(name: "root", value: st.root)] + (a.string("part").map { _ in [URLQueryItem(name: "part", value: chosen[0].name)] } ?? [])
-        guard let url = c.url, env.ask(url) else { throw ToolFailure("Couldn't reach the Devtop app. Is it installed in Applications?") }
+        guard let url = LinkKey.signed(c), env.ask(url) else { throw ToolFailure("Couldn't reach the Devtop app. Is it installed in Applications?") }
         let ports = chosen.compactMap(\.port), want = verb == "start"
         let label = st.name + (a.string("part") != nil ? " · \(chosen[0].name)" : "")
         // One part started on its own doesn't start what it starts after: say so when that isn't running.
