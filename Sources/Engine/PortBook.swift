@@ -94,12 +94,12 @@ extension DevtopTools {
             MCPTool("port_registry", "Every port given out on this Mac, running or not: saved projects' parts, reserved ports (databases, tools, sign-in servers) and the ranges new ports come from. Locked ports must never be moved. Look here instead of in a PORTS.md when Devtop keeps the list.",
                     properties: ["project": ["type": "string", "description": "Only this project's ports."]]) { a in portList(a.string("project"), env) },
             MCPTool("reserve_port", "Keep a port for something that isn't a part of a saved project (a database, a container's host port, a test server), so it is never given to another. A project's own servers need no reservation: save them with add_project or update_project. Call free_port first.",
-                    changes: true, properties: ["port": ["type": "integer"], "owner": ["type": "string", "description": "The project's folder name, or what uses it when every project shares it (MySQL)."],
+                    changes: true, properties: ["port": ["type": "integer", "description": "The port to keep, usually from free_port."], "owner": ["type": "string", "description": "The project's folder name, or what uses it when every project shares it (MySQL)."],
                                                 "note": ["type": "string", "description": "What runs there."],
                                                 "shared": ["type": "boolean", "description": "True when it belongs to no single project."],
                                                 "locked": ["type": "boolean", "description": "True when the port is written down somewhere else and must never change."]], required: ["port", "owner"]) { a in try reserve(a, env) },
-            MCPTool("release_port", "Give back a reserved port. A locked one is refused: the developer unlocks it in Devtop.",
-                    changes: true, properties: ["port": ["type": "integer"]], required: ["port"]) { a in try release(a, env) },
+            MCPTool("release_port", "Give back a port kept with reserve_port, so it can be given out again. A locked one is refused: the developer unlocks it in Devtop.",
+                    changes: true, properties: ["port": ["type": "integer", "description": "The reserved port, as port_registry lists it."]], required: ["port"]) { a in try release(a, env) },
         ]
     }
 
