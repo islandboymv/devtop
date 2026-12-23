@@ -128,18 +128,21 @@ public struct MCPServer: Sendable {
         var resumed = state.resumed; state.lock.unlock()
         while true {
             // Between messages: an update is taken at once, so the app hears of new tools without calling one first.
-            while reload != nil, !resumed, !reader.ready(within: 3) { _ = reloadWhileIdle() }
+            while reload != nil, !resumed, !reader.ready(within: 3) { autoreleasepool { _ = reloadWhileIdle() } }
             guard let data = reader.next() else { break }
-            let line = String(decoding: data, as: UTF8.self)
-            if line.trimmingCharacters(in: .whitespaces).isEmpty { continue }
-            if resumed {
-                // The message the server before this one took in: answer it, then tell the app the tools changed.
-                resumed = false
-                receive(line) { [self] in toolsChanged() }
-                continue
+            // This loop lasts as long as the connection: a pool for each message, or what they autorelease piles up.
+            autoreleasepool {
+                let line = String(decoding: data, as: UTF8.self)
+                if line.trimmingCharacters(in: .whitespaces).isEmpty { return }
+                if resumed {
+                    // The message the server before this one took in: answer it, then tell the app the tools changed.
+                    resumed = false
+                    receive(line) { [self] in toolsChanged() }
+                    return
+                }
+                if reloadIfReplaced(line: data, rest: reader.buffered) { return }
+                receive(line)
             }
-            if reloadIfReplaced(line: data, rest: reader.buffered) { continue }
-            receive(line)
         }
         // The app has gone: stop waiting, and let calls that are finishing write their answers.
         state.lock.lock(); let calls = state.inFlight.values; state.lock.unlock()

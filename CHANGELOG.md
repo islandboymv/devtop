@@ -11,6 +11,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - **Clearer tools for coding agents.** Each of Devtop's 45 MCP tools now has a readable title, every argument is described, and tools that overlap say which one to use instead (for example `read_logs` points to `wait_for_problem`, `list_ports` to `port_owner`). Their hints are more accurate too: `ci_status`, `read_ci_log` and `project_health` say they reach the network, `run_tests` is no longer marked read only, and starting a project or adding a domain is no longer marked destructive.
 
 ### Fixed
+- **The MCP helper no longer keeps using more memory.** While a coding agent was connected, `devtop mcp` held on to a little memory each time it checked a project's logs, and could reach several gigabytes after a day or two.
 - **A queue worker that fails a job is now a problem.** Laravel's `queue:work` keeps running when a job throws and only prints `… FAIL`, so Devtop missed it. Those lines (and the older `Failed:` form) now count as errors, and `wait_for_problem` returns with "A queue job failed: App\Jobs\SendInvoice".
 
 ## [1.0.2] – 2026-12-20
