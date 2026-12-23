@@ -42,7 +42,7 @@ enum WhatsNew {
     /// Newest first.
     /// Releases that only fix things. They open no sheet: someone updating to one sees nothing, and someone
     /// skipping past one sees the releases around it.
-    static let fixesOnly: Set<String> = ["1.0.1"]
+    static let fixesOnly: Set<String> = ["1.0.1", "1.0.3"]
 
     static let entries: [WhatsNewEntry] = [
         WhatsNewEntry(version: "1.0.2", date: "2026-12-20", highlights: [
