@@ -154,7 +154,9 @@ public final class ProblemWatch: @unchecked Sendable {
         guard thread == nil, !stopped else { cond.unlock(); return }
         let t = Thread { [weak self] in
             while let self, !self.isStopped {
-                self.poll()
+                // This thread never ends, so without a pool of its own nothing a poll autoreleases (an NSError for every
+                // log that doesn't exist yet) would ever be freed.
+                autoreleasepool { self.poll() }
                 self.cond.lock(); if !self.stopped { _ = self.cond.wait(until: Date().addingTimeInterval(self.sources.interval)) }; self.cond.unlock()
             }
         }
