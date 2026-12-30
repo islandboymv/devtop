@@ -79,6 +79,24 @@ final class ProjectCoverageTests: XCTestCase {
         XCTAssertTrue(PythonJobs.read(root).isEmpty, "not a Python app without a package list")
     }
 
+    func testStackSuggestsAWorkerForRailsWithSidekiq() throws {
+        func parts() -> [StackPart] { StackSuggest.parts(root: root, registry: nil) }
+        try write("bin/rails", "")
+        XCTAssertEqual(parts().map(\.name), ["web"], "no Gemfile")
+        try write("Gemfile", "gem \"rails\"\n  # gem \"sidekiq\"\n")
+        XCTAssertEqual(parts().map(\.name), ["web"], "a commented-out line")
+        try write("Gemfile", "gem \"rails\"\ngem \"solid_queue\" # instead of sidekiq\n")
+        XCTAssertEqual(parts().map(\.name), ["web"], "a comment behind another gem")
+        try write("Gemfile", "gem \"rails\"\ngem \"sidekiq\"\n")
+        XCTAssertEqual(parts().map(\.name), ["web", "worker"])
+        XCTAssertEqual(parts().last?.command, "bundle exec sidekiq"); XCTAssertNil(parts().last?.port)
+        // Named in the lock file only: a gemspec or another Gemfile asks for it.
+        try write("Gemfile", "gemspec\n"); try write("Gemfile.lock", "GEM\n  specs:\n    sidekiq (8.0.0)\n")
+        XCTAssertEqual(parts().map(\.name), ["web", "worker"])
+        try write("Gemfile.lock", "GEM\n  specs:\n    opentelemetry-instrumentation-sidekiq (0.29.0)\n")
+        XCTAssertEqual(parts().map(\.name), ["web"], "another gem with its name in it")
+    }
+
     func testNestedAppsAreFound() throws {
         try write("mobile/citizen/package.json", #"{"scripts":{"start":"expo start --port 4018"}}"#)
         try write("mobile/README.md", "apps")
