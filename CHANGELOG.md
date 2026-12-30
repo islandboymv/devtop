@@ -4,9 +4,15 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [1.0.4] – 2026-12-31
+
 ### Added
-- **A Sidekiq worker for Rails apps.** When you add a Rails project without a `Procfile` and its Gemfile has `sidekiq`, Devtop now suggests a `worker` part that runs `bundle exec sidekiq` beside the web server. Before, background jobs waited in Redis forever.
+- **A Sidekiq worker for Rails apps.** When you add a Rails project without a `Procfile` and its Gemfile has `sidekiq`, Devtop now suggests a `worker` part that runs `bundle exec sidekiq` beside the web server. Before, background jobs waited in Redis forever. Thanks to Jalmusta for adding it.
 - **Run with Devtop button.** Put a button in your project's README, and anyone with Devtop can clone the repository and add it in two clicks: Devtop shows the repository and the folder it would use, clones only when you click **Clone and Add**, then shows the parts it found (from your `.devtop.yaml`, or worked out from the code) to check and save. Nothing starts until you press Start. Repositories on GitHub, GitLab and Bitbucket work, by their https address. The snippet is on the website: [A Run with Devtop button](https://devtop.islandboy.xyz/guides/run-with-devtop-button).
+
+### Changed
+- **Safer updates.** Sparkle, which installs Devtop's updates, is now 2.11.1, with fixes to how it handles memory when it applies an update.
+- **The guide for coding agents lists every field `update_project` takes.** Thanks to guirbmuller for writing it.
 
 ### Fixed
 - **A push that only needs a pull first says so.** When a commit's hash or a folder's name happened to contain 403, Devtop said the remote didn't accept the sign-in.

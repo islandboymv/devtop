@@ -45,6 +45,14 @@ enum WhatsNew {
     static let fixesOnly: Set<String> = ["1.0.1", "1.0.3"]
 
     static let entries: [WhatsNewEntry] = [
+        WhatsNewEntry(version: "1.0.4", date: "2026-12-31", highlights: [
+            WhatsNewHighlight(symbol: "square.and.arrow.down.on.square", tint: Theme.network, title: "Run with Devtop button",
+                              text: "Put a button in your project's README. Anyone with Devtop can clone the repository and add it with its parts filled in. Devtop asks before it clones, and nothing runs until they press Start.",
+                              screen: .projects),
+            WhatsNewHighlight(symbol: "gearshape.2.fill", tint: Theme.cpu, title: "Sidekiq workers for Rails",
+                              text: "Add a Rails project that uses Sidekiq and Devtop suggests the worker beside the web server, so background jobs run.",
+                              screen: .projects),
+        ]),
         WhatsNewEntry(version: "1.0.2", date: "2026-12-20", highlights: [
             WhatsNewHighlight(symbol: "arrow.clockwise", tint: Theme.network, title: "Restart on code changes",
                               text: "A Laravel queue worker can run the faster queue:work and restart whenever you change the app's code, so jobs never run old code. Tick Restart on code changes beside the queue worker on a project's page.",
