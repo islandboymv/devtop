@@ -8,6 +8,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - **A Sidekiq worker for Rails apps.** When you add a Rails project without a `Procfile` and its Gemfile has `sidekiq`, Devtop now suggests a `worker` part that runs `bundle exec sidekiq` beside the web server. Before, background jobs waited in Redis forever.
 - **Run with Devtop button.** Put a button in your project's README, and anyone with Devtop can clone the repository and add it in two clicks: Devtop shows the repository and the folder it would use, clones only when you click **Clone and Add**, then shows the parts it found (from your `.devtop.yaml`, or worked out from the code) to check and save. Nothing starts until you press Start. Repositories on GitHub, GitLab and Bitbucket work, by their https address. The snippet is on the website: [A Run with Devtop button](https://devtop.islandboy.xyz/guides/run-with-devtop-button).
 
+### Fixed
+- **A push that only needs a pull first says so.** When a commit's hash or a folder's name happened to contain 403, Devtop said the remote didn't accept the sign-in.
+
 ## [1.0.3] – 2026-12-23
 
 ### Security

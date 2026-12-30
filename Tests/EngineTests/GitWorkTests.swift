@@ -229,6 +229,14 @@ final class GitWorkTests: XCTestCase {
         XCTAssertNotNil(problem { try GitWork.addRemote(lone, url: "ext::sh -c touch% /tmp/x") }); XCTAssertNotNil(problem { try GitWork.addRemote(lone, url: "--upload-pack=x") })
         try GitWork.addRemote(lone, url: "git@example.test:me/lone.git")
     }
+    /// Hashes and folder names are full of digits: only a 403 that git reports as an answer is a refused sign-in.
+    func testA403InAHashIsNotARefusedSignIn() {
+        func kind(_ err: String) -> GitProblem.Kind { GitProblem.read(.init(status: 1, data: Data(), err: err), doing: "push").kind }
+        XCTAssertEqual(kind("To /tmp/a403b/remote.git\n!\trefs/heads/main:refs/heads/main\t[rejected] (fetch first)"), .behind)
+        XCTAssertEqual(kind("hint: 1f403ac..9b2e7d1\n ! [rejected] main -> main (non-fast-forward)"), .behind)
+        XCTAssertEqual(kind("fatal: unable to access 'https://example.test/x.git/': The requested URL returned error: 403"), .signIn)
+        XCTAssertEqual(kind("error: RPC failed; HTTP 403 curl 22"), .signIn)
+    }
     func testPasswordsInAddressesAreNotShown() {
         let p = GitProblem.read(.init(status: 128, data: Data(), err: "fatal: unable to access 'https://robin:hunter2@example.test/x.git/': Could not resolve host"), doing: "fetch")
         XCTAssertEqual(p.kind, .offline); XCTAssertFalse(p.raw.contains("hunter2"))

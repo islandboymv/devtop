@@ -67,6 +67,34 @@ For any other agent, `devtop skill` prints it (paste it into the agent's rules),
 - Every tool says whether it only reads. **Your agent's own settings decide what it asks you first**, so check them before you let it work alone.
 - The server runs on your Mac. What an agent reads through it goes to the service that agent uses. See [privacy](privacy.md#connecting-coding-agents).
 
+## Changing a project
+
+Use `update_project` with `project` (a name such as `"shop"`) or `folder` (a path inside it).
+Name the `part` to edit. A new part also needs a `command`. For example,
+`{"project":"shop","part":"web","port":3001}` changes the port Devtop watches.
+Restart a running part to pick up changes.
+
+| Field | What it does | Example value |
+| --- | --- | --- |
+| `command` | Sets the command that starts the part. | `"npm run dev"` |
+| `port` | Sets the port to watch. Use `0` for none. | `3001` |
+| `part_folder` | Runs the command in this subfolder. Use `""` for the project root. | `"apps/web"` |
+| `health` | Checks this path for readiness. Use `""` to clear it. | `"/up"` |
+| `extra_ports` | Replaces the list of other ports this part uses. | `[3002, 3003]` |
+| `after` | Names the parts that must be ready first, here or in another project. | `["api", "identity:auth"]` |
+| `wait_for_port` | Waits for these ports to accept connections before starting. | `[5432]` |
+| `env` | Sets variables for this part only. Use `null` to remove a key. | `{"LOG_LEVEL":"debug","TRACE":null}` |
+| `trust_devtop_ca` | Lets this part trust Devtop's local HTTPS certificate authority. | `true` |
+| `restart_on_change` | Restarts the part when its code changes while the Devtop window is open. | `true` |
+| `remove` | Removes the named part from the project. | `true` |
+| `stop` | With `remove`, stops a running part first. | `true` |
+| `auto_start` | Starts the whole project at login. | `true` |
+| `auto_restart` | Restarts a part if it crashes. Applies to the whole project. | `false` |
+
+Use `[]` to clear `extra_ports`, `after` or `wait_for_port`. To edit several parts together,
+pass `parts` instead of `part`, for example `{"project":"shop","parts":[{"part":"web","port":3001},{"part":"api","port":8080}]}`.
+Devtop applies these changes in order and saves them only if all succeed.
+
 ## All 45 tools
 
 ### Run projects
