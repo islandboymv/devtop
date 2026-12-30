@@ -40,7 +40,42 @@ final class Flags: @unchecked Sendable {
     var all: [String] { lock.lock(); defer { lock.unlock() }; return items }
 }
 
+/// Counts how many of its probes are alive, to see whether autoreleased objects are let go.
+final class ProbeCount: @unchecked Sendable {
+    final class Probe: NSObject {
+        let count: ProbeCount
+        init(_ c: ProbeCount) { count = c; super.init(); c.change(1) }
+        deinit { count.change(-1) }
+    }
+    private let lock = NSLock()
+    private var live = 0, total = 0
+    fileprivate func change(_ n: Int) { lock.lock(); live += n; if n > 0 { total += 1 }; lock.unlock() }
+    var now: (live: Int, total: Int) { lock.lock(); defer { lock.unlock() }; return (live, total) }
+    /// Leaves one behind in the current autorelease pool, as Foundation does with the error for a missing file.
+    func autorelease() { _ = Unmanaged.passRetained(Probe(self)).autorelease() }
+}
+
 final class ProblemWatchTests: XCTestCase {
+    /// The watcher's thread runs as long as `devtop mcp` does, so what each poll autoreleases must go with that poll.
+    /// It once kept an NSError for every log that didn't exist yet: 6.6 GB after two days.
+    func testEachPollLetsGoOfWhatItAutoreleased() {
+        let probes = ProbeCount()
+        var s = ProblemWatch.Sources(support: "/support")
+        let st = shop
+        s.stacks = { [st] }
+        s.running = { [] }
+        s.files = ProblemWatch.Files(stat: { _ in probes.autorelease(); return nil }, read: { _, _, _ in nil })
+        s.interval = 0.001
+        let w = ProblemWatch(s)
+        autoreleasepool { w.start() }
+        let end = Date().addingTimeInterval(10)
+        while probes.now.total < 300, Date() < end { usleep(5_000) }
+        let seen = probes.now
+        w.stop()
+        XCTAssertGreaterThanOrEqual(seen.total, 300, "the watch should have polled many times")
+        XCTAssertLessThan(seen.live, 10, "only the poll in progress may hold any")
+    }
+
     let shop = Stack(root: "/w/shop", parts: [StackPart(name: "web", command: "npm run dev", port: 4100), StackPart(name: "api", folder: "api", command: "php artisan serve", port: 8100)])
     let files = MemFiles(), clock = Clock()
     var running: [StackRunner.Started] = []
@@ -331,8 +366,10 @@ final class WaitForProblemTests: XCTestCase {
         s.logPath = { "\(d)/logs/\(($0 as NSString).lastPathComponent)/\($1).log" }
         env.stacks = { [shop] }; env.running = { [] }; env.procs = { [] }; env.routes = { [] }; env.registry = { nil }
         env.problems = ProblemWatch(s)
+        support = Paths.support; Paths.support = dir + "/support"
     }
-    override func tearDown() { env.problems.stop(); try? FileManager.default.removeItem(atPath: dir) }
+    private var support = ""
+    override func tearDown() { env.problems.stop(); Paths.support = support; try? FileManager.default.removeItem(atPath: dir) }
 
     func append(_ s: String, after delay: TimeInterval) {
         let path = log
@@ -351,6 +388,13 @@ final class WaitForProblemTests: XCTestCase {
     }
     func cursor(_ text: String) -> String? {
         text.components(separatedBy: "cursor: ").last?.split(separator: " ").first.map(String.init)
+    }
+
+    /// A worker that stays up but fails a job: the wait returns, naming the job.
+    func testAFailedQueueJobEndsTheWaitWithItsName() throws {
+        appendWhenWaiting("  2026-12-20 10:00:01 App\\Jobs\\SendInvoice .......... 12.34ms FAIL\n")
+        let text = try DevtopTools.waitForProblem(["project": "shop", "timeout_seconds": 10], env, MCPCall())
+        XCTAssertTrue(text.contains("shop · web: A queue job failed: App\\Jobs\\SendInvoice"), text)
     }
 
     func testWaitsForTheNextErrorAndHandsBackACursor() throws {

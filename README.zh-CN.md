@@ -11,6 +11,8 @@ Devtop 是一个免费的原生 Mac 应用，用于本地开发。它运行你�
 [![CI](https://github.com/islandboymv/devtop/actions/workflows/ci.yml/badge.svg)](https://github.com/islandboymv/devtop/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B-black)
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-islandboymv-devtop-03512b85/badge.svg)](https://www.tensorblock.co/mcp/servers/github-islandboymv-devtop-03512b85)
+
 
 [English](README.md) · [官网](https://devtop.islandboy.xyz/) · [安装](#安装) · [参与贡献](#参与贡献)
 

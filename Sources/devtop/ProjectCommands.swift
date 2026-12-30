@@ -27,7 +27,7 @@ func projectCommand(_ verb: String) {
     if let part, !stack.parts.contains(where: { $0.name == part }) { fail("\(stack.name) has no part called \(part). Parts: \(stack.parts.map(\.name).joined(separator: ", "))") }
     var c = URLComponents(); c.scheme = "devtop"; c.host = verb
     c.queryItems = [URLQueryItem(name: "root", value: stack.root)] + (part.map { [URLQueryItem(name: "part", value: $0)] } ?? [])
-    guard let url = c.url else { fail("Couldn't build the request.") }
+    guard let url = LinkKey.signed(c) else { fail("Couldn't build the request.") }
     let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/open"); p.arguments = ["-g", url.absoluteString]
     do { try p.run(); p.waitUntilExit() } catch { fail("Couldn't reach Devtop: \(error.localizedDescription)") }
     guard p.terminationStatus == 0 else { fail("Couldn't reach Devtop. Is it installed in Applications?") }

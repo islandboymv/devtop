@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<base href="/">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A MAMP alternative for modern web projects on Mac · Devtop</title>
+<meta name="description" content="MAMP bundles Apache, nginx, PHP and MySQL. If you now build with Laravel, Next.js, Rails or Django, here is how Devtop compares on a Mac, and when MAMP is still the better choice.">
+<link rel="stylesheet" href="guide.css">
+</head>
+<body>
+<nav></nav>
+<main>
+<h1>A MAMP alternative for modern web projects</h1>
+<p class="lead">MAMP has been the easy way to get Apache, PHP and MySQL running on a Mac for years. Many projects now look different: a framework's own dev server, a queue worker, a JavaScript front end, PostgreSQL. Here is how Devtop compares, and when MAMP is still the right tool.</p>
+
+<h2>What MAMP does well</h2>
+<ul>
+<li><strong>A complete PHP server in one download.</strong> MAMP is free and bundles Apache, nginx, PHP and MySQL, without changing anything else on your system. Delete the folder and it's gone.</li>
+<li><strong>WordPress and classic PHP sites.</strong> MAMP PRO, its paid version with a free 14-day trial, sets up a WordPress site with its database in one click, serves any number of sites with their own host names, and takes snapshots that include the database.</li>
+<li><strong>Testing on phones.</strong> Its companion app NAMO makes local host names reachable from other devices on your network.</li>
+<li><strong>An MCP server in MAMP PRO,</strong> so Claude Desktop can read your sites' files, query their databases and run WP-CLI.</li>
+</ul>
+
+<h2>Where Devtop is different</h2>
+<ul>
+<li><strong>It runs your project's own commands.</strong> Instead of serving files through Apache, Devtop starts each part the way the framework expects: <code>artisan serve</code> with its queue worker and scheduler, <code>next dev</code>, <code>rails server</code>, <code>uvicorn</code>, a Procfile or a Docker container. One Start runs them all, in order.</li>
+<li><strong>Any stack.</strong> Next.js, Nuxt, SvelteKit, Astro, Laravel, Symfony, Rails, Django, FastAPI, Express, NestJS, Go and monorepos.</li>
+<li><strong>The databases you use now.</strong> PostgreSQL, MySQL, MariaDB and Redis of any version, side by side, with the projects that use them, and a snapshot of a database for each Git branch.</li>
+<li><strong>Real addresses.</strong> <code>https://shop.test</code> with a certificate Safari and Chrome trust, instead of a <code>localhost</code> port.</li>
+<li><strong>Free and open source,</strong> with no paid version. Mail catching, logs, tests, Git and CI are included, and a built-in MCP server gives coding agents such as Claude Code, Codex and Cursor 45 tools to run and watch your projects.</li>
+</ul>
+<p>What Devtop doesn't do: it doesn't bundle Apache or PHP, and it has no one-click WordPress installer. It runs the tools already on your Mac.</p>
+
+<h2>Which to pick</h2>
+<ul>
+<li><strong>Stay with MAMP</strong> for WordPress and classic PHP sites, or when you want PHP and MySQL with no other setup at all.</li>
+<li><strong>Try Devtop</strong> when your projects use a framework's own dev server, have several parts that need to start together, use PostgreSQL or Redis, or mix PHP with JavaScript, Ruby, Python or Go.</li>
+</ul>
+
+<div class="devtop">
+<h2>Try Devtop</h2>
+<p>Devtop is a free, open-source Mac app for macOS 14 or later, on Apple silicon and Intel. Add a project folder and it works out the parts to run.</p>
+<p>Get it with <code>brew tap islandboymv/tap &amp;&amp; brew trust islandboymv/tap &amp;&amp; brew install --cask devtop</code>, or <a href="install.html">download it</a>.</p>
+<img src="images/services.png" alt="Devtop's Services screen: PostgreSQL, MySQL and Redis servers and the projects using them" loading="lazy" width="1600" height="1050">
+</div>
+
+<p class="more"><a href="guides/">All guides</a> · <a href="guides/laravel-herd-alternative">A Laravel Herd alternative</a> · <a href="guides/https-test-domains">Local HTTPS .test domains</a></p>
+</main>
+<footer></footer>
+</body>
+</html>

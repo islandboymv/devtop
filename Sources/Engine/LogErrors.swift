@@ -22,6 +22,10 @@ public enum LogErrors {
         #"(^|["\s])(GET|POST|PUT|PATCH|DELETE)\s+\S+.*\s5\d\d(\s|$)"#,
         #"\[(error|fatal)\]"#,
         #"can't open file|No such file or directory|\[Errno \d+\]|command not found|Cannot find module"#,
+        // A Laravel queue worker's failed job: "App\Jobs\SendInvoice ..... 12.34ms FAIL", or before Laravel 9
+        // "[2026-12-20 10:00:01][42] Failed:  App\Jobs\SendInvoice". The worker keeps running, so this is the only sign.
+        #"\S\s\.{3,}.*\sFAIL\s*$"#,
+        #"^\[[^\]]+\]\[[^\]]+\] Failed:\s+\S"#,
     ].map { try! NSRegularExpression(pattern: $0, options: [.anchorsMatchLines]) }
 
     /// Lines that mention errors without being one.
@@ -32,6 +36,14 @@ public enum LogErrors {
         guard l.count > 3, !harmless.contains(where: { l.contains($0) }) else { return false }
         let r = NSRange(l.startIndex..., in: l)
         return patterns.contains { $0.firstMatch(in: l, range: r) != nil }
+    }
+
+    /// The job a Laravel queue worker's line says failed, such as "App\\Jobs\\SendInvoice"; nil for any other line.
+    public static func failedJob(_ line: String) -> String? {
+        let l = strip(line)
+        if let m = l.firstMatch(of: #/(\S+)\s\.{3,}.*\sFAIL\s*$/#) { return String(m.1) }
+        if let m = l.firstMatch(of: #/\] Failed:\s+(\S+)/#) { return String(m.1) }
+        return nil
     }
 
     /// The error lines in some text, ANSI colours removed.

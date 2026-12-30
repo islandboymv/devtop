@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<base href="/">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mailpit or Devtop: catching local email on a Mac · Devtop</title>
+<meta name="description" content="Mailpit is the best standalone mail catcher. Here is when Devtop's built-in one fits better on a Mac: .env set up for you per project, a check against real mail apps, and coding agents that can read the inbox.">
+<link rel="stylesheet" href="guide.css">
+</head>
+<body>
+<nav></nav>
+<main>
+<h1>Mailpit or Devtop: catching local email on a Mac</h1>
+<p class="lead">Every app that sends email needs a catcher in development, so sign-up and password-reset mail never reaches a real inbox. Mailpit is the standard choice. Devtop has one built in. Here is what each is best at.</p>
+
+<h2>What Mailpit does well</h2>
+<ul>
+<li><strong>Small, fast and everywhere.</strong> A single binary or Docker image with no dependencies, on macOS, Linux and Windows. That makes it the obvious pick for CI and for teams on different systems.</li>
+<li><strong>A REST API</strong> for integration tests that read and check messages.</li>
+<li><strong>Deep checks:</strong> HTML and CSS compatibility with common mail apps, a link checker, a spam score through SpamAssassin or Rspamd, and screenshots.</li>
+<li><strong>Power features</strong> such as a POP3 server, relaying and forwarding through a real SMTP server, tagging, webhooks, and a chaos mode that makes SMTP fail on purpose.</li>
+</ul>
+<p>If you need a mail catcher in Docker, in CI or on Linux, use Mailpit. Our guide to <a href="guides/catch-email-locally">catching email locally</a> shows how to point Laravel, Rails, Django, Symfony and Node at it.</p>
+
+<h2>Where Devtop's mail catcher is different</h2>
+<ul>
+<li><strong>Nothing to run or configure separately.</strong> It's part of the Devtop app, which already runs your projects. Click <strong>Send Its Mail to Devtop</strong> on a project and it writes the SMTP settings into that project's <code>.env</code> (keeping a copy of the old file), using the names that app already reads.</li>
+<li><strong>Each email next to its project,</strong> shown as it would look on a desktop or a phone, with a check against real mail apps based on caniemail.com's tests, run on your Mac.</li>
+<li><strong>It understands apps that don't use SMTP.</strong> When an app sends through a provider's API, such as Resend, Postmark or SES, Devtop says so instead of leaving you wondering why nothing arrives.</li>
+<li><strong>Coding agents can read it.</strong> Through Devtop's MCP server, Claude Code, Codex or Cursor can sign up in your app, wait for the email and follow its confirmation link, so a whole flow is checked end to end.</li>
+</ul>
+<p>What Devtop doesn't have: Mailpit's REST API, POP3 server, spam scoring, relaying or chaos mode. And Devtop only runs on a Mac.</p>
+
+<h2>Which to pick</h2>
+<ul>
+<li><strong>Pick Mailpit</strong> for CI, Docker, Linux or Windows, automated tests against an API, or its spam and relay features.</li>
+<li><strong>Pick Devtop</strong> if you develop on a Mac and want mail caught without running or configuring anything else, next to the logs and databases of the same project, and readable by your coding agent.</li>
+</ul>
+
+<div class="devtop">
+<h2>Try Devtop</h2>
+<p>Devtop is a free, open-source Mac app for macOS 14 or later. Its mail catcher listens on <code>127.0.0.1:8135</code>.</p>
+<p>Get it with <code>brew tap islandboymv/tap &amp;&amp; brew trust islandboymv/tap &amp;&amp; brew install --cask devtop</code>, or <a href="install.html">download it</a>.</p>
+<img src="images/mail.png" alt="Devtop's Mail screen showing a caught email" loading="lazy" width="1600" height="1050">
+</div>
+
+<p class="more"><a href="guides/">All guides</a> · <a href="guides/catch-email-locally">Catch the emails your app sends</a> · <a href="guides/claude-code-dev-servers">Let Claude Code run your dev servers</a></p>
+</main>
+<footer></footer>
+</body>
+</html>

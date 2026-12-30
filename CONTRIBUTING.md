@@ -43,6 +43,13 @@ You can also open `Package.swift` in Xcode. The `DevtopApp` scheme runs the app;
 5. Respect privacy: never read environment variables or send data off the Mac. See [docs/privacy.md](docs/privacy.md).
 6. Keep pull requests focused, one change each, and describe what you tested.
 
+## How changes land
+
+- `main` is always releasable. Nobody pushes to it directly, maintainers included: every change, however small, arrives through a pull request from a branch named for the work (`tool-quality`, `fix-domain-cert`).
+- CI runs on every pull request, and a pull request merges only when it passes.
+- Pull requests are squash-merged. The pull request's title becomes the commit's title, so keep it short (under 72 characters) and put the detail in its description.
+- User-visible changes go under `## [Unreleased]` in `CHANGELOG.md`. Releases are cut from `main` on a regular schedule, not after every merge.
+
 ## Adding a module
 
 New integrations, such as a tool, a runtime or a service, should usually be a module so people who don't use them pay nothing. [docs/modules.md](docs/modules.md) walks through it.

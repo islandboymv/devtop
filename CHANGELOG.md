@@ -5,7 +5,20 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ## [Unreleased]
 
 ### Added
+- **A Sidekiq worker for Rails apps.** When you add a Rails project without a `Procfile` and its Gemfile has `sidekiq`, Devtop now suggests a `worker` part that runs `bundle exec sidekiq` beside the web server. Before, background jobs waited in Redis forever.
 - **Run with Devtop button.** Put a button in your project's README, and anyone with Devtop can clone the repository and add it in two clicks: Devtop shows the repository and the folder it would use, clones only when you click **Clone and Add**, then shows the parts it found (from your `.devtop.yaml`, or worked out from the code) to check and save. Nothing starts until you press Start. Repositories on GitHub, GitLab and Bitbucket work, by their https address. The snippet is on the website: [A Run with Devtop button](https://devtop.islandboy.xyz/guides/run-with-devtop-button).
+
+## [1.0.3] – 2026-12-23
+
+### Security
+- **Links can no longer start or stop your projects without asking.** Any web page could open a `devtop://start`, `devtop://stop` or `devtop://visit` link and act on a saved project. Devtop's widgets, command-line tool and MCP server now add a key that only programs on your Mac can read; a link without it asks you first.
+
+### Changed
+- **Clearer tools for coding agents.** Each of Devtop's 45 MCP tools now has a readable title, every argument is described, and tools that overlap say which one to use instead (for example `read_logs` points to `wait_for_problem`, `list_ports` to `port_owner`). Their hints are more accurate too: `ci_status`, `read_ci_log` and `project_health` say they reach the network, `run_tests` is no longer marked read only, and starting a project or adding a domain is no longer marked destructive.
+
+### Fixed
+- **The MCP helper no longer keeps using more memory.** While a coding agent was connected, `devtop mcp` held on to a little memory each time it checked a project's logs, and could reach several gigabytes after a day or two.
+- **A queue worker that fails a job is now a problem.** Laravel's `queue:work` keeps running when a job throws and only prints `… FAIL`, so Devtop missed it. Those lines (and the older `Failed:` form) now count as errors, and `wait_for_problem` returns with "A queue job failed: App\Jobs\SendInvoice".
 
 ## [1.0.2] – 2026-12-20
 

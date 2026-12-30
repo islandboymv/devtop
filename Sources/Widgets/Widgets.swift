@@ -376,7 +376,7 @@ struct GlanceView: View {
             header()
             Grid(horizontalSpacing: 20, verticalSpacing: 9) { GridRow { m[0]; m[1] }; GridRow { m[2]; m[3] } }
             Hairline()
-            if let saved = s.saved, !saved.isEmpty { Rows(items: Array(saved.prefix(s.alerts.isEmpty ? 4 : 3))) { ProjectRow(p: $0) } }
+            if let saved = s.saved, !saved.isEmpty { Rows(items: Array(saved.prefix(s.alerts.isEmpty ? 4 : 3))) { ProjectRow(p: $0, key: s.linkKey) } }
             else { Rows(items: Array(s.servers.prefix(3))) { ServerRow(v: $0) } }
             Spacer(minLength: 0)
             if let a = s.alerts.first { Hairline(); AlertRow(text: a, lines: 1) }
@@ -433,6 +433,9 @@ struct ServersView: View {
 private struct ProjectRow: View {
     let p: WidgetSnapshot.Saved
     var small = false
+    /// Added to Start, Stop and Open, so Devtop knows the buttons are its own widget's (see LinkKey).
+    var key: String?
+    private func act(_ verb: String) -> URL { link(verb, ["root": p.root].merging(key.map { ["key": $0] } ?? [:]) { a, _ in a }) }
     private var tone: Ink { switch p.state { case .stopped: .second; case .starting: .blue; case .part: .orange; case .running: .green; case .failing: .red } }
     var body: some View {
         let about = p.state == .running ? [p.address, small || p.memory == 0 ? nil : bytes(p.memory)].compactMap { $0 }.joined(separator: " · ") : p.note
@@ -440,9 +443,9 @@ private struct ProjectRow: View {
             // Small widgets are one link, so they have no buttons.
             if !small {
                 if p.up {
-                    if p.address != nil { Act(symbol: "safari", color: .text, url: link("visit", ["root": p.root]), label: "Open \(p.name)") }
-                    Act(symbol: "stop.fill", color: .red, url: link("stop", ["root": p.root]), label: "Stop \(p.name)")
-                } else if p.state == .stopped { Act(symbol: "play.fill", color: .green, url: link("start", ["root": p.root]), label: "Start \(p.name)") }
+                    if p.address != nil { Act(symbol: "safari", color: .text, url: act("visit"), label: "Open \(p.name)") }
+                    Act(symbol: "stop.fill", color: .red, url: act("stop"), label: "Stop \(p.name)")
+                } else if p.state == .stopped { Act(symbol: "play.fill", color: .green, url: act("start"), label: "Start \(p.name)") }
             }
         }
     }
@@ -454,7 +457,7 @@ struct ProjectsView: View {
     var body: some View {
         let f = forced ?? envFamily, s0 = s ?? .sample, small = f == .systemSmall, all = s0.savedCount ?? 0
         AnyView(ListWidget(header: Header(symbol: "folder.fill", color: .violet, title: "Projects", count: all == 0 ? nil : small ? "\(s0.savedUp ?? 0)/\(all)" : "\(s0.savedUp ?? 0) of \(all) running", date: s?.date, small: small),
-                           items: s0.saved ?? [], most: rows(f), family: f, empty: EmptyNote(text: "Add a project in Devtop\nto start it from here", symbol: "folder.badge.plus")) { ProjectRow(p: $0, small: small) })
+                           items: s0.saved ?? [], most: rows(f), family: f, empty: EmptyNote(text: "Add a project in Devtop\nto start it from here", symbol: "folder.badge.plus")) { ProjectRow(p: $0, small: small, key: s0.linkKey) })
     }
 }
 

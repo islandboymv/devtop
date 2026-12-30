@@ -93,7 +93,7 @@ public enum DevtopTools {
         let folder: [String: any Sendable] = ["type": "string", "description": "The folder you are working in; Devtop picks the project it belongs to."]
         let part: [String: any Sendable] = ["type": "string", "description": "One part of the project, such as web or api. Leave out for all of them."]
         return [
-            MCPTool("list_projects", "The developer's saved projects: each part with its command, port, whether it is running and its local domain. Also lists projects that are running without being saved.") { _ in
+            MCPTool("list_projects", "The developer's saved projects: each part with its command, port, whether it is running and its local domain. Also lists projects that are running without being saved. Call it first to learn the project and part names the other tools take; for every listening port, saved or not, use list_ports.") { _ in
                 listProjects(env)
             },
             MCPTool("start_project", "Start a saved project, or one part of it, the way the developer set it up (their ports, env and log files). Waits up to 30 seconds for its ports to open and says what happened. Ends with a cursor from before the start: pass it to wait_for_problem as `since` to hear about anything that went wrong while it started.",
@@ -103,7 +103,7 @@ public enum DevtopTools {
                 guard a.string("part") == nil, let note = (try? stack(a, env)).flatMap({ missingNote($0, env) }) else { return reply }
                 return note + "\n\n" + reply
             },
-            MCPTool("stop_project", "Stop a saved project, or one part of it, that Devtop is running. Ends with a cursor for wait_for_problem's `since`.",
+            MCPTool("stop_project", "Stop a saved project, or one part of it, that Devtop is running. For a server Devtop didn't start, use stop_port. Ends with a cursor for wait_for_problem's `since`.",
                     changes: true, properties: ["project": project, "folder": folder, "part": part]) { a in
                 try withCursor(env) { try control("stop", a, env) }
             },
@@ -114,13 +114,13 @@ public enum DevtopTools {
                     return try control("start", a, env)
                 }
             },
-            MCPTool("read_logs", "The latest output of a saved project's parts: what its servers printed, errors included.",
+            MCPTool("read_logs", "The latest output of a saved project's parts: what its servers printed, errors included. To wait for the next crash or error instead, use wait_for_problem; for traffic through a local domain, recent_requests.",
                     properties: ["project": project, "folder": folder, "part": part,
                                  "lines": ["type": "integer", "description": "How many lines from the end of each part. 80 when left out; at most 500."],
                                  "errors_only": ["type": "boolean", "description": "Only lines that look like errors."]]) { a in
                 try readLogs(a, env)
             },
-            MCPTool("find_problems", "What is wrong right now: ports used by the wrong project, clashes, servers stuck at high CPU or with growing memory, processes left behind, and why parts of saved projects failed to start.") { _ in
+            MCPTool("find_problems", "What is wrong right now: ports used by the wrong project, clashes, servers stuck at high CPU or with growing memory, processes left behind, and why parts of saved projects failed to start. Covers every project at once and changes nothing; for one project's setup (.env, packages, database), use project_health.") { _ in
                 findProblems(env)
             },
             MCPTool("wait_for_problem", "Wait until something goes wrong in a project, then say what: a part crashed or stopped unexpectedly, or printed a new error (with the lines around it and the likely cause). Use it after start_project, restart_project, or a change to code, .env or config, to see whether it broke something; also while the developer tries the app. Returns at once when a problem is already waiting after `since`. Ends after timeout_seconds with \"No new problems\", naming parts that are still starting (their port or health path not answering yet). Every answer ends with a cursor: pass it as `since` next time so problems in between aren't missed. After start_project, stop_project or restart_project, pass the cursor they returned.",
@@ -129,34 +129,34 @@ public enum DevtopTools {
                                  "since": ["type": "string", "description": "The cursor from the last wait_for_problem, start_project, stop_project or restart_project. Leave out to wait for problems from now on."]]) { a, call in
                 try waitForProblem(a, env, call)
             },
-            MCPTool("list_ports", "Every TCP port listening on this Mac: the process, its project, and which project the port registry gives it to.",
+            MCPTool("list_ports", "Every TCP port listening on this Mac: the process, its project, and which project the port registry gives it to. For one port, port_owner is quicker; for ports given out but not running, use port_registry.",
                     properties: ["project": ["type": "string", "description": "Only this project's ports."]]) { a in
                 listPorts(a.string("project"), env)
             },
-            MCPTool("port_owner", "What is listening on one port, and which project the registry gives it to.",
-                    properties: ["port": ["type": "integer"]], required: ["port"]) { a in
+            MCPTool("port_owner", "What is listening on one port, and which project the registry gives it to. Use it when a server says its port is already in use.",
+                    properties: ["port": ["type": "integer", "description": "The TCP port number, such as 8000."]], required: ["port"]) { a in
                 guard let p = a.int("port").flatMap(UInt16.init(exactly:)) else { throw ToolFailure("Give a port number.") }
                 return portOwner(p, env)
             },
             MCPTool("free_port", "A port that is free now and not given to another project in the developer's registry. Use it before adding a server or writing a port into .env or a config file.",
                     properties: ["from": ["type": "integer", "description": "Search from this port up. When left out: the registry's next free port for that kind, else 4000 for frontends and 8100 for backends."],
-                                 "kind": ["type": "string", "enum": ["frontend", "backend"]]]) { a in
+                                 "kind": ["type": "string", "enum": ["frontend", "backend"], "description": "Which range to take it from: frontend for web apps, backend for APIs and workers."]]) { a in
                 try freePort(a, env)
             },
-            MCPTool("stop_port", "Stop the server listening on a port, when it belongs to one of the developer's project folders. Won't touch Docker or anything outside a project. Ask the developer first unless you started it.",
-                    changes: true, properties: ["port": ["type": "integer"]], required: ["port"]) { a in
+            MCPTool("stop_port", "Stop the server listening on a port, when it belongs to one of the developer's project folders. Won't touch Docker or anything outside a project. Ask the developer first unless you started it. For a saved project's parts, use stop_project.",
+                    changes: true, properties: ["port": ["type": "integer", "description": "The TCP port the server listens on."]], required: ["port"]) { a in
                 guard let p = a.int("port").flatMap(UInt16.init(exactly:)) else { throw ToolFailure("Give a port number.") }
                 return try stopPort(p, env)
             },
-            MCPTool("list_domains", "Local domains (such as shop.test) Devtop serves with HTTPS, the port each sends to, and whether that port answers.") { _ in
+            MCPTool("list_domains", "Local domains (such as shop.test) Devtop serves with HTTPS, the port each sends to, and whether that port answers. To find out why one doesn't work, use test_domain.") { _ in
                 listDomains(env)
             },
-            MCPTool("recent_requests", "The latest requests through Devtop's local domains: method, path, status and time. Shows 500s and slow responses while testing.",
+            MCPTool("recent_requests", "The latest requests through Devtop's local domains: method, path, status and time. Shows 500s and slow responses while testing. For what a part printed, use read_logs.",
                     properties: ["domain": ["type": "string", "description": "Only this domain."],
                                  "failed_only": ["type": "boolean", "description": "Only responses of 400 and up, and errors."]]) { a in
                 try recentRequests(a)
             },
-            MCPTool("read_mail", "Email the developer's projects sent to Devtop's mail catcher (SMTP 127.0.0.1:8135): sign-up and password-reset messages, with their links and any verification code. Nothing reaches real inboxes. Ends with a cursor for wait_for_mail's `since`.",
+            MCPTool("read_mail", "Email the developer's projects sent to Devtop's mail catcher (SMTP 127.0.0.1:8135): sign-up and password-reset messages, with their links and any verification code. Nothing reaches real inboxes. For mail that hasn't arrived yet, use wait_for_mail; to check how one renders in mail apps, check_mail. Ends with a cursor for wait_for_mail's `since`.",
                     properties: mailFilters.merging(["count": ["type": "integer", "description": "How many, newest first. 5 when left out; at most 20."]]) { a, _ in a }) { a in
                 readMail(a, env)
             },
@@ -286,7 +286,7 @@ public enum DevtopTools {
         let chosen = try orphan.map { [StackPart(name: $0.part, command: "")] } ?? parts(st, a)
         var c = URLComponents(); c.scheme = "devtop"; c.host = verb
         c.queryItems = [URLQueryItem(name: "root", value: st.root)] + (a.string("part").map { _ in [URLQueryItem(name: "part", value: chosen[0].name)] } ?? [])
-        guard let url = c.url, env.ask(url) else { throw ToolFailure("Couldn't reach the Devtop app. Is it installed in Applications?") }
+        guard let url = LinkKey.signed(c), env.ask(url) else { throw ToolFailure("Couldn't reach the Devtop app. Is it installed in Applications?") }
         let ports = chosen.compactMap(\.port), want = verb == "start"
         let label = st.name + (a.string("part") != nil ? " · \(chosen[0].name)" : "")
         // One part started on its own doesn't start what it starts after: say so when that isn't running.

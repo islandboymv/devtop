@@ -104,6 +104,9 @@ public struct WidgetSnapshot: Codable, Sendable, Equatable {
     public var links: [PublicLink]?
     /// nil until the folders were read, so a widget never says all is saved before anyone looked.
     public var unsaved: [Unsaved]?, gitOff: Bool?
+    /// The key the widgets' Start, Stop and Open buttons add to their links (see LinkKey). Only programs on this Mac
+    /// can read this file; a web page can't.
+    public var linkKey: String?
     public init(date: Date, cpu: Double, memoryUsed: UInt64, memoryTotal: UInt64, pressure: Int, servers: [Server], projects: [Project], alerts: [String], agents: [Agent] = []) {
         self.date = date; self.cpu = cpu; self.memoryUsed = memoryUsed; self.memoryTotal = memoryTotal; self.pressure = pressure
         self.servers = servers; self.projects = projects; self.alerts = alerts; self.agents = agents

@@ -278,6 +278,8 @@ public enum StackSuggest {
         } else if out.isEmpty, fm.fileExists(atPath: root + "/bin/rails") {
             let p = take(["rails", "backend", "web", "app"], api: true)
             out.append(.init(name: "web", command: "bin/rails server" + (p.map { " -p \($0)" } ?? ""), port: p))
+            // Sidekiq runs jobs in a process of its own; without it they sit in Redis forever.
+            if usesSidekiq(root) { out.append(.init(name: "worker", command: "bundle exec sidekiq")) }
         }
         if out.isEmpty, ["compose.yaml", "compose.yml", "docker-compose.yml", "docker-compose.yaml"].contains(where: { fm.fileExists(atPath: root + "/" + $0) }) {
             out.append(.init(name: "containers", command: "docker compose up"))
@@ -427,6 +429,15 @@ public enum StackSuggest {
                 let x = l.trimmingCharacters(in: .whitespaces)
                 return x.contains(mark) && !x.hasPrefix("//") && !x.hasPrefix("*") && !x.hasPrefix("#")
             }
+        }
+    }
+
+    /// Whether a Ruby app asks for Sidekiq in its Gemfile or has it in its Gemfile.lock. Comments don't count, nor do
+    /// other gems with its name in theirs: opentelemetry-instrumentation-sidekiq comes without Sidekiq itself.
+    static func usesSidekiq(_ dir: String) -> Bool {
+        let files = [("Gemfile", #"(?m)^\s*gem[\s(]+["']sidekiq"#), ("Gemfile.lock", #"(?m)^ +sidekiq \("#)]
+        return files.contains { f, mark in
+            (try? String(contentsOfFile: dir + "/" + f, encoding: .utf8))?.range(of: mark, options: .regularExpression) != nil
         }
     }
 

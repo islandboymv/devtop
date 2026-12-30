@@ -13,7 +13,7 @@ extension DevtopTools {
                     changes: true, properties: ["project": project, "folder": folder,
                                                 "part": ["type": "string", "description": "Only this part, as review_projects names it. Leave out for all."],
                                                 "not_needed": ["type": "boolean", "description": "Don't add it; stop mentioning it."]]) { a in try addMissing(a, env) },
-            MCPTool("git_status", "Each repository of a project: its branch, what is to push or pull, changed files, and the latest commit. In a monorepo, also which apps changed. Reads only what is on this Mac; nothing is fetched.",
+            MCPTool("git_status", "Each repository of a project: its branch, what is to push or pull, changed files, and the latest commit. In a monorepo, also which apps changed. Reads only what is on this Mac; nothing is fetched. For GitHub Actions and deploys, use ci_status.",
                     properties: ["project": project, "folder": folder]) { a in try gitStatus(a, env) },
             MCPTool("ci_status", "A project's CI/CD on GitHub: what runs now and the step it is on, how each workflow's latest run ended and where a failed one stopped, what other services (Vercel) said, and the branch's pull request; then where the project goes live (servers over SSH, Vercel, Railway, Fly, Firebase, Expo EAS…) and the public addresses its web server config serves. Use it after a push. Asks GitHub through the developer's gh.",
                     properties: ["project": project, "folder": folder, "repository": repo]) { a in try ciStatus(a, env) },

@@ -26,7 +26,7 @@ extension DevtopTools {
                                                 "part": ["type": "string", "description": "The part of the project the domain is for, such as web or api."]]) { a in
                 try addDomains(a, env)
             },
-            MCPTool("remove_domain", "Remove a local domain from Devtop. The app it pointed at keeps running.",
+            MCPTool("remove_domain", "Remove a local domain from Devtop. The app it pointed at keeps running. list_domains gives the names.",
                     changes: true, properties: ["domain": domain], required: ["domain"]) { a in
                 try removeDomain(a)
             },
@@ -50,7 +50,7 @@ extension DevtopTools {
                                                 "switch_transport": ["type": "boolean", "description": "Also set a transport setting that isn't SMTP (MAIL_TRANSPORT, MAIL_DRIVER, MAILER, EMAIL_BACKEND…) to SMTP."]]) { a in
                 try connectMail(a, env)
             },
-            MCPTool("check_env", "Is the project's .env complete? For each part: settings its .env.example names that .env lacks, empty settings, ones still holding the example's placeholder, and runtime versions (node, php…) that don't match what the project asks for. Only key names are shown, never values.",
+            MCPTool("check_env", "Is the project's .env complete? For each part: settings its .env.example names that .env lacks, empty settings, ones still holding the example's placeholder, and runtime versions (node, php…) that don't match what the project asks for. Only key names are shown, never values. fill_env_from_example adds the missing ones; project_health also checks packages, databases and ports.",
                     properties: ["project": project, "folder": folder, "part": part]) { a in
                 try checkEnv(a, env)
             },

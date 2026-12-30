@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<base href="/">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A Laravel Valet alternative with a window, for any stack · Devtop</title>
+<meta name="description" content="Laravel Valet is fast and minimal. Here is how Devtop compares on a Mac: .test domains with HTTPS, queue workers and front ends that start with the site, mail and databases, and how to keep Valet alongside.">
+<link rel="stylesheet" href="guide.css">
+</head>
+<body>
+<nav></nav>
+<main>
+<h1>A Laravel Valet alternative, for when a site is more than PHP</h1>
+<p class="lead">Valet made <code>.test</code> domains on a Mac effortless. It is also deliberately minimal: it serves sites, and the rest is up to you. If you find yourself opening four terminal tabs before you can work, here is how Devtop compares.</p>
+
+<h2>What Valet does well</h2>
+<ul>
+<li><strong>Fast and invisible.</strong> Valet runs nginx in the background and uses dnsmasq to send every <code>*.test</code> name to your sites. Park a folder and each project in it has an address.</li>
+<li><strong>HTTPS and sharing.</strong> <code>valet secure</code> serves a site over HTTPS, <code>valet share</code> puts it on a public link through ngrok, Expose or cloudflared, and <code>valet proxy</code> points a <code>.test</code> name at any local port.</li>
+<li><strong>PHP versions per site</strong> with <code>valet isolate</code>, and drivers for many PHP frameworks and CMSs.</li>
+<li><strong>Free and open source.</strong> It installs with Homebrew PHP and Composer, and lives in the terminal.</li>
+</ul>
+
+<h2>Where Devtop is different</h2>
+<ul>
+<li><strong>It runs the processes, not only the site.</strong> Valet serves PHP through nginx. The queue worker, the scheduler, Vite and a separate front end are still yours to start. Devtop starts all of a project's parts together, in order, each on a fixed port, and restarts one when it crashes if you ask it to.</li>
+<li><strong>Any stack.</strong> Next.js, Nuxt, Rails, Django, FastAPI, Express, Go and Docker containers are first-class projects, not just a proxy target.</li>
+<li><strong>A window, when you want one.</strong> Every project with its status, memory and branch, one searchable log for all its parts, a notification with the last log lines when something stops, and ⌘K to find any project, port or process. There is a command line too: <code>devtop start shop</code>, <code>devtop logs shop -f</code>.</li>
+<li><strong>The extras included.</strong> A mail catcher, PostgreSQL, MySQL, MariaDB and Redis servers, <code>dump()</code> output, test results, Git and CI are all in the same free, MIT-licensed app.</li>
+<li><strong>Tools for coding agents.</strong> A built-in MCP server lets Claude Code, Codex or Cursor start a project, read its logs and hear when it crashes.</li>
+</ul>
+<p>What Devtop doesn't do: it doesn't install PHP or switch PHP versions per site. Keep using Homebrew's PHP, as Valet does.</p>
+
+<h2>Keep Valet alongside</h2>
+<p>Devtop's local domains are made to coexist with Valet. Its names answer on their own loopback address, so Valet's nginx keeps ports 80 and 443 on <code>127.0.0.1</code>, and Devtop never writes the <code>/etc/resolver/test</code> file Valet uses. It adds one resolver file per name it serves, and its setup tells you if another tool already owns a name. You can move projects over one at a time.</p>
+
+<h2>Which to pick</h2>
+<ul>
+<li><strong>Stay with Valet</strong> if you work in the terminal, your sites are PHP, and serving them is all you need.</li>
+<li><strong>Try Devtop</strong> if a project is several processes, you also run non-PHP apps, or you'd like logs, mail and databases in one place without extra setup.</li>
+</ul>
+
+<div class="devtop">
+<h2>Try Devtop</h2>
+<p>Devtop is a free, open-source Mac app for macOS 14 or later, on Apple silicon and Intel.</p>
+<p>Get it with <code>brew tap islandboymv/tap &amp;&amp; brew trust islandboymv/tap &amp;&amp; brew install --cask devtop</code>, or <a href="install.html">download it</a>.</p>
+<img src="images/domains.png" alt="Devtop's Domains screen: shop.test, api.test and other local addresses, each with HTTPS and its status" loading="lazy" width="1600" height="1050">
+</div>
+
+<p class="more"><a href="guides/">All guides</a> · <a href="guides/laravel-herd-alternative">A Laravel Herd alternative</a> · <a href="guides/https-test-domains">Local HTTPS .test domains</a></p>
+</main>
+<footer></footer>
+</body>
+</html>
