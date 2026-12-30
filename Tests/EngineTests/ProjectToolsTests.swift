@@ -105,6 +105,23 @@ final class ProjectToolsTests: XCTestCase {
         XCTAssertThrowsError(try DevtopTools.updateProject(["project": "bakery", "part": "queue", "restart_on_change": "yes"], env()))
     }
 
+    func testWatchIgnoreCanBeChangedPerPart() throws {
+        let root = bakery()
+        _ = try DevtopTools.addProject(["path": root, "parts": [["name": "queue", "command": "node worker.js"]]], env())
+        _ = try DevtopTools.updateProject(["project": "bakery", "parts": [
+            ["part": "queue", "watch_ignore": ["./tests/output/"]],
+            ["part": "worker", "command": "node other.js", "watch_ignore": ["reports"]]
+        ]], env())
+        XCTAssertEqual(StackFile.load()[0].parts.map(\.watchIgnore), [["tests/output"], ["reports"]])
+        _ = try DevtopTools.updateProject(["project": "bakery", "part": "queue", "watch_ignore": ["artifacts"]], env())
+        XCTAssertEqual(StackFile.load()[0].parts[0].watchIgnore, ["artifacts"])
+        XCTAssertThrowsError(try DevtopTools.updateProject(["project": "bakery", "part": "queue", "watch_ignore": "reports"], env()))
+        XCTAssertThrowsError(try DevtopTools.updateProject(["project": "bakery", "part": "queue", "watch_ignore": ["../outside"]], env()))
+        _ = try DevtopTools.updateProject(["project": "bakery", "part": "queue", "watch_ignore": []], env())
+        XCTAssertNil(StackFile.load()[0].parts[0].watchIgnore)
+        XCTAssertEqual(StackFile.load()[0].parts[1].watchIgnore, ["reports"])
+    }
+
     func testARunningProjectIsNotRemoved() throws {
         let root = bakery()
         _ = try DevtopTools.addProject(["path": root], env())

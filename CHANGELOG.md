@@ -4,6 +4,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+- **Ignore extra folders when restarting on code changes.** Set `watch_ignore` on a part with `add_project` or `update_project` so files written by tests or other tools don't restart it. Use paths relative to the part's folder, or `[]` to clear the list.
+
 ## [1.0.4] – 2026-12-31
 
 ### Added

@@ -86,12 +86,13 @@ Restart a running part to pick up changes.
 | `env` | Sets variables for this part only. Use `null` to remove a key. | `{"LOG_LEVEL":"debug","TRACE":null}` |
 | `trust_devtop_ca` | Lets this part trust Devtop's local HTTPS certificate authority. | `true` |
 | `restart_on_change` | Restarts the part when its code changes while the Devtop window is open. | `true` |
+| `watch_ignore` | Replaces the extra folders ignored on code changes, relative to the part's folder. | `["tests/output", "reports"]` |
 | `remove` | Removes the named part from the project. | `true` |
 | `stop` | With `remove`, stops a running part first. | `true` |
 | `auto_start` | Starts the whole project at login. | `true` |
 | `auto_restart` | Restarts a part if it crashes. Applies to the whole project. | `false` |
 
-Use `[]` to clear `extra_ports`, `after` or `wait_for_port`. To edit several parts together,
+Use `[]` to clear `extra_ports`, `after`, `wait_for_port` or `watch_ignore`. To edit several parts together,
 pass `parts` instead of `part`, for example `{"project":"shop","parts":[{"part":"web","port":3001},{"part":"api","port":8080}]}`.
 Devtop applies these changes in order and saves them only if all succeed.
 

@@ -15,6 +15,17 @@ final class CodeWatchTests: XCTestCase {
         }
     }
 
+    func testExtraIgnoredFoldersAreRelativeToThePart() {
+        let ignore = ["tests/output", "reports/"]
+        XCTAssertFalse(CodeWatch.counts("tests/output/data.json", watchIgnore: ignore))
+        XCTAssertFalse(CodeWatch.counts("reports/daily/index.html", watchIgnore: ignore))
+        XCTAssertFalse(CodeWatch.counts("reports", watchIgnore: ignore))
+        XCTAssertTrue(CodeWatch.counts("reports-src/index.html", watchIgnore: ignore))
+        XCTAssertTrue(CodeWatch.counts("tests/output-source/main.js", watchIgnore: ignore))
+        XCTAssertTrue(CodeWatch.counts("src/tests/output/main.js", watchIgnore: ignore))
+        XCTAssertTrue(CodeWatch.counts("tests/output/data.json"))
+    }
+
     func testTheQueueCommandFollowsTheSetting() {
         XCTAssertEqual(LaravelJobs.watched("php artisan queue:listen --tries=1", true), "php artisan queue:work --tries=1")
         XCTAssertEqual(LaravelJobs.watched("php artisan queue:work --tries=1", false), "php artisan queue:listen --tries=1")
@@ -35,13 +46,15 @@ final class CodeWatchTests: XCTestCase {
         let fm = FileManager.default
         try fm.createDirectory(atPath: dir + "/app", withIntermediateDirectories: true)
         try fm.createDirectory(atPath: dir + "/storage/logs", withIntermediateDirectories: true)
+        try fm.createDirectory(atPath: dir + "/reports", withIntermediateDirectories: true)
         defer { try? fm.removeItem(atPath: dir) }
         let real = dir // under /var, which is a link to /private/var: the watcher must still match
         let told = expectation(description: "told"); told.assertForOverFulfill = true
         let calls = Locked<[[String]]>([])
-        let watch = CodeWatch(path: real, settle: 0.5) { files in calls.with { $0.append(files) }; told.fulfill() }
+        let watch = CodeWatch(path: real, watchIgnore: ["reports"], settle: 0.5) { files in calls.with { $0.append(files) }; told.fulfill() }
         Thread.sleep(forTimeInterval: 0.5) // the stream starts from now
         fm.createFile(atPath: real + "/storage/logs/laravel.log", contents: Data("noise".utf8))
+        fm.createFile(atPath: real + "/reports/data.json", contents: Data("noise".utf8))
         fm.createFile(atPath: real + "/app/Job.php", contents: Data("<?php".utf8))
         fm.createFile(atPath: real + "/app/Other.php", contents: Data("<?php".utf8))
         wait(for: [told], timeout: 5)

@@ -6,6 +6,7 @@ import Foundation
 /// count, so a worker isn't restarted by its own output. Several changes close together are told once.
 public final class CodeWatch: @unchecked Sendable {
     public let path: String
+    public let watchIgnore: [String]
     private let changed: @Sendable ([String]) -> Void
     private let queue = DispatchQueue(label: "devtop.codewatch")
     private var stream: FSEventStreamRef?
@@ -16,8 +17,8 @@ public final class CodeWatch: @unchecked Sendable {
     /// The folder as given and as the file system names it (FSEvents reports real paths, such as /private/var/…).
     private let bases: [String]
 
-    public init(path: String, settle: Double = 1.0, changed: @escaping @Sendable ([String]) -> Void) {
-        self.path = path; self.changed = changed; self.settle = settle
+    public init(path: String, watchIgnore: [String] = [], settle: Double = 1.0, changed: @escaping @Sendable ([String]) -> Void) {
+        self.path = path; self.watchIgnore = watchIgnore; self.changed = changed; self.settle = settle
         let real = realpath(path, nil).map { p in defer { free(p) }; return String(cString: p) } ?? path
         bases = Array(Set([path, real])).map { $0.hasSuffix("/") ? $0 : $0 + "/" }
         var context = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(self).toOpaque(), retain: nil, release: nil, copyDescription: nil)
@@ -46,7 +47,7 @@ public final class CodeWatch: @unchecked Sendable {
         let code = paths.compactMap { p -> String? in
             guard let base = bases.first(where: { p.hasPrefix($0) }) else { return nil }
             let rel = String(p.dropFirst(base.count))
-            return Self.counts(rel) ? rel : nil
+            return Self.counts(rel, watchIgnore: watchIgnore) ? rel : nil
         }
         guard !code.isEmpty else { return }
         seen.append(contentsOf: code)
@@ -68,8 +69,13 @@ public final class CodeWatch: @unchecked Sendable {
     static let ignoredPrefixes = ["bootstrap/cache/", "public/build/", "public/hot", "public/storage", "database/database.sqlite"]
 
     /// Whether a change at this path (relative to the watched folder) is a change to the code.
-    public static func counts(_ rel: String) -> Bool {
+    public static func counts(_ rel: String, watchIgnore: [String] = []) -> Bool {
         guard !rel.isEmpty else { return false }
+        // FSEvents can report a symlink itself. Match that name and its children, never a sibling like reports-src.
+        for folder in watchIgnore {
+            let prefix = folder.hasSuffix("/") ? folder : folder + "/"
+            if rel.hasPrefix(prefix) || rel == prefix.dropLast() { return false }
+        }
         if ignoredPrefixes.contains(where: { rel.hasPrefix($0) }) { return false }
         let parts = rel.split(separator: "/").map(String.init)
         guard let file = parts.last else { return false }

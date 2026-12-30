@@ -17,6 +17,8 @@ extension DevtopTools {
                                                "description": "Let this part's own server code trust Devtop's local HTTPS when it calls a local domain itself (an SSO issuer, a webhook), through its environment only: Node gets NODE_EXTRA_CA_CERTS; PHP gets PHP_INI_SCAN_DIR (and Herd's own variable) adding a Devtop .ini that points curl.cainfo and openssl.cafile at a bundle of the system's roots and Devtop's certificate authority; Python gets SSL_CERT_FILE and REQUESTS_CA_BUNDLE naming that bundle. php.ini and the project's files aren't changed. false takes it all off."]
         let watch: [String: any Sendable] = ["type": "boolean",
                                              "description": "Restart it whenever the code in its folder changes (vendor, node_modules, storage, logs and builds aside), while Devtop's window is open. For workers that load the code once, such as Laravel's queue:work or Horizon: a Laravel queue:listen part becomes queue:work, which is faster, and goes back to queue:listen when this is turned off."]
+        let watchIgnore: [String: any Sendable] = ["type": "array", "items": ["type": "string"] as [String: any Sendable],
+                                                   "description": "Extra folders to ignore when restarting on code changes, relative to this part's folder. Replaces the previous list. Use [] to clear it."]
         let partSpec: [String: any Sendable] = [
             "type": "object",
             "properties": [
@@ -26,7 +28,7 @@ extension DevtopTools {
                 "port": ["type": "integer", "description": "The port it listens on, if it is a server."],
                 "health": ["type": "string", "description": "A path that answers once it is ready, such as /up."],
                 "extra_ports": extraPorts, "after": after, "wait_for_port": waitFor, "env": envSpec, "trust_devtop_ca": trustCA,
-                "restart_on_change": watch,
+                "restart_on_change": watch, "watch_ignore": watchIgnore,
             ] as [String: any Sendable],
             "required": ["name", "command"],
         ]
@@ -39,7 +41,7 @@ extension DevtopTools {
             "extra_ports": extraPorts.merging(["description": "Its extra ports, replacing the ones it has; [] for none."]) { $1 },
             "after": after.merging(["description": "The parts it starts after, replacing the ones it has; [] for none. A part of this project by name, or of another saved project as project:part (the project as list_projects names it): that one is started first when it isn't running."]) { $1 },
             "wait_for_port": waitFor.merging(["description": "Ports it waits for before starting, replacing the ones it has; [] for none."]) { $1 },
-            "env": envSpec, "trust_devtop_ca": trustCA, "restart_on_change": watch,
+            "env": envSpec, "trust_devtop_ca": trustCA, "restart_on_change": watch, "watch_ignore": watchIgnore,
             "remove": ["type": "boolean", "description": "Remove this part. A running part is refused unless stop is true."] as [String: any Sendable],
             "stop": ["type": "boolean", "description": "With remove: stop the part first when it is running (as stop_project does), wait until it has exited, then remove it."] as [String: any Sendable],
         ]
@@ -139,7 +141,7 @@ extension DevtopTools {
 
     /// The fields one change to a part takes, at the top level of update_project or in each entry of `parts`.
     static let changeKeys: Set<String> = ["part", "command", "port", "part_folder", "health", "extra_ports", "after", "wait_for_port",
-                                          "env", "trust_devtop_ca", "restart_on_change", "remove", "stop"]
+                                          "env", "trust_devtop_ca", "restart_on_change", "watch_ignore", "remove", "stop"]
 
     static func updateProject(_ a: [String: Any], _ env: Env) throws -> String {
         var st = try stack(a, env)
@@ -250,6 +252,7 @@ extension DevtopTools {
         spec["port"] = a["port"]; spec["folder"] = a["part_folder"]; spec["health"] = a["health"]
         spec["extra_ports"] = a["extra_ports"]; spec["after"] = a["after"]; spec["wait_for_port"] = a["wait_for_port"]
         spec["env"] = a["env"]; spec["trust_devtop_ca"] = a["trust_devtop_ca"]; spec["restart_on_change"] = a["restart_on_change"]
+        spec["watch_ignore"] = a["watch_ignore"]
         st.parts.append(try part(from: spec, root: st.root))
         return "Added \(name) to \(st.name)."
     }
@@ -326,7 +329,7 @@ extension DevtopTools {
         return p
     }
 
-    /// extra_ports, after and wait_for_port, when given: each replaces what the part had; an empty list clears it.
+    /// extra_ports, after, wait_for_port and watch_ignore, when given: each replaces what the part had; an empty list clears it.
     static func lists(_ d: [String: Any], into p: inout StackPart, root: String? = nil) throws {
         func ints(_ key: String) throws -> [UInt16]? {
             guard let raw = d[key], !(raw is NSNull) else { return nil }
@@ -338,6 +341,17 @@ extension DevtopTools {
         }
         if let e = try ints("extra_ports") { var seen = Set<UInt16>(); let kept = e.filter { $0 != p.port && seen.insert($0).inserted }; p.extraPorts = kept.isEmpty ? nil : kept }
         if let w = try ints("wait_for_port") { p.waitFor = w.isEmpty ? nil : w }
+        if let raw = d["watch_ignore"], !(raw is NSNull) {
+            guard let list = raw as? [String] else { throw ToolFailure("Give watch_ignore as a list of folders.") }
+            let folders = try list.map { folder in
+                let parts = folder.split(separator: "/").filter { $0 != "." }
+                guard !folder.hasPrefix("/"), !parts.isEmpty, !parts.contains("..") else {
+                    throw ToolFailure("Give watch_ignore folders relative to the part's folder.")
+                }
+                return parts.joined(separator: "/")
+            }
+            p.watchIgnore = folders.isEmpty ? nil : folders
+        }
         if let raw = d["restart_on_change"], !(raw is NSNull) {
             guard let on = (raw as? NSNumber)?.boolValue else { throw ToolFailure("Give restart_on_change as true or false.") }
             p.watch = on ? true : nil

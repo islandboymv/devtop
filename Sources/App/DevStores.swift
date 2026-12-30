@@ -174,13 +174,18 @@ final class Watchers: @unchecked Sendable {
     @Published var codeRestarts: [String: (count: Int, files: [String])] = [:]
     /// Starts and stops watchers to match the saved parts. Cheap when nothing changed, so it runs on every tick.
     func syncWatchers() {
-        var want: [String: String] = [:]
+        var want: [String: (path: String, ignore: [String])] = [:]
         if !Demo.on {
-            for st in stacks { for p in st.parts where p.watch == true { want[st.root + "|" + p.name] = p.folder.isEmpty ? st.root : st.root + "/" + p.folder } }
+            for st in stacks {
+                for p in st.parts where p.watch == true {
+                    let dir = p.folder.isEmpty ? st.root : st.root + "/" + p.folder
+                    want[st.root + "|" + p.name] = (dir, p.watchIgnore ?? [])
+                }
+            }
         }
-        for k in watchers.keys where want[k] != watchers[k]?.path { watchers[k] = nil }
-        for (k, dir) in want where watchers[k] == nil {
-            watchers[k] = CodeWatch(path: dir) { [weak self] files in
+        for (k, watch) in watchers where want[k]?.path != watch.path || want[k]?.ignore != watch.watchIgnore { watchers[k] = nil }
+        for (k, config) in want where watchers[k] == nil {
+            watchers[k] = CodeWatch(path: config.path, watchIgnore: config.ignore) { [weak self] files in
                 DispatchQueue.main.async { MainActor.assumeIsolated { self?.codeChanged(k, files) } }
             }
         }
