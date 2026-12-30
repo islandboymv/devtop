@@ -7,6 +7,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ### Added
 - **A Sidekiq worker for Rails apps.** When you add a Rails project without a `Procfile` and its Gemfile has `sidekiq`, Devtop now suggests a `worker` part that runs `bundle exec sidekiq` beside the web server. Before, background jobs waited in Redis forever.
 
+### Fixed
+- **A push that only needs a pull first says so.** When a commit's hash or a folder's name happened to contain 403, Devtop said the remote didn't accept the sign-in.
+
 ## [1.0.3] – 2026-12-23
 
 ### Security

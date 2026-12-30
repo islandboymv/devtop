@@ -27,7 +27,8 @@ public struct GitProblem: Error, LocalizedError, Sendable, Equatable {
             return p(.overwrites, "Your changes are in the way.", "\(files.isEmpty ? "Some files" : files.count == 1 ? files[0] : "\(files.count) files") changed here and there too. Commit your changes first, or leave them on this branch.", files)
         }
         if has("host key verification failed") { return p(.signIn, "This Mac hasn't connected to that server before.", "Run “git fetch” once in Terminal and answer yes if you trust it.") }
-        if has("permission denied (publickey", "authentication failed", "could not read username", "could not read password", "invalid username or", "terminal prompts disabled", "support for password authentication was removed", "repository not found", "http basic: access denied", "403") {
+        if has("permission denied (publickey", "authentication failed", "could not read username", "could not read password", "invalid username or", "terminal prompts disabled", "support for password authentication was removed", "repository not found", "http basic: access denied")
+            || l.range(of: #"\b(error|http|status|code)[: ]+403\b"#, options: .regularExpression) != nil { // a bare 403 can be part of a commit hash or a path
             return p(.signIn, "The remote didn't accept the sign-in.", "Devtop uses the git sign-in already on this Mac. Run “git fetch” once in Terminal (or “gh auth login” for GitHub), and check that this account can open the repository.")
         }
         if has("could not resolve host", "could not connect", "connection timed out", "connection refused", "network is unreachable", "operation timed out", "failed to connect", "unable to access") {
