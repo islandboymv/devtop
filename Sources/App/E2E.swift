@@ -360,7 +360,7 @@ import SwiftUI
 
         let shell = spawn("/bin/zsh", ["-fc", "zmodload zsh/zselect; zselect -t 6000"], cwd: proj), srv = spawn(py, ["-m", "http.server", "8194", "--bind", "127.0.0.1"], cwd: proj)
         check(await until(8) { self.proc(shell.processIdentifier)?.projectRoot?.hasSuffix("e2e-proj") == true && self.proc(srv.processIdentifier)?.projectRoot != nil }, "project stop: both seen")
-        let root = proc(srv.processIdentifier)!.projectRoot!
+        let root = proc(srv.processIdentifier)?.projectRoot ?? "none" // no project is found when the checkout is in a temporary folder
         check(root.hasSuffix("e2e-proj"), "project stop: correct project", root)
         if root.hasSuffix("e2e-proj") {
             let before = Set(model.live.snapshot!.procs.filter { $0.projectRoot != nil && $0.projectRoot != root && $0.name == "zsh" }.map(\.key))
@@ -368,8 +368,8 @@ import SwiftUI
             check(await until(6) { !srv.isRunning }, "project stop: server ends")
             check(shell.isRunning, "project stop: shell is left alone")
             check(before.allSatisfy { Stop.alive($0) }, "project stop: other projects untouched")
-            shell.terminate()
         }
+        shell.terminate()
         alerts = []; model.stop([proc(getpid())!], what: "self", force: true)
         check(alerts == ["Nothing to stop"], "stop: refuses to stop itself", "\(alerts)")
         if let l = proc(1) { alerts = []; model.stop([l], what: "launchd", force: true); check(alerts == ["Nothing to stop"], "stop: refuses launchd") }
