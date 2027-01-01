@@ -144,6 +144,20 @@ Ideas, bug reports and pull requests are all welcome.
 
 The [roadmap](docs/ROADMAP.md) lists what's planned and where help is most useful.
 
+## Contributors
+
+Devtop's MVPs: they saw something it could do better, and sent the code.
+
+<table><tr>
+<td align="center" valign="top" width="20%"><a href="https://github.com/guirbmuller"><img src="site/people/guirbmuller.jpg" width="96" height="96" alt="guirbmuller"><br><b>guirbmuller</b></a><br><a href="https://github.com/islandboymv/devtop/pull/40"><sub>Port lists that say what they kept</sub></a></td>
+<td align="center" valign="top" width="20%"><a href="https://github.com/joencrypts"><img src="site/people/joencrypts.jpg" width="96" height="96" alt="joencrypts"><br><b>joencrypts</b></a><br><a href="https://github.com/islandboymv/devtop/pull/38"><sub>Folders to ignore when restarting on code changes</sub></a></td>
+<td align="center" valign="top" width="20%"><a href="https://github.com/peakaton"><img src="site/people/peakaton.jpg" width="96" height="96" alt="peakaton"><br><b>peakaton</b></a><br><a href="https://github.com/islandboymv/devtop/pull/41"><sub>Restart on code changes, set in <code>.devtop.yaml</code></sub></a></td>
+<td align="center" valign="top" width="20%"><a href="https://github.com/Jalmusta"><img src="site/people/Jalmusta.jpg" width="96" height="96" alt="Jalmusta"><br><b>Jalmusta</b></a><br><a href="https://github.com/islandboymv/devtop/pull/33"><sub>Sidekiq workers for Rails apps</sub></a></td>
+<td align="center" valign="top" width="20%"><a href="https://github.com/wilsonccccc"><img src="site/people/wilsonccccc.jpg" width="96" height="96" alt="wilsonccccc"><br><b>wilsonccccc</b></a><br><a href="https://github.com/islandboymv/devtop/pull/22"><sub>Devtop’s listing badge in the MCP Index</sub></a></td>
+</tr></table>
+
+Ideas from David Balbino and Jan Sytze Heegstra became features too, and local domains grew out of LocalDock by Aseel Shareef. Want to join them? Start with [Contributing](#contributing).
+
 ## Support Devtop
 
 Devtop is free and open source. If it saves you time, star the repository, tell a friend, or [report what could be better](https://github.com/islandboymv/devtop/issues). Ideas are welcome in [Discussions](https://github.com/islandboymv/devtop/discussions).

@@ -122,6 +122,20 @@ open dist/Devtop.app
 
 [路线图](docs/ROADMAP.md) 列出了计划中的功能，以及最需要帮助的地方。
 
+## 贡献者
+
+Devtop 的 MVP：他们发现了可以改进的地方，并提交了代码。
+
+<table><tr>
+<td align="center" valign="top" width="20%"><a href="https://github.com/guirbmuller"><img src="site/people/guirbmuller.jpg" width="96" height="96" alt="guirbmuller"><br><b>guirbmuller</b></a><br><a href="https://github.com/islandboymv/devtop/pull/40"><sub>导入端口列表时说明保留了哪些端口</sub></a></td>
+<td align="center" valign="top" width="20%"><a href="https://github.com/joencrypts"><img src="site/people/joencrypts.jpg" width="96" height="96" alt="joencrypts"><br><b>joencrypts</b></a><br><a href="https://github.com/islandboymv/devtop/pull/38"><sub>代码变更自动重启时可忽略的文件夹</sub></a></td>
+<td align="center" valign="top" width="20%"><a href="https://github.com/peakaton"><img src="site/people/peakaton.jpg" width="96" height="96" alt="peakaton"><br><b>peakaton</b></a><br><a href="https://github.com/islandboymv/devtop/pull/41"><sub>在 <code>.devtop.yaml</code> 中设置代码变更后自动重启</sub></a></td>
+<td align="center" valign="top" width="20%"><a href="https://github.com/Jalmusta"><img src="site/people/Jalmusta.jpg" width="96" height="96" alt="Jalmusta"><br><b>Jalmusta</b></a><br><a href="https://github.com/islandboymv/devtop/pull/33"><sub>Rails 应用的 Sidekiq 后台任务</sub></a></td>
+<td align="center" valign="top" width="20%"><a href="https://github.com/wilsonccccc"><img src="site/people/wilsonccccc.jpg" width="96" height="96" alt="wilsonccccc"><br><b>wilsonccccc</b></a><br><a href="https://github.com/islandboymv/devtop/pull/22"><sub>MCP Index 收录徽章</sub></a></td>
+</tr></table>
+
+David Balbino 和 Jan Sytze Heegstra 的想法也变成了功能，本地域名则源自 Aseel Shareef 的 LocalDock。想加入他们？请看[参与贡献](#参与贡献)。
+
 ## 支持 Devtop
 
 Devtop 免费且开源。如果它帮你节省了时间，欢迎为仓库点星、推荐给朋友，或[告诉我们哪里可以做得更好](https://github.com/islandboymv/devtop/issues)。想法可以在 [Discussions](https://github.com/islandboymv/devtop/discussions) 中分享。
