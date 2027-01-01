@@ -45,6 +45,14 @@ enum WhatsNew {
     static let fixesOnly: Set<String> = ["1.0.1", "1.0.3"]
 
     static let entries: [WhatsNewEntry] = [
+        WhatsNewEntry(version: "1.0.5", date: "2027-01-01", highlights: [
+            WhatsNewHighlight(symbol: "arrow.clockwise", tint: Theme.network, title: "Restart on code changes, set up in the project",
+                              text: "Add restart_on_change: true to a part in .devtop.yaml and it's switched on for everyone who adds the project. Agents can also tell a part which folders to ignore, such as test reports.",
+                              screen: .projects),
+            WhatsNewHighlight(symbol: "checklist", tint: Theme.cpu, title: "Port lists that disagree",
+                              text: "Import a port list or restore a backup that gives one of your ports to another project, and Devtop keeps yours and tells you which ports those are.",
+                              screen: .ports),
+        ]),
         WhatsNewEntry(version: "1.0.4", date: "2026-12-31", highlights: [
             WhatsNewHighlight(symbol: "square.and.arrow.down.on.square", tint: Theme.network, title: "Run with Devtop button",
                               text: "Put a button in your project's README. Anyone with Devtop can clone the repository and add it with its parts filled in. Devtop asks before it clones, and nothing runs until they press Start.",
