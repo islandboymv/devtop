@@ -4,10 +4,12 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [1.0.5] – 2027-01-01
+
 ### Added
 - **Importing a port list says what it kept.** When the list you import, or a backup you restore, gives a port to someone else than your own list does, Devtop keeps yours and now tells you which ports those are. `devtop registry import` says it too. Thanks to guirbmuller for adding it.
-- **`restart_on_change` in `.devtop.yaml`.** Set `restart_on_change: true` on an app, such as a queue worker, and Devtop saves it with **Restart on code changes** switched on when you add the project.
-- **Ignore extra folders when restarting on code changes.** Set `watch_ignore` on a part with `add_project` or `update_project` so files written by tests or other tools don't restart it. Use paths relative to the part's folder, or `[]` to clear the list.
+- **`restart_on_change` in `.devtop.yaml`.** Set `restart_on_change: true` on an app, such as a queue worker, and Devtop saves it with **Restart on code changes** switched on when you add the project. Thanks to peakaton for adding it.
+- **Ignore extra folders when restarting on code changes.** Set `watch_ignore` on a part with `add_project` or `update_project` so files written by tests or other tools don't restart it. Use paths relative to the part's folder, or `[]` to clear the list. Thanks to joencrypts for adding it.
 
 ### Changed
 - **Less work at every refresh, and quicker typing in ⌘K.** Devtop reads the command line of every process to tell its own checks from your projects, and now does it about 30 times faster.
