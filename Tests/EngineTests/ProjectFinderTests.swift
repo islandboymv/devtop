@@ -42,4 +42,10 @@ final class PartCallsTests: XCTestCase {
         func p(_ pid: Int32, _ name: String, parent: Int32 = 1) -> Proc { Proc(key: ProcKey(pid: pid, start: 1), ppid: parent, uid: 501, name: name, label: name, projectRoot: "/x") }
         XCTAssertEqual(Stop.passing([p(1, "Devtop"), p(2, "git", parent: 1), p(3, "ssh", parent: 2), p(4, "node"), p(5, "gh"), p(6, "git-remote-https", parent: 2), p(7, "node", parent: 4)]), [2, 3, 5, 6])
     }
+
+    func testDevtopsOwnChecksAreRecognised() {
+        XCTAssertTrue(Stop.isCheck("/bin/zsh " + Shell.checkArgs("php -v").joined(separator: " ")))
+        XCTAssertTrue(Stop.isCheck("zsh -c cd ~/Projéts; : devtop-check; php -v"))
+        for c in ["", "x", "vim devtop-check.sh", ": devtop-check", "node server.js --name devtop-checks;"] { XCTAssertFalse(Stop.isCheck(c), c) }
+    }
 }

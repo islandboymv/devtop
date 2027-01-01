@@ -614,6 +614,10 @@ enum ToolbarGap { case flexible, fixed }
     private static var waiting: [() -> Void] = [], running = false
     /// Placeholders on screen now. One left behind means a page stopped partway.
     fileprivate static var placeholders = 0
+    #if DEBUG
+    /// The screens in the window now. While one fades into the next, and until the main thread gets to it, the old one is here.
+    static var screens: [Section] = []
+    #endif
     /// Nothing left to build: the page is complete.
     static var idle: Bool { waiting.isEmpty && !running && placeholders == 0 }
     /// For a failed check: what is still to do.

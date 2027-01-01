@@ -9,6 +9,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - **`restart_on_change` in `.devtop.yaml`.** Set `restart_on_change: true` on an app, such as a queue worker, and Devtop saves it with **Restart on code changes** switched on when you add the project.
 - **Ignore extra folders when restarting on code changes.** Set `watch_ignore` on a part with `add_project` or `update_project` so files written by tests or other tools don't restart it. Use paths relative to the part's folder, or `[]` to clear the list.
 
+### Changed
+- **Less work at every refresh, and quicker typing in ⌘K.** Devtop reads the command line of every process to tell its own checks from your projects, and now does it about 30 times faster.
+
 ## [1.0.4] – 2026-12-31
 
 ### Added

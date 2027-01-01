@@ -64,6 +64,19 @@ final class SparkView: NSView {
     }
 }
 
+/// Tells the end-to-end suite which screens the window holds; nothing in a release.
+private struct ScreenOnShow: ViewModifier {
+    let section: Section
+    func body(content: Content) -> some View {
+        #if DEBUG
+        content.onAppear { Frames.screens.append(section) }
+            .onDisappear { if let i = Frames.screens.firstIndex(of: section) { Frames.screens.remove(at: i) } }
+        #else
+        content
+        #endif
+    }
+}
+
 struct RootView: View {
     @ObservedObject var model: Model
     @FocusState private var searching: Bool
@@ -173,6 +186,7 @@ struct RootView: View {
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .modifier(ScreenOnShow(section: model.section))
                     // Changing screens crossfades briefly instead of cutting: each screen is its own view, so the
                     // old one fades out as the new one fades in.
                     .id("\(model.section)|\(compact)")

@@ -514,7 +514,11 @@ import SwiftUI
             for (w, h) in look == "dark" ? [(900, 640), (1440, 860), (1920, 1040), (2560, 1300)] : [(1440, 860)] {
                 window?.setFrame(NSRect(x: 0, y: 0, width: w, height: h), display: true)
                 for s in Section.allCases {
-                    model.query = ""; model.section = s; await wait(1.6)
+                    model.query = ""; model.section = s; let asked = Date(); await wait(1.6)
+                    // On a busy Mac the screen before can still be up: comparing then mixes the two.
+                    let only = await until(15) { Frames.screens == [self.model.section] }
+                    check(only, "screen \(s.rawValue) \(look) \(w): takes the place of the one before", "\(Frames.screens.map(\.rawValue))")
+                    if -asked.timeIntervalSinceNow > 2 { print(String(format: "INFO  screen \(s.rawValue) \(look) \(w): on its own after %.1f s", -asked.timeIntervalSinceNow)) }
                     let file = "\(look)-\(w)-\(s.rawValue.replacingOccurrences(of: " ", with: ""))"
                     var n = await shot(file)
                     if n <= 12 { await wait(1.5); n = await shot(file) } // glass may still be appearing
