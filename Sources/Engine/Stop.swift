@@ -22,12 +22,19 @@ public enum Stop {
     /// because of them. Devtop's own checks are among these.
     public static func passing(_ procs: [Proc]) -> Set<Int32> {
         // git and gh come and go, and so do Devtop's own checks, with whatever they start.
-        var out = Set(procs.filter { $0.name == "git" || $0.name == "gh" || $0.name.hasPrefix("git-") || $0.command.contains(": " + Shell.checkMark + ";") }.map(\.pid))
+        var out = Set(procs.filter { $0.name == "git" || $0.name == "gh" || $0.name.hasPrefix("git-") || isCheck($0.command) }.map(\.pid))
         guard !out.isEmpty else { return out }
         let children = Dictionary(grouping: procs, by: \.ppid)
         var next = Array(out)
         while let p = next.popLast() { for c in children[p] ?? [] where out.insert(c.pid).inserted { next.append(c.pid) } }
         return out
+    }
+    private static let mark = Array((": " + Shell.checkMark + ";").utf8)
+    /// Compared as bytes: this reads every command line on the Mac at each refresh, on the main thread, and `contains`
+    /// goes by characters, which takes about 30 times as long.
+    static func isCheck(_ command: String) -> Bool {
+        var c = command
+        return c.withUTF8 { b in b.count >= mark.count && memmem(b.baseAddress!, b.count, mark, mark.count) != nil }
     }
     public static func isInteractive(_ p: Proc) -> Bool {
         if interactive.contains(p.name) { return true }
