@@ -30,8 +30,8 @@ import SwiftUI
         return Result { try SettingsBackup.decode(try Data(contentsOf: url)) }
     }
 
-    /// Keeps a copy of what is here now, then restores. Returns where the copy went.
-    static func restore(_ b: SettingsBackup, _ plan: SettingsBackup.Plan, model: Model) throws -> String {
+    /// Keeps a copy of what is here now and reports ports kept during restore.
+    static func restore(_ b: SettingsBackup, _ plan: SettingsBackup.Plan, model: Model) throws -> (copy: String, conflicts: [PortBook.Conflict]) {
         try FileManager.default.createDirectory(atPath: SettingsBackup.folder, withIntermediateDirectories: true)
         let copy = SettingsBackup.folder + "/" + SettingsBackup.fileName().replacingOccurrences(of: ".devtop", with: " (before restore).devtop")
         try current(model).encoded().write(to: URL(fileURLWithPath: copy), options: .atomic)
@@ -45,9 +45,12 @@ import SwiftUI
             }
         }
         for t in plan.newTasks { TaskStore.shared.save(t) }
-        if let p = b.ports, !p.reserved.isEmpty || !p.ranges.isEmpty { PortBookFile.update { $0.merge(p) } }
+        var conflicts: [PortBook.Conflict] = []
+        if let p = b.ports, !p.reserved.isEmpty || !p.ranges.isEmpty {
+            conflicts = PortBookFile.merge(p).conflicts
+        }
         for (k, v) in b.preferenceValues { UserDefaults.standard.set(v, forKey: k) }
-        return copy
+        return (copy, conflicts)
     }
 }
 
@@ -118,8 +121,9 @@ struct RestoreSheet: View {
             Button("Cancel") { dismiss() }.secondaryAction().keyboardShortcut(.cancelAction)
             Button("Restore") {
                 do {
-                    let copy = try BackupFlow.restore(backup, plan, model: model)
-                    done("Restored. Your previous settings are in \((copy as NSString).abbreviatingWithTildeInPath). Some preferences apply the next time Devtop opens.")
+                    let (copy, conflicts) = try BackupFlow.restore(backup, plan, model: model)
+                    let summary = "Restored. Your previous settings are in \((copy as NSString).abbreviatingWithTildeInPath). Some preferences apply the next time Devtop opens."
+                    done(([summary] + conflicts.map(\.message)).joined(separator: "\n"))
                     dismiss()
                 } catch { failed = "Nothing was changed: \(error.localizedDescription)" }
             }
