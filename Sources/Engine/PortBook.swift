@@ -47,12 +47,32 @@ public struct PortBook: Codable, Hashable, Sendable {
         folder = r.scope
     }
 
-    /// Adds another book's ports, keeping what is here where both have one.
-    public mutating func merge(_ b: PortBook) {
-        for e in b.reserved where !reserved.contains(where: { $0.port == e.port }) { reserved.append(e) }
+    public struct Conflict: Equatable, Sendable {
+        public let port: UInt16
+        public let kept: String
+        public let incoming: String
+
+        public var message: String {
+            "\(port) stays with \(kept). The imported list gives it to \(incoming)."
+        }
+    }
+
+    /// Keep existing reservations and report only ports whose owners disagree.
+    @discardableResult public mutating func merge(_ b: PortBook) -> [Conflict] {
+        var conflicts: [Conflict] = []
+        for entry in b.reserved {
+            if let local = reserved.first(where: { $0.port == entry.port }) {
+                if local.owner != entry.owner {
+                    conflicts.append(Conflict(port: entry.port, kept: local.owner, incoming: entry.owner))
+                }
+            } else {
+                reserved.append(entry)
+            }
+        }
         if ranges.isEmpty { ranges = b.ranges }
         if passing.isEmpty { passing = b.passing }
         folder = folder ?? b.folder
+        return conflicts
     }
 
     /// Whether names a list uses for a project mean this saved one: its folder, or the one around it.
@@ -72,6 +92,13 @@ public enum PortBookFile {
     public static func load() -> PortBook {
         FileManager.default.contents(atPath: path).flatMap { try? JSONDecoder().decode(PortBook.self, from: $0) } ?? PortBook()
     }
+    /// Check the owners inside the same lock that protects the update.
+    public static func merge(_ incoming: PortBook) -> (book: PortBook, conflicts: [PortBook.Conflict]) {
+        var conflicts: [PortBook.Conflict] = []
+        let book = update { conflicts = $0.merge(incoming) }
+        return (book, conflicts)
+    }
+
     /// Changes the book as it is on disk now, under a lock, as StackFile does.
     @discardableResult public static func update(_ change: (inout PortBook) -> Void) -> PortBook {
         let dir = (path as NSString).deletingLastPathComponent

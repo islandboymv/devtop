@@ -11,6 +11,27 @@ final class PortBookTests: XCTestCase {
     }
     override func tearDownWithError() throws { StackFile.path = before; try FileManager.default.removeItem(atPath: dir) }
 
+    func testMatchingOwnerKeepsLocalDetailsWithoutAConflict() {
+        var local = PortBook(), incoming = PortBook()
+        let reservation = ReservedPort(port: 3000, owner: "reports", locked: true)
+        local.reserved = [reservation]
+        incoming.reserved = [ReservedPort(port: 3000, owner: "reports")]
+        XCTAssertTrue(local.merge(incoming).isEmpty)
+        XCTAssertEqual(local.reserved, [reservation])
+    }
+
+    func testImportReportsBothOwnersAndSavesUncontestedPorts() {
+        let local = ReservedPort(port: 3000, owner: "reports")
+        PortBookFile.update { $0.reserved = [local] }
+        var incoming = PortBook()
+        let other = ReservedPort(port: 4000, owner: "admin")
+        incoming.reserved = [ReservedPort(port: 3000, owner: "admin"), other]
+        let result = PortBookFile.merge(incoming)
+        XCTAssertEqual(result.conflicts, [.init(port: 3000, kept: "reports", incoming: "admin")])
+        XCTAssertEqual(result.conflicts.first?.message, "3000 stays with reports. The imported list gives it to admin.")
+        XCTAssertEqual(PortBookFile.load().reserved, [local, other])
+    }
+
     private let file = """
     # Ports — `~/code`
 

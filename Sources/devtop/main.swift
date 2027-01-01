@@ -95,7 +95,8 @@ case "registry":
         guard let t = try? String(contentsOfFile: file, encoding: .utf8) else { fail("Can't read \(args[2]).") }
         let book = PortBook(importing: PortRegistry(markdown: t), stacks: StackFile.load())
         guard !book.reserved.isEmpty || !book.ranges.isEmpty else { fail("No port tables in \(args[2]).") }
-        let now = PortBookFile.update { $0.merge(book) }
+        let (now, conflicts) = PortBookFile.merge(book)
+        for conflict in conflicts { print(conflict.message) }
         if ProcessInfo.processInfo.environment["DEVTOP_SUPPORT"] == nil { UserDefaults(suiteName: "io.github.islandboymv.devtop")?.set(PortBookFile.own, forKey: "portsRegistry") }
         print("Devtop keeps the port list now: \(now.reserved.count) reserved ports, \(now.reserved.filter(\.isLocked).count) of them locked, and \(now.ranges.count) ranges. \(args[2]) isn't read any more.")
     } else {

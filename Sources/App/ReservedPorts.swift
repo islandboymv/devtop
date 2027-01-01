@@ -9,11 +9,12 @@ import SwiftUI
         (try? String(contentsOfFile: path, encoding: .utf8)).map { PortBook(importing: PortRegistry(markdown: $0), stacks: stacks) }
     }
     /// Puts the file's ports into Devtop's list and keeps the list here from now on. The file itself isn't changed.
-    static func takeOver(_ book: PortBook, model: Model) {
-        guard !Demo.on else { return }
-        PortBookFile.update { $0.merge(book) }
+    static func takeOver(_ book: PortBook, model: Model) -> [PortBook.Conflict] {
+        guard !Demo.on else { return [] }
+        let result = PortBookFile.merge(book)
         UserDefaults.standard.set(PortBookFile.own, forKey: "portsRegistry")
         model.portsChanged()
+        return result.conflicts
     }
     static func save(_ p: ReservedPort, replacing old: ReservedPort?, model: Model) {
         guard !Demo.on else { return }
@@ -35,6 +36,8 @@ struct TakeOverPortsSheet: View {
     let path: String, model: Model
     @Environment(\.dismiss) private var dismiss
     @State private var book: PortBook?
+    @State private var conflicts: [PortBook.Conflict] = []
+    @State private var showingConflicts = false
     var body: some View {
         SheetFrame(title: "Keep the Port List in Devtop", symbol: "checklist",
                    subtitle: "One list for your projects and everything else that has a port. Devtop gives out new ports from it, and so do the agents you connected.") {
@@ -52,11 +55,20 @@ struct TakeOverPortsSheet: View {
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         } footer: {
             Button("Cancel") { dismiss() }.secondaryAction().keyboardShortcut(.cancelAction)
-            Button("Keep It in Devtop") { if let book { PortListFlow.takeOver(book, model: model) }; dismiss() }
-                .primaryAction().keyboardShortcut(.defaultAction).disabled(book == nil)
+            Button("Keep It in Devtop") {
+                guard let book else { return }
+                conflicts = PortListFlow.takeOver(book, model: model)
+                if conflicts.isEmpty { dismiss() } else { showingConflicts = true }
+            }
+            .primaryAction().keyboardShortcut(.defaultAction).disabled(book == nil)
         }
         .frame(width: 480)
         .onAppear { book = PortListFlow.read(path, stacks: model.stacks.stacks) }
+        .alert("Existing port reservations kept", isPresented: $showingConflicts) {
+            Button("OK") { dismiss() }
+        } message: {
+            Text(conflicts.map(\.message).joined(separator: "\n"))
+        }
     }
     private func line(_ symbol: String, _ title: String, _ n: Int, _ note: String) -> some View {
         HStack(spacing: 10) {
