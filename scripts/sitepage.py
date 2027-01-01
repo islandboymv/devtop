@@ -93,6 +93,8 @@ def href(target, here):
         return page + ("#" + anchor if anchor and "#" not in page else "")
     if full.startswith("docs/images/") or full == "Resources/icon-256.png":
         return "images/" + full.rsplit("/", 1)[1]
+    if full.startswith("site/"):
+        return full.removeprefix("site/")
     return f"{GH}/blob/main/{full}" + ("#" + anchor if anchor else "")
 
 
