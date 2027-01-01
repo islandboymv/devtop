@@ -400,6 +400,25 @@ final class ProjectPlanTests: XCTestCase {
         XCTAssertEqual(ProjectConfig.parse("parts:\n  a:\n    folder: ../../elsewhere\n    command: ls").parts.first?.folder, "")
     }
 
+    func testRestartOnChange() throws {
+        func watch(_ line: String) -> Bool? { ProjectConfig.parse("command: php artisan queue:work\n" + line).part?.watch }
+        XCTAssertNil(watch(""))
+        XCTAssertEqual(watch("restart_on_change: true"), true)
+        XCTAssertEqual(watch("restart_on_change: Yes # reload the worker"), true)
+        // Off is left out, as in a saved part; so is anything that doesn't say yes.
+        XCTAssertNil(watch("restart_on_change: false"))
+        XCTAssertNil(watch("restart_on_change: sometimes"))
+        XCTAssertNil(watch("restart_on_change:"))
+        XCTAssertNil(watch("restart_on_change: [true]"))
+
+        // Each app says it for itself, and the part Devtop saves keeps it.
+        let yaml = "parts:\n  web:\n    command: npm run dev\n  worker:\n    command: php artisan queue:work\n    restart_on_change: true\n"
+        try yaml.write(toFile: dir + "/.devtop.yaml", atomically: true, encoding: .utf8)
+        let parts = StackSuggest.parts(root: dir, registry: nil)
+        XCTAssertEqual(parts.map(\.watch), [nil, true])
+        XCTAssertEqual(try JSONDecoder().decode([StackPart].self, from: JSONEncoder().encode(parts)), parts)
+    }
+
     func testMakingSeveralApps() throws {
         // Generators that behave like the real ones: one starts its own repository, one leaves a dev script to pin.
         let web = ProjectTemplate(id: "next", name: "Next.js", detail: "", icon: "", language: "", create: #"mkdir {name} && git init -q {name} && echo '{"scripts":{"dev": "next dev"}}' > {name}/package.json"#,

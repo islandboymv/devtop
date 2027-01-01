@@ -12,6 +12,7 @@ import Foundation
 ///     domains: [api.shop.test, admin.shop.test]
 ///     ssl_enabled: true          # or https: true
 ///     auto_start: true
+///     restart_on_change: true    # restart when the code changes, for a process that loads it once
 ///     secrets:                   # 1Password references for .env (Health > Fill from 1Password)
 ///       STRIPE_SECRET: op://Dev/Stripe/secret key
 ///
@@ -31,6 +32,10 @@ import Foundation
 ///         port: 4000
 ///         domain: shop.test
 ///         after: [api]
+///       worker:
+///         folder: api
+///         command: php artisan queue:work
+///         restart_on_change: true
 ///
 /// Otherwise only this flat shape is read: scalars, `[inline, lists]`, `- block` lists and one level of `key: value` maps.
 public struct ProjectConfig: Equatable, Sendable {
@@ -42,6 +47,8 @@ public struct ProjectConfig: Equatable, Sendable {
     public var domains: [String] = []
     public var https: Bool?
     public var autoStart: Bool?
+    /// Becomes the part's `watch`. Each app of a project with several says it for itself.
+    public var restartOnChange: Bool?
     /// .env keys and the 1Password references (`op://vault/item/field`) their values are read from.
     public var secrets: [String: String] = [:]
 
@@ -66,7 +73,11 @@ public struct ProjectConfig: Equatable, Sendable {
     }
     /// The stack part this describes.
     public var part: StackPart? {
-        commandLine.map { StackPart(name: "app", command: $0, port: port, env: env.isEmpty ? nil : env) }
+        commandLine.map {
+            var p = StackPart(name: "app", command: $0, port: port, env: env.isEmpty ? nil : env)
+            p.watch = restartOnChange == true ? true : nil // off is left out, as when a saved part is read
+            return p
+        }
     }
 
     /// Every part this describes: the apps it lists, or the one it is.
@@ -115,6 +126,7 @@ public struct ProjectConfig: Equatable, Sendable {
         let ssl = (y["https"] ?? y["ssl_enabled"])?.string?.lowercased()
         c.https = ssl.map { ["true", "yes", "on", "1"].contains($0) }
         if (y["ssl_mode"]?.string).map({ $0 == "none" }) == true { c.https = false }
+        c.restartOnChange = y["restart_on_change"]?.string.map { ["true", "yes", "on", "1"].contains($0.lowercased()) }
         c.secrets = y["secrets"]?.map ?? [:]
         c.apps = apps.map { a in
             let m = MiniYAML.parse(a.text), f = (m["folder"]?.string ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "/"))
