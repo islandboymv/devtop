@@ -38,6 +38,7 @@ domain: shop.test
 domains: [api.shop.test, admin.shop.test]
 https: true
 auto_start: true
+restart_on_change: true   # restart when the code changes, for a process that loads it once
 env:
   APP_ENV: local
 ```
@@ -59,7 +60,14 @@ parts:
     command: php artisan serve --port=8100
     port: 8100
     domain: api.shop.test
+  worker:
+    folder: api
+    command: php artisan queue:work
+    restart_on_change: true
 ```
+
+`restart_on_change` switches on **Restart on code changes** for that app, so set it on each app that needs it. A project
+you've already saved keeps its own switch.
 
 ### Names
 
