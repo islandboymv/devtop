@@ -5,6 +5,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ## [Unreleased]
 
 ### Added
+- **`restart_on_change` in `.devtop.yaml`.** Set `restart_on_change: true` on an app, such as a queue worker, and Devtop saves it with **Restart on code changes** switched on when you add the project.
 - Importing a port list or restoring a backup now tells you which ports stayed with a different local owner. The command-line import shows the same messages.
 - **Ignore extra folders when restarting on code changes.** Set `watch_ignore` on a part with `add_project` or `update_project` so files written by tests or other tools don't restart it. Use paths relative to the part's folder, or `[]` to clear the list.
 
