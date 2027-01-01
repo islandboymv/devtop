@@ -57,17 +57,17 @@ public struct PortBook: Codable, Hashable, Sendable {
         }
     }
 
-    /// Keep existing reservations and report only ports whose owners disagree.
+    /// Adds another book's ports, keeping what is here where both have one. Returns the ports whose owner here isn't
+    /// among the owners the other book gives. A port the other book lists twice, and this one not at all, isn't one.
     @discardableResult public mutating func merge(_ b: PortBook) -> [Conflict] {
+        let mine = Dictionary(reserved.map { ($0.port, $0.owner) }, uniquingKeysWith: { a, _ in a })
         var conflicts: [Conflict] = []
-        for entry in b.reserved {
-            if let local = reserved.first(where: { $0.port == entry.port }) {
-                if local.owner != entry.owner {
-                    conflicts.append(Conflict(port: entry.port, kept: local.owner, incoming: entry.owner))
+        for e in b.reserved {
+            if let kept = mine[e.port] {
+                if !b.reserved.contains(where: { $0.port == e.port && $0.owner == kept }) {
+                    conflicts.append(Conflict(port: e.port, kept: kept, incoming: e.owner))
                 }
-            } else {
-                reserved.append(entry)
-            }
+            } else if !reserved.contains(where: { $0.port == e.port }) { reserved.append(e) }
         }
         if ranges.isEmpty { ranges = b.ranges }
         if passing.isEmpty { passing = b.passing }

@@ -32,6 +32,24 @@ final class PortBookTests: XCTestCase {
         XCTAssertEqual(PortBookFile.load().reserved, [local, other])
     }
 
+    func testAPortTheImportedListHasTwiceIsNotAConflict() {
+        var incoming = PortBook()
+        incoming.reserved = [ReservedPort(port: 3000, owner: "reports"), ReservedPort(port: 3000, owner: "admin")]
+        // Nothing here had the port, so nothing was kept over the other list.
+        var empty = PortBook()
+        XCTAssertEqual(empty.merge(incoming), [])
+        XCTAssertEqual(empty.reserved.map(\.owner), ["reports"])
+        // The owner here is one of the two the other list gives.
+        var same = PortBook()
+        same.reserved = [ReservedPort(port: 3000, owner: "admin")]
+        XCTAssertEqual(same.merge(incoming), [])
+        // Neither of them is.
+        var other = PortBook()
+        other.reserved = [ReservedPort(port: 3000, owner: "shop")]
+        XCTAssertEqual(other.merge(incoming).map(\.incoming), ["reports", "admin"])
+        XCTAssertEqual(other.reserved.map(\.owner), ["shop"])
+    }
+
     private let file = """
     # Ports — `~/code`
 
